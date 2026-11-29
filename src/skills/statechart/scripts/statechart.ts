@@ -96,9 +96,6 @@ export const createStopSignal = (): StopSignal => {
   }
 }
 
-export const stopSignal = createStopSignal()
-for (const name of ['SIGINT', 'SIGTERM'] as const) process.on(name, () => stopSignal.trigger(name))
-
 const codeOf = (error: unknown) => (error instanceof Error && 'code' in error ? error.code : undefined)
 
 const nearestExisting = (start: string) => {
@@ -190,9 +187,18 @@ const publish = (check: Check, io: Io, verdict: number) => {
   try {
     fs.renameSync(check.done, check.dest)
   } catch (error) {
-    if (codeOf(error) !== 'ENOTEMPTY' && codeOf(error) !== 'EEXIST') throw error
+    const code = codeOf(error)
+    if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'EPERM') throw error
+    let entries: string[]
+    try {
+      entries = fs.readdirSync(check.dest).sort()
+    } catch (inspectionError) {
+      if (code === 'EPERM') throw error
+      throw inspectionError
+    }
+    if (code === 'EPERM' && !entries.length) throw error
     throw new Error(
-      `${path.join(check.out, fs.readdirSync(check.dest).sort()[0] ?? '')} appeared while the check ran, so the command wrote nothing. Pass --out with a new folder.`,
+      `${path.join(check.out, entries[0] ?? '')} appeared while the check ran, so the command wrote nothing. Pass --out with a new folder.`,
       { cause: error }
     )
   }
@@ -261,7 +267,7 @@ const checkCommand = async (command: Command, io: Io, stop: StopSignal): Promise
 export const statechartMain = async (
   argv: readonly string[],
   io: Io = processIo,
-  stop: StopSignal = stopSignal
+  stop: StopSignal = createStopSignal()
 ): Promise<number> => {
   try {
     return await checkCommand(parseCommand(argv), io, stop)
@@ -271,4 +277,8 @@ export const statechartMain = async (
   }
 }
 
-if (import.meta.main) process.exit(await statechartMain(process.argv.slice(2)))
+if (import.meta.main) {
+  const stop = createStopSignal()
+  for (const name of ['SIGINT', 'SIGTERM'] as const) process.on(name, () => stop.trigger(name))
+  process.exit(await statechartMain(process.argv.slice(2), processIo, stop))
+}

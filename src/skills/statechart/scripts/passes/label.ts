@@ -160,19 +160,16 @@ const missingLabel = (
   walk: Walk
 ) => {
   const onPath = (step: Step) => stepLabels[must(pathStepIndex, step)] === null
-  const leavesLoop = (b: Bug, j: number) => {
-    const inLoop = loopOf(b, walk.index)
-    return inLoop.has(nth(walk.from, j)) && !inLoop.has(nth(walk.to, j)) && stepLabels[j] === null
-  }
   for (const b of found) {
-    const first = b.path.find((p) => onPath(p.step))
-    let t = first?.step
-    if (!t && loopOf(b, walk.index).size) {
-      for (let j = 0; j < stepLabels.length; j++)
-        if (leavesLoop(b, j)) {
-          t = nth(graph.steps, j)
-          break
-        }
+    let t = b.path.find((p) => onPath(p.step))?.step
+    if (!t) {
+      const inLoop = loopOf(b, walk.index)
+      if (inLoop.size) {
+        const exit = stepLabels.findIndex(
+          (label, j) => inLoop.has(nth(walk.from, j)) && !inLoop.has(nth(walk.to, j)) && label === null
+        )
+        if (exit !== -1) t = nth(graph.steps, exit)
+      }
     }
     if (t) unlabeled(t.action, must(graph.states, t.from).vars, must(graph.states, t.to).vars, b)
   }
