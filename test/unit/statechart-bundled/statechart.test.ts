@@ -1,0 +1,275 @@
+import type * as childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+import { createStopSignal, statechartMain, USAGE } from '../../../src/skills/statechart/scripts/statechart.ts'
+
+const fake = vi.hoisted(() => ({ spawn: vi.fn(), killGroup: vi.fn() }))
+
+vi.mock('node:child_process', async (original) => ({
+  ...(await original<typeof childProcess>()),
+  spawn: fake.spawn
+}))
+
+vi.mock('../../../src/skills/statechart/scripts/kill.ts', () => ({ killGroup: fake.killGroup }))
+
+class FakeChild extends EventEmitter {
+  readonly pid: number | undefined
+  exitCode: number | null = null
+  signalCode: NodeJS.Signals | null = null
+  readonly stdin = { write: vi.fn(), on: vi.fn() }
+
+  constructor(pid?: number) {
+    super()
+    this.pid = pid
+  }
+
+  exit(code: number | null, signal: NodeJS.Signals | null) {
+    this.exitCode = code
+    this.signalCode = signal
+    this.emit('exit', code, signal)
+  }
+
+  kill(signal: NodeJS.Signals) {
+    this.exit(null, signal)
+  }
+}
+
+const capture = () => {
+  let text = ''
+  return {
+    write: (chunk: string | Uint8Array) => {
+      text += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      return true
+    },
+    text: () => text
+  }
+}
+
+const SIGINT_EXIT = 130
+const WORKER_PID = 6_000
+const JANITOR_PID = 7_000
+
+const dirs: string[] = []
+let dir: string
+let spec: string
+let config: string
+let workers: FakeChild[]
+let janitors: FakeChild[]
+let janitorArgs: string[]
+
+const tempDir = () => {
+  const made = fs.mkdtempSync(path.join(os.tmpdir(), 'statechart-cli-main-'))
+  dirs.push(made)
+  return made
+}
+
+const scriptWorker = (behaviour: (worker: FakeChild, stage: string) => void) => {
+  fake.spawn.mockImplementation((_file: string, args: string[]) => {
+    const at = args.findIndex((arg) => arg.endsWith('worker.ts'))
+    if (at === -1) {
+      const janitor = new FakeChild(JANITOR_PID)
+      janitors.push(janitor)
+      janitorArgs = args
+      return janitor
+    }
+    const worker = new FakeChild(WORKER_PID)
+    workers.push(worker)
+    setTimeout(() => behaviour(worker, args[at + 1] ?? ''), 0)
+    return worker
+  })
+}
+
+const run = (args: string[], io = { stdout: capture(), stderr: capture() }, stop = createStopSignal()) =>
+  statechartMain(args, io, stop).then((code) => ({ code, io }))
+
+beforeEach(() => {
+  dir = tempDir()
+  spec = path.join(dir, 'M.tla')
+  config = path.join(dir, 'M.cfg')
+  fs.writeFileSync(spec, '---- MODULE M ----\n====\n')
+  fs.writeFileSync(config, 'INIT Init\nNEXT Next\n')
+  workers = []
+  janitors = []
+  janitorArgs = []
+  fake.spawn.mockReset()
+  fake.killGroup.mockReset()
+  fake.killGroup.mockImplementation(async (pid: number) => {
+    for (const worker of workers)
+      if (worker.pid === pid && worker.exitCode === null && worker.signalCode === null) worker.exit(null, 'SIGKILL')
+  })
+})
+
+afterEach(() => {
+  for (const made of dirs.splice(0)) fs.rmSync(made, { recursive: true, force: true })
+})
+
+describe('statechartMain usage', () => {
+  test('names the spec it needs and prints the usage', async () => {
+    const { code, io } = await run([])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toBe(`Give one SPEC.tla.\n\n${USAGE}\n`)
+    expect(io.stdout.text()).toBe('')
+  })
+
+  test('refuses a second positional argument', async () => {
+    const { code, io } = await run([spec, 'extra'])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toContain('Give one SPEC.tla.')
+  })
+
+  test('prints the usage after an unknown flag', async () => {
+    const { code, io } = await run([spec, '--bogus'])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toMatch(/--bogus[\s\S]*Usage: statechart SPEC\.tla/)
+  })
+})
+
+describe('statechartMain input and output folders', () => {
+  test('names the config it cannot find', async () => {
+    fs.rmSync(config)
+    const { code, io } = await run([spec])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toBe(`Cannot find the TLC config ${config}. Pass --config FILE.\n`)
+  })
+
+  test('refuses an output folder that already holds files', async () => {
+    const out = path.join(dir, 'out')
+    fs.mkdirSync(out)
+    fs.writeFileSync(path.join(out, 'keep.txt'), 'mine')
+    const { code, io } = await run([spec, '--out', out])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toMatch(/out is not empty\. It has keep\.txt\./)
+    expect(fs.readdirSync(out)).toStrictEqual(['keep.txt'])
+  })
+
+  test('refuses a broken link as the output folder', async () => {
+    const out = path.join(dir, 'linked')
+    fs.symlinkSync(path.join(dir, 'missing'), out, process.platform === 'win32' ? 'junction' : 'dir')
+    const { code, io } = await run([spec, '--out', out])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toContain('It is a broken link.')
+  })
+
+  test('refuses an output folder it cannot read', async () => {
+    const out = path.join(dir, 'plain.txt')
+    fs.writeFileSync(out, 'not a folder')
+    const { code, io } = await run([spec, '--out', out])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toContain(`plain.txt cannot be the output folder.`)
+  })
+})
+
+describe('statechartMain failures from the child processes', () => {
+  test('reports a worker that cannot start and removes its folders', async () => {
+    scriptWorker(() => undefined)
+    fake.spawn.mockImplementationOnce((_file: string, args: string[]) => {
+      const failed = new FakeChild(undefined)
+      setTimeout(() => failed.emit('error', new Error('spawn missing-node ENOENT')), 0)
+      janitorArgs = args
+      return failed
+    })
+    const { code, io } = await run([spec])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toMatch(/spawn missing-node ENOENT/)
+    for (const folder of janitorArgs.slice(-2)) expect(fs.existsSync(folder)).toBe(false)
+  })
+
+  test('reports a janitor that exits before the worker', async () => {
+    scriptWorker(() => undefined)
+    fake.spawn.mockImplementation((_file: string, args: string[]) => {
+      const at = args.findIndex((arg) => arg.endsWith('worker.ts'))
+      if (at !== -1) {
+        const worker = new FakeChild(WORKER_PID)
+        workers.push(worker)
+        return worker
+      }
+      const janitor = new FakeChild(JANITOR_PID)
+      janitors.push(janitor)
+      setTimeout(() => janitor.exit(0, null), 0)
+      return janitor
+    })
+    const { code, io } = await run([spec])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toBe('Janitor exited unexpectedly (0).\n')
+  })
+
+  test('says which signal killed the worker', async () => {
+    scriptWorker((worker) => worker.exit(null, 'SIGTERM'))
+    const { code, io } = await run([spec])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toBe('SIGTERM killed the check, so the command wrote nothing.\n')
+  })
+
+  test('writes nothing when the worker fails', async () => {
+    scriptWorker((worker) => worker.exit(2, null))
+    const { code, io } = await run([spec])
+    expect(code).toBe(2)
+    expect(io.stdout.text()).toBe('')
+    expect(io.stderr.text()).toBe('')
+  })
+
+  test('writes nothing when the worker leaves no output', async () => {
+    scriptWorker((worker) => worker.exit(0, null))
+    const { code, io } = await run([spec])
+    expect(code).toBe(2)
+    expect(io.stdout.text()).toBe('')
+  })
+})
+
+describe('statechartMain output', () => {
+  test('publishes the staged folder and prints the report', async () => {
+    const out = path.join(dir, 'nested', 'deep', 'out')
+    scriptWorker((worker, stage) => {
+      fs.mkdirSync(path.join(stage, 'done'))
+      fs.writeFileSync(path.join(stage, 'done', 'report.md'), '# M\n')
+      worker.exit(0, null)
+    })
+    const { code, io } = await run([spec, '--out', out])
+    expect(code).toBe(0)
+    expect(io.stdout.text()).toBe(`# M\n\nWrote ${out}\n`)
+    expect(fs.readFileSync(path.join(out, 'report.md'), 'utf8')).toBe('# M\n')
+    expect(fs.existsSync(janitorArgs.at(-2) ?? '')).toBe(false)
+    expect(fs.existsSync(janitorArgs.at(-1) ?? '')).toBe(false)
+  })
+
+  test('returns the verdict of a check that broke a rule', async () => {
+    scriptWorker((worker, stage) => {
+      fs.mkdirSync(path.join(stage, 'done'))
+      fs.writeFileSync(path.join(stage, 'done', 'report.md'), '# M\n')
+      worker.exit(1, null)
+    })
+    const { code } = await run([spec])
+    expect(code).toBe(1)
+  })
+
+  test('refuses a folder that appeared while the check ran', async () => {
+    const out = path.join(dir, 'out')
+    scriptWorker((worker, stage) => {
+      fs.mkdirSync(path.join(stage, 'done'))
+      fs.writeFileSync(path.join(stage, 'done', 'report.md'), '# M\n')
+      fs.mkdirSync(out)
+      fs.writeFileSync(path.join(out, 'late.txt'), 'mine')
+      worker.exit(0, null)
+    })
+    const { code, io } = await run([spec, '--out', out])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toContain(`${path.join(out, 'late.txt')} appeared while the check ran`)
+    expect(fs.readdirSync(out)).toStrictEqual(['late.txt'])
+  })
+
+  test('stops on SIGINT and cleans up the worker', async () => {
+    scriptWorker(() => undefined)
+    const stop = createStopSignal()
+    const io = { stdout: capture(), stderr: capture() }
+    const running = statechartMain([spec], io, stop)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    stop.trigger('SIGINT')
+    await expect(running).resolves.toBe(SIGINT_EXIT)
+    expect(io.stderr.text()).toBe('SIGINT stopped the check, so the command wrote nothing.\n')
+    expect(fake.killGroup).toHaveBeenCalled()
+  })
+})

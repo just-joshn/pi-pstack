@@ -1,71 +1,227 @@
+const minMovedLines = 3
+const maxMoveSpan = 40
+const moveMatchRatio = 0.7
+const emptyDiffMarkup = '<div style="padding:12px;color:#777;font-size:12px;">No diff data</div>'
+
 function toggle(hdr) {
-	const b = hdr.nextElementSibling,
-		c = hdr.querySelector(".chev");
-	b.classList.toggle("open");
-	c.classList.toggle("open");
+  const body = hdr.nextElementSibling,
+    chevron = hdr.querySelector('.chev')
+  body.classList.toggle('open')
+  chevron.classList.toggle('open')
 }
 
 function isImport(line) {
-	const s = line.replace(/^[+ -]/, "").trim();
-	return s.startsWith("import ") || s.startsWith("import{") || s.startsWith("} from ");
+  const code = line.replace(/^[+ -]/, '').trim()
+  return code.startsWith('import ') || code.startsWith('import{') || code.startsWith('} from ')
 }
 
 function isWhitespaceOnly(del, add) {
-	return del.replace(/^-/, "").replace(/\s/g, "") === add.replace(/^\+/, "").replace(/\s/g, "");
+  return del.replace(/^-/, '').replace(/\s/g, '') === add.replace(/^\+/, '').replace(/\s/g, '')
 }
 
 function esc(s) {
-	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 function normWs(s) {
-	return s.replace(/\s+/g, " ").trim();
+  return s.replace(/\s+/g, ' ').trim()
 }
 
 function toLines(input) {
-	if (!input) return [];
-	if (Array.isArray(input)) return input;
-	if (typeof input === "string") return input.split("\n");
-	return [];
+  if (!input) return []
+  if (Array.isArray(input)) return input
+  if (typeof input === 'string') return input.split('\n')
+  return []
+}
+
+function collectMoveGroup(entries, start, taken) {
+  const group = [start]
+  for (let index = start + 1; index < entries.length && index - start < maxMoveSpan; index++) {
+    if (!entries[index].consecutive || taken[index]) break
+    group.push(index)
+  }
+  return group
+}
+
+function normalizeGroup(entries, group) {
+  return group.map((index) => normWs(entries[index].code))
+}
+
+function countMatchingLines(delCodes, addCodes) {
+  const compared = Math.min(delCodes.length, addCodes.length)
+  let matches = 0
+  for (let index = 0; index < compared; index++) {
+    if (delCodes[index] === addCodes[index]) matches++
+  }
+  return { compared, matches }
+}
+
+function findMoveMatch(dels, adds, start, moves) {
+  const delGroup = collectMoveGroup(dels, start, moves.movedDels)
+  if (delGroup.length < minMovedLines) return null
+  const delCodes = normalizeGroup(dels, delGroup)
+  for (let addStart = 0; addStart < adds.length; addStart++) {
+    if (moves.movedAdds[addStart]) continue
+    const addGroup = collectMoveGroup(adds, addStart, moves.movedAdds)
+    if (addGroup.length < minMovedLines) continue
+    const addCodes = normalizeGroup(adds, addGroup)
+    const { compared, matches } = countMatchingLines(delCodes, addCodes)
+    if (matches >= minMovedLines && matches >= compared * moveMatchRatio) {
+      return { delGroup, addGroup, delCodes, addCodes, compared }
+    }
+  }
+  return null
+}
+
+function markMoved(moves, match) {
+  const movedDels = { ...moves.movedDels }
+  const movedAdds = { ...moves.movedAdds }
+  for (let index = 0; index < match.compared; index++) {
+    const exact = match.delCodes[index] === match.addCodes[index]
+    movedDels[match.delGroup[index]] = { exact }
+    movedAdds[match.addGroup[index]] = { exact }
+  }
+  return { movedDels, movedAdds }
 }
 
 function detectMoves(dels, adds) {
-	const TH = 3;
-	const md = {},
-		ma = {};
-	for (let di = 0; di < dels.length; di++) {
-		if (md[di]) continue;
-		const db = [di];
-		for (let d2 = di + 1; d2 < dels.length && d2 - di < 40; d2++) {
-			if (dels[d2].consecutive && !md[d2]) db.push(d2);
-			else break;
-		}
-		if (db.length < TH) continue;
-		const dn = db.map((i) => normWs(dels[i].code));
-		for (let ai = 0; ai < adds.length; ai++) {
-			if (ma[ai]) continue;
-			const ab = [ai];
-			for (let a2 = ai + 1; a2 < adds.length && a2 - ai < 40; a2++) {
-				if (adds[a2].consecutive && !ma[a2]) ab.push(a2);
-				else break;
-			}
-			if (ab.length < TH) continue;
-			const an = ab.map((i) => normWs(adds[i].code));
-			const ml = Math.min(dn.length, an.length);
-			let mc = 0;
-			for (let m = 0; m < ml; m++) {
-				if (dn[m] === an[m]) mc++;
-			}
-			if (mc >= TH && mc >= ml * 0.7) {
-				for (let k = 0; k < ml; k++) {
-					md[db[k]] = { exact: dn[k] === an[k] };
-					ma[ab[k]] = { exact: dn[k] === an[k] };
-				}
-				break;
-			}
-		}
-	}
-	return { movedDels: md, movedAdds: ma };
+  let moves = { movedDels: {}, movedAdds: {} }
+  for (let delStart = 0; delStart < dels.length; delStart++) {
+    if (moves.movedDels[delStart]) continue
+    const match = findMoveMatch(dels, adds, delStart, moves)
+    if (match) moves = markMoved(moves, match)
+  }
+  return moves
+}
+
+function sameWhitespaceShape(dels, adds) {
+  if (dels.length !== adds.length) return false
+  for (let index = 0; index < dels.length; index++) {
+    if (!isWhitespaceOnly(dels[index], adds[index])) return false
+  }
+  return true
+}
+
+function filterDiffLines(lines) {
+  return lines.filter((line) => {
+    if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('@@') || line.startsWith('diff '))
+      return true
+    return !isImport(line)
+  })
+}
+
+function collapseWhitespaceOnly(lines) {
+  const output = []
+  for (let index = 0; index < lines.length; index++) {
+    if (lines[index].startsWith('-')) {
+      const dels = [lines[index]]
+      let addStart = index + 1
+      while (addStart < lines.length && lines[addStart].startsWith('-')) {
+        dels.push(lines[addStart])
+        addStart++
+      }
+      const adds = []
+      let nextStart = addStart
+      while (nextStart < lines.length && lines[nextStart].startsWith('+')) {
+        adds.push(lines[nextStart])
+        nextStart++
+      }
+      if (sameWhitespaceShape(dels, adds)) {
+        for (const add of adds) output.push(` ${add.slice(1)}`)
+        index = nextStart - 1
+        continue
+      }
+    }
+    output.push(lines[index])
+  }
+  return output
+}
+
+function readHunkStart(line) {
+  const match = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)/)
+  if (!match) return null
+  return { oldLine: Number.parseInt(match[1], 10), newLine: Number.parseInt(match[2], 10) }
+}
+
+function nextState(state, changes) {
+  return { ...state, ...changes }
+}
+
+function readHunk(line, state) {
+  const start = readHunkStart(line)
+  const entry = { type: 'hunk', text: line }
+  const positioned = start ? nextState(state, { oldLine: start.oldLine, newLine: start.newLine }) : state
+  return { entry, state: nextState(positioned, { previousDel: false, previousAdd: false }) }
+}
+
+function readAdd(line, state) {
+  const entry = { type: 'add', code: line.slice(1), newLine: state.newLine, consecutive: state.previousAdd }
+  return { entry, state: nextState(state, { newLine: state.newLine + 1, previousAdd: true, previousDel: false }) }
+}
+
+function readDel(line, state) {
+  const entry = { type: 'del', code: line.slice(1), oldLine: state.oldLine, consecutive: state.previousDel }
+  return { entry, state: nextState(state, { oldLine: state.oldLine + 1, previousDel: true, previousAdd: false }) }
+}
+
+function readContext(line, state) {
+  const code = line.startsWith(' ') ? line.slice(1) : line
+  const entry = { type: 'ctx', code, oldLine: state.oldLine, newLine: state.newLine }
+  return {
+    entry,
+    state: nextState(state, {
+      oldLine: state.oldLine + 1,
+      newLine: state.newLine + 1,
+      previousDel: false,
+      previousAdd: false
+    })
+  }
+}
+
+function readStep(line, state) {
+  if (line.startsWith('@@')) return readHunk(line, state)
+  if (line.startsWith('+')) return readAdd(line, state)
+  if (line.startsWith('-')) return readDel(line, state)
+  return readContext(line, state)
+}
+
+function parseDiff(lines) {
+  const output = { parsed: [], dels: [], adds: [] }
+  let state = { oldLine: 0, newLine: 0, previousDel: false, previousAdd: false }
+  for (const line of lines) {
+    if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('diff ')) continue
+    const step = readStep(line, state)
+    state = step.state
+    output.parsed.push(step.entry)
+    if (step.entry.type === 'add') output.adds.push(step.entry)
+    if (step.entry.type === 'del') output.dels.push(step.entry)
+  }
+  return output
+}
+
+function renderHunkRow(entry) {
+  return `<tr class="diff-hunk"><td class="diff-ln"></td><td class="diff-ln"></td><td class="diff-code">${esc(entry.text)}</td></tr>`
+}
+
+function renderAddRow(entry, moved) {
+  const cls = moved ? (moved.exact ? 'diff-moved-add' : 'diff-moved-add-edited') : 'diff-add'
+  return `<tr class="${cls}"><td class="diff-ln"></td><td class="diff-ln">${entry.newLine}</td><td class="diff-code">${esc(entry.code)}</td></tr>`
+}
+
+function renderDelRow(entry, moved) {
+  const cls = moved ? (moved.exact ? 'diff-moved-del' : 'diff-moved-del-edited') : 'diff-del'
+  return `<tr class="${cls}"><td class="diff-ln">${entry.oldLine}</td><td class="diff-ln"></td><td class="diff-code">${esc(entry.code)}</td></tr>`
+}
+
+function renderContextRow(entry) {
+  return `<tr class="diff-ctx"><td class="diff-ln">${entry.oldLine}</td><td class="diff-ln">${entry.newLine}</td><td class="diff-code">${esc(entry.code)}</td></tr>`
+}
+
+function renderRow(entry, moves, output) {
+  if (entry.type === 'hunk') return renderHunkRow(entry)
+  if (entry.type === 'add') return renderAddRow(entry, moves.movedAdds[output.adds.indexOf(entry)])
+  if (entry.type === 'del') return renderDelRow(entry, moves.movedDels[output.dels.indexOf(entry)])
+  return renderContextRow(entry)
 }
 
 /**
@@ -74,126 +230,40 @@ function detectMoves(dels, adds) {
  *   diffInput: array of diff lines, OR a single string (will be split on \n)
  */
 function renderDiff(target, diffInput) {
-	const el = typeof target === "string" ? document.getElementById(target) || document.querySelector(target) : target;
-	if (!el) return;
+  const el = typeof target === 'string' ? document.getElementById(target) || document.querySelector(target) : target
+  if (!el) return
 
-	const lines = toLines(diffInput);
-	if (!lines.length) {
-		el.innerHTML = '<div style="padding:12px;color:#777;font-size:12px;">No diff data</div>';
-		return;
-	}
+  const lines = toLines(diffInput)
+  if (!lines.length) {
+    el.innerHTML = emptyDiffMarkup
+    return
+  }
 
-	const filtered = lines.filter((l) => {
-		if (l.startsWith("--- ") || l.startsWith("+++ ") || l.startsWith("@@") || l.startsWith("diff ")) return true;
-		return !isImport(l);
-	});
-
-	const wsOut = [];
-	for (let wi = 0; wi < filtered.length; wi++) {
-		if (filtered[wi].startsWith("-")) {
-			const dr = [filtered[wi]];
-			let wj = wi + 1;
-			while (wj < filtered.length && filtered[wj].startsWith("-")) {
-				dr.push(filtered[wj]);
-				wj++;
-			}
-			const ar = [];
-			let wk = wj;
-			while (wk < filtered.length && filtered[wk].startsWith("+")) {
-				ar.push(filtered[wk]);
-				wk++;
-			}
-			if (dr.length === ar.length && dr.length > 0 && dr.every((d, i) => isWhitespaceOnly(d, ar[i]))) {
-				for (const a of ar) wsOut.push(` ${a.slice(1)}`);
-				wi = wk - 1;
-				continue;
-			}
-		}
-		wsOut.push(filtered[wi]);
-	}
-
-	const dels = [],
-		adds = [],
-		parsed = [];
-	let oL = 0,
-		nL = 0,
-		pD = false,
-		pA = false;
-	for (const line of wsOut) {
-		if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("diff ")) continue;
-		if (line.startsWith("@@")) {
-			const hm = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)/);
-			if (hm) {
-				oL = parseInt(hm[1], 10);
-				nL = parseInt(hm[2], 10);
-			}
-			parsed.push({ type: "hunk", text: line });
-			pD = false;
-			pA = false;
-			continue;
-		}
-		if (line.startsWith("+")) {
-			const ae = { type: "add", code: line.slice(1), newLine: nL, consecutive: pA };
-			adds.push(ae);
-			parsed.push(ae);
-			nL++;
-			pA = true;
-			pD = false;
-		} else if (line.startsWith("-")) {
-			const de = { type: "del", code: line.slice(1), oldLine: oL, consecutive: pD };
-			dels.push(de);
-			parsed.push(de);
-			oL++;
-			pD = true;
-			pA = false;
-		} else {
-			const c = line.startsWith(" ") ? line.slice(1) : line;
-			parsed.push({ type: "ctx", code: c, oldLine: oL, newLine: nL });
-			oL++;
-			nL++;
-			pD = false;
-			pA = false;
-		}
-	}
-
-	const mv = detectMoves(dels, adds);
-	const rows = parsed.map((p) => {
-		if (p.type === "hunk") {
-			return `<tr class="diff-hunk"><td class="diff-ln"></td><td class="diff-ln"></td><td class="diff-code">${esc(p.text)}</td></tr>`;
-		}
-		if (p.type === "add") {
-			const moved = mv.movedAdds[adds.indexOf(p)];
-			const cls = moved ? (moved.exact ? "diff-moved-add" : "diff-moved-add-edited") : "diff-add";
-			return `<tr class="${cls}"><td class="diff-ln"></td><td class="diff-ln">${p.newLine}</td><td class="diff-code">${esc(p.code)}</td></tr>`;
-		}
-		if (p.type === "del") {
-			const moved = mv.movedDels[dels.indexOf(p)];
-			const cls = moved ? (moved.exact ? "diff-moved-del" : "diff-moved-del-edited") : "diff-del";
-			return `<tr class="${cls}"><td class="diff-ln">${p.oldLine}</td><td class="diff-ln"></td><td class="diff-code">${esc(p.code)}</td></tr>`;
-		}
-		return `<tr class="diff-ctx"><td class="diff-ln">${p.oldLine}</td><td class="diff-ln">${p.newLine}</td><td class="diff-code">${esc(p.code)}</td></tr>`;
-	});
-	el.innerHTML = `<table class="diff-table"><tbody>${rows.join("")}</tbody></table>`;
+  const output = parseDiff(collapseWhitespaceOnly(filterDiffLines(lines)))
+  const moves = detectMoves(output.dels, output.adds)
+  const rows = output.parsed.map((entry) => renderRow(entry, moves, output))
+  el.innerHTML = `<table class="diff-table"><tbody>${rows.join('')}</tbody></table>`
 }
 
-Object.assign(window, { toggle, toggleBP: toggle, renderDiff });
+Object.assign(window, { toggle, renderDiff })
+window.toggleBP = toggle
 
-document.addEventListener("DOMContentLoaded", () => {
-	const payload = document.getElementById("pr-diffs-json");
-	if (!payload) return;
-	const targets = document.querySelectorAll("[data-diff]");
-	let prDiffs = null;
-	try {
-		prDiffs = JSON.parse(payload.textContent || "");
-	} catch {
-		for (const target of targets) target.textContent = "Could not read PR diff data.";
-		return;
-	}
-	if (!prDiffs) return;
-	for (const el of targets) {
-		const key = el.getAttribute("data-diff");
-		if (key && Object.hasOwn(prDiffs, key)) {
-			renderDiff(el, prDiffs[key]);
-		}
-	}
-});
+document.addEventListener('DOMContentLoaded', () => {
+  const payload = document.getElementById('pr-diffs-json')
+  if (!payload) return
+  const targets = document.querySelectorAll('[data-diff]')
+  let prDiffs = null
+  try {
+    prDiffs = JSON.parse(payload.textContent || '')
+  } catch {
+    for (const target of targets) target.textContent = 'Could not read PR diff data.'
+    return
+  }
+  if (!prDiffs) return
+  for (const el of targets) {
+    const key = el.getAttribute('data-diff')
+    if (key && Object.hasOwn(prDiffs, key)) {
+      renderDiff(el, prDiffs[key])
+    }
+  }
+})

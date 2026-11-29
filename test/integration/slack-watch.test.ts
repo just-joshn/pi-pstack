@@ -1,0 +1,390 @@
+import { spawn } from 'node:child_process'
+import { EventEmitter, once } from 'node:events'
+import { link, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { Server } from 'node:net'
+import { join } from 'node:path'
+
+import { expect, test, vi } from 'vitest'
+import type { SlackTrigger } from '../../src/jobs/job-input.ts'
+import { readEvent, readJob } from '../../src/jobs/job-input.ts'
+import {
+  claimState,
+  pollOnce,
+  type SlackMessage,
+  slackHistory,
+  startRun,
+  type WatchIo,
+  watchedJobs
+} from '../../src/jobs/slack-watch.ts'
+import { sandbox } from './host.ts'
+
+const watchModule = new URL('../../src/jobs/slack-watch.ts', import.meta.url).href
+
+const nowMs = 1_700_000_000_000
+const badGateway = 502
+const claimRounds = 20
+const sourceChannelKey = 'source_channel_id'
+const messageTsKey = 'message_ts'
+const threadTsKey = 'thread_ts'
+const responseMetadataKey = 'response_metadata'
+const nextCursorKey = 'next_cursor'
+
+const fakeRunner = (unref: () => void = () => undefined) =>
+  Object.assign(new EventEmitter(), { connected: false, disconnect: () => undefined, unref })
+
+const folder = () => mkdtemp(join(sandbox, 'slack-watch-'))
+const slackTrigger = (channel: string, messageTs: string): SlackTrigger => ({
+  [sourceChannelKey]: channel,
+  [messageTsKey]: messageTs,
+  ts: messageTs,
+  [threadTsKey]: ''
+})
+const channelHistory = (...entries: Array<[string, SlackMessage[]]>): Record<string, SlackMessage[]> =>
+  Object.fromEntries(entries)
+const cursors = (...entries: Array<[string, string]>) => ({ channels: Object.fromEntries(entries) })
+const benny = (channel: string) => ({
+  version: 1,
+  enabled: true,
+  kind: 'benny-triage',
+  cwd: '/tmp',
+  tools: ['read', 'mcp__slack__*'],
+  instructions: 'triage',
+  config: { sourceChannel: channel, defaultBranch: 'main' }
+})
+
+function fakeIo(history: Record<string, SlackMessage[]>) {
+  const asked: [string, string][] = []
+  const started: [string, SlackTrigger][] = []
+  const io: WatchIo = {
+    history: async (channel, oldest) => {
+      asked.push([channel, oldest])
+      return history[channel] ?? []
+    },
+    dispatch: async (job, trigger) => {
+      started.push([job, trigger])
+    },
+    now: () => nowMs
+  }
+  return { io, asked, started }
+}
+
+test('a channel seen for the first time starts from now and replays nothing', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  const { io, asked, started } = fakeIo(channelHistory(['C1', [{ ts: '1.000001' }]]))
+  expect(await pollOnce([{ path: 'a.json', channel: 'C1' }], state, io)).toStrictEqual([])
+  expect(asked).toStrictEqual([])
+  expect(started).toStrictEqual([])
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '1700000000.000000']))
+})
+
+test('each new top-level report starts every job on its channel once, oldest first', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['C1', '100.000001'], ['C2', '5.0'])))
+  const { io, asked, started } = fakeIo(
+    channelHistory([
+      'C1',
+      [
+        { ts: '100.000300' },
+        { ts: '100.000250', [threadTsKey]: '100.000200' },
+        { ts: '100.000200', subtype: 'channel_join' },
+        { ts: '100.000150', subtype: 'file_share' },
+        { ts: '100.000120', [threadTsKey]: '100.000120' },
+        { ts: '100.000001' }
+      ]
+    ])
+  )
+  const jobs = [
+    { path: 'triage.json', channel: 'C1' },
+    { path: 'repro.json', channel: 'C1' },
+    { path: 'other.json', channel: 'C2' }
+  ]
+  const result = await pollOnce(jobs, state, io)
+  expect(asked).toStrictEqual([
+    ['C1', '100.000001'],
+    ['C2', '5.0']
+  ])
+  const order = ['100.000120', '100.000150', '100.000300']
+  expect(result).toStrictEqual(
+    order.flatMap((ts) => [
+      { job: 'triage.json', ts },
+      { job: 'repro.json', ts }
+    ])
+  )
+  expect(started[0]).toStrictEqual(['triage.json', slackTrigger('C1', '100.000120')])
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '100.000300'], ['C2', '5.0']))
+})
+
+test('an unreadable state file stops the watcher instead of replaying history', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, '{')
+  await expect(pollOnce([], state, fakeIo({}).io)).rejects.toThrow(/Invalid JSON/)
+  for (const saved of ['[]', '{"channels":{"C1":123}}', '{"channels":[]}']) {
+    await writeFile(state, saved)
+    await expect(pollOnce([{ path: 'a.json', channel: 'C1' }], state, fakeIo({}).io)).rejects.toThrow(
+      /Invalid watcher state/
+    )
+  }
+})
+
+test('history reads every page of conversations.history with the token', async () => {
+  const urls: URL[] = []
+  const pages = [
+    {
+      ok: true,
+      messages: [{ ts: '2' }, 'noise', { ts: 3 }],
+      [responseMetadataKey]: { [nextCursorKey]: 'n' }
+    },
+    { ok: true, messages: [{ ts: '1', subtype: 'file_share' }] }
+  ]
+  const fetcher: typeof fetch = async (url, init) => {
+    urls.push(new URL(url instanceof Request ? url.url : url))
+    expect(init?.headers).toStrictEqual({ authorization: 'Bearer xoxb-t' })
+    return new Response(JSON.stringify(pages[urls.length - 1]))
+  }
+  const messages = await slackHistory('xoxb-t', fetcher)('C1', '0.5')
+  expect(messages).toStrictEqual([{ ts: '2' }, { ts: '1', subtype: 'file_share' }])
+  expect(urls[0]?.pathname).toBe('/api/conversations.history')
+  expect(urls[0]?.searchParams.get('oldest')).toBe('0.5')
+  expect(urls[1]?.searchParams.get('cursor')).toBe('n')
+})
+
+const reply = (body: string, status = 200) => slackHistory('t', async () => new Response(body, { status }))
+test("a Slack error names Slack's reason or the HTTP status", async () => {
+  await expect(reply('{"ok":false,"error":"not_in_channel"}')('C1', '0')).rejects.toThrow(/not_in_channel/)
+  await expect(reply('[]', badGateway)('C1', '0')).rejects.toThrow(/failed: 502/)
+})
+
+test('a real runner rejected before admission leaves the report cursor unchanged', async () => {
+  const dir = await folder()
+  const job = join(dir, 'job.json')
+  const state = join(dir, 'watch-state.json')
+  await writeFile(job, '{}')
+  await writeFile(state, JSON.stringify(cursors(['C1', '1.0'])))
+  const { io } = fakeIo(channelHistory(['C1', [{ ts: '2.0' }]]))
+  await expect(
+    pollOnce([{ path: job, channel: 'C1' }], state, { ...io, dispatch: startRun('secret') })
+  ).rejects.toThrow(/admission/)
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '1.0']))
+})
+
+test('a spawned runner that exits before admission fails dispatch', async () => {
+  const dir = await folder()
+  const job = join(dir, 'job.json')
+  const launch = () => {
+    const child = fakeRunner()
+    setImmediate(() => {
+      child.emit('spawn')
+      child.emit('exit', 1, null)
+    })
+    return child
+  }
+  const trigger = slackTrigger('C1', '9.1')
+  await expect(startRun('secret', launch)(job, trigger)).rejects.toThrow(/admission/i)
+})
+
+test('a started run gets a signed trigger its job accepts, in the background', async () => {
+  const dir = await folder()
+  const job = join(dir, 'benny-triage.job.json')
+  await writeFile(job, JSON.stringify(benny('C1')))
+  const launched: { args: readonly string[]; options: object; unref: boolean }[] = []
+  const launch = (_bin: string, args: readonly string[], options: object) => {
+    const entry = { args, options, unref: false }
+    launched.push(entry)
+    const child = fakeRunner(() => {
+      entry.unref = true
+    })
+    setImmediate(() => {
+      child.emit('spawn')
+      child.emit('message', { type: 'admitted' })
+    })
+    return child
+  }
+  const trigger = slackTrigger('C1', '9.1')
+  await startRun('secret', launch)(job, trigger)
+  const [run] = launched
+  expect(run?.options).toStrictEqual({ detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+  expect(run?.unref).toBeTruthy()
+  const [script, flag, path, event] = run?.args ?? []
+  expect(script?.endsWith('run-job.mjs')).toBeTruthy()
+  expect([flag, path]).toStrictEqual(['--run', job])
+  expect(event).toBe(join(dir, 'events', 'benny-triage.job-9.1.json'))
+  expect(await readEvent(await readJob(job), event, 'secret')).toStrictEqual(trigger)
+})
+
+test('only Benny jobs can be watched', async () => {
+  const dir = await folder()
+  const triage = join(dir, 'triage.json')
+  const custom = join(dir, 'custom.json')
+  await writeFile(triage, JSON.stringify(benny('C9')))
+  await writeFile(custom, JSON.stringify({ ...benny('C9'), kind: 'custom' }))
+  expect(await watchedJobs([triage])).toStrictEqual([{ path: triage, channel: 'C9' }])
+  await expect(watchedJobs([custom])).rejects.toThrow(/is not a Benny job/)
+})
+
+test("a channel's first cursor is saved even when another channel's poll fails", async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['C2', '5.0'])))
+  const { io } = fakeIo(channelHistory())
+  const failing = { ...io, history: async () => Promise.reject(Error('ratelimited')) }
+  const jobs = [
+    { path: 'new.json', channel: 'C1' },
+    { path: 'old.json', channel: 'C2' }
+  ]
+  await expect(pollOnce(jobs, state, failing)).rejects.toThrow(/ratelimited/)
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C2', '5.0'], ['C1', '1700000000.000000']))
+})
+
+test('the cursor file is replaced whole, never rewritten in place', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  const original = JSON.stringify(cursors(['C1', '1.0']))
+  await writeFile(state, original)
+  const kept = join(dir, 'original-state.json')
+  await link(state, kept)
+  await pollOnce([{ path: 'a.json', channel: 'C1' }], state, fakeIo(channelHistory(['C1', [{ ts: '2.0' }]])).io)
+  expect(await readFile(kept, 'utf8'), 'the original file was never written to').toBe(original)
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '2.0']))
+  expect((await readdir(dir)).toSorted(), 'no temporary file is left').toStrictEqual([
+    'original-state.json',
+    'watch-state.json'
+  ])
+})
+
+test('the cursor moves past messages that are not reports', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['C1', '1.0'])))
+  const { io, started } = fakeIo(channelHistory(['C1', [{ ts: '3.0', subtype: 'channel_join' }, { ts: '2.0' }]]))
+  await pollOnce([{ path: 'a.json', channel: 'C1' }], state, io)
+  expect(started.length).toBe(1)
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '3.0']))
+})
+
+test("a cursor moved past non-reports is saved even when a later channel's poll fails", async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['C1', '1.0'], ['C2', '1.0'])))
+  const io: WatchIo = {
+    ...fakeIo(channelHistory()).io,
+    history: async (channel) =>
+      channel === 'C1' ? [{ ts: '2.0', subtype: 'channel_join' }] : Promise.reject(Error('down'))
+  }
+  const jobs = [
+    { path: 'a.json', channel: 'C1' },
+    { path: 'b.json', channel: 'C2' }
+  ]
+  await expect(pollOnce(jobs, state, io)).rejects.toThrow(/down/)
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '2.0'], ['C2', '1.0']))
+})
+
+test('a run that cannot be spawned fails its dispatch, so the report is not marked seen', async () => {
+  const dir = await folder()
+  const job = join(dir, 'benny-triage.job.json')
+  await writeFile(job, JSON.stringify(benny('C1')))
+  const launch = () => {
+    const child = fakeRunner()
+    setImmediate(() => child.emit('error', Object.assign(Error('spawn EAGAIN'), { code: 'EAGAIN' })))
+    return child
+  }
+  const trigger = slackTrigger('C1', '9.1')
+  await expect(startRun('secret', launch)(job, trigger)).rejects.toThrow(/EAGAIN/)
+})
+
+test("a new channel gets its starting cursor even when an earlier channel's poll fails", async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['A', '1.0'])))
+  const io: WatchIo = { ...fakeIo(channelHistory()).io, history: async () => Promise.reject(Error('down')) }
+  const jobs = [
+    { path: 'a.json', channel: 'A' },
+    { path: 'b.json', channel: 'B' }
+  ]
+  await expect(pollOnce(jobs, state, io)).rejects.toThrow(/down/)
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['A', '1.0'], ['B', '1700000000.000000']))
+})
+
+test('one watcher owns a state file at a time, and the claim ends with its process', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  const release = await claimState(state)
+  await expect(claimState(state)).rejects.toThrow(/Another watcher uses/)
+  await expect(claimState(state)).rejects.toThrow(/Another watcher uses/)
+  await release()
+  const again = await claimState(state)
+  await again()
+  const holder = spawn(
+    process.execPath,
+    [
+      '-e',
+      `import(${JSON.stringify(watchModule)}).then(m => m.claimState(${JSON.stringify(state)})).then(() => { console.log("claimed"); setTimeout(() => {}, 60000); })`
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] }
+  )
+  await once(holder.stdout, 'data')
+  await expect(claimState(state)).rejects.toThrow(/Another watcher uses/)
+  const exited = once(holder, 'exit')
+  holder.kill('SIGKILL')
+  await exited
+  const afterCrash = await claimState(state)
+  await afterCrash()
+})
+
+// Windows terminates processes without a TCP port, so the port fallback only runs there.
+if (process.platform === 'win32')
+  test('a Windows watcher can claim state without a TCP port', async () => {
+    const state = join(await folder(), 'watch-state.json')
+    const listen = Server.prototype.listen
+    const listenSpy = vi.spyOn(Server.prototype, 'listen').mockImplementation(function (
+      this: Server,
+      ...args: unknown[]
+    ) {
+      const [address] = args
+      if (typeof address === 'number' || (address && typeof address === 'object' && 'port' in address)) {
+        throw Object.assign(Error('TCP port is reserved'), { code: 'EACCES' })
+      }
+      Reflect.apply(listen, this, args)
+      return this
+    })
+    try {
+      const release = await claimState(state)
+      expect(typeof release).toBe('function')
+      await release()
+    } finally {
+      listenSpy.mockRestore()
+    }
+  })
+
+test('two watchers claiming at once never both win', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  for (let round = 0; round < claimRounds; round += 1) {
+    const claims = await Promise.allSettled([claimState(state), claimState(state), claimState(state)])
+    const won = claims.flatMap((c) => (c.status === 'fulfilled' ? [c.value] : []))
+    expect(won.length, `round ${round}`).toBe(1)
+    await Promise.all(won.map((release) => release()))
+  }
+})
+
+test("a watcher's claim covers the state file under every path that reaches it", async () => {
+  const dir = await folder()
+  const alias = `${dir}-alias`
+  await symlink(dir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const release = await claimState(join(dir, 'watch-state.json'))
+  await expect(claimState(join(alias, 'watch-state.json'))).rejects.toThrow(/Another watcher uses/)
+  await release()
+})
+
+test('an empty or malformed saved cursor stops the watcher instead of replaying history', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  for (const cursor of ['', 'yesterday']) {
+    await writeFile(state, JSON.stringify(cursors(['C1', cursor])))
+    const { io, started } = fakeIo(channelHistory(['C1', [{ ts: '1.000001' }]]))
+    await expect(pollOnce([{ path: 'a.json', channel: 'C1' }], state, io)).rejects.toThrow(/Invalid watcher state/)
+    expect(started.length).toBe(0)
+  }
+})

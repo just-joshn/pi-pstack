@@ -142,12 +142,12 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-- `npm run check` checks formatting, lint, and TypeScript. `npm test` runs the complete Vitest suite. Use `npm run test:unit` or `npm run test:integration` to run one group.
+- `npm run check` checks formatting, lint, and TypeScript. `npm test` runs the unit, integration, and end-to-end projects under `test/` and checks coverage per source file.
 - The catalog consistency test uses Python 3. Run `python3 scripts/generate.py --check` to check the generated catalog. Run it without `--check` to regenerate the files.
 - `npm run bench` measures catalog search and dependency-view construction.
 - `npm run verify` also runs coverage, audits dependencies, inspects the package, and runs the package smoke test. It stops at the first failed check.
 - `npm run test:package` checks the tarball for nested installs and local credential or Pi state files. It then installs the tarball in a temporary directory and loads the extension without making model calls. The default host is the pinned Pi version. Use `npm run test:package -- 1.6.0` to check Pi 1.6.0.
-- The bundled Statechart CLI tests run offline. Run `npm --prefix src/skills/statechart/scripts test`. Use `test:coverage` in place of `test` for the Node report that includes the CLI subprocesses.
+- Statechart tests run offline in the root suite. From `src/skills/statechart/scripts`, `npm test` and `npm run test:coverage` run standalone Node tests from the development checkout.
 - The root Vitest suite includes the bundled `watch-pr` tests. To check that the same tests also pass under the standalone runtime, use Bun 1.4.5. In `src/skills/poteto-mode/scripts`, run `bun install --frozen-lockfile --ignore-scripts`, `bun run typecheck`, and `bun run test`.
 
 ### Release on npm
@@ -185,7 +185,8 @@ If any candidate fails provenance or changelog verification, the sync writes not
 | `src/automations/benny/` | Benny.                                                        |
 | `src/jobs/`              | The parts that run Benny without you watching.                |
 | `src/reference/`         | Notes on what matches the original and what does not.         |
-| `tests/`                 | The tests.                                                    |
+| `test/`                  | Vitest suites and standalone Statechart checks.              |
+| `tests/`                 | Test fixtures and the release writer shell check.             |
 
 The skills, plans, agents, guide and Benny are copied from the original pstack, word for word. Only the sentences that named a Cursor feature were changed, to name the Pi feature that does the same thing. Please keep it that way.
 
