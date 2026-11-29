@@ -145,9 +145,9 @@ test('drains inherited pipes when the worker has exited', async () => {
 test('keeps draining an active inherited pipe after launcher exit', async () => {
   const stream = final('late report') + settled
   const writer = `process.send('ready', () => process.disconnect()); let n = 0; const timer = setInterval(() => { process.stderr.write('activity\\n'); if (++n === 15) { clearInterval(timer); process.stdout.write(${JSON.stringify(stream)}); } }, 100);`
-  const launcher = `const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }); child.once('message', () => process.exit(0));`
+  const launcher = `const { spawn } = require('node:child_process'); const child = spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], { detached: process.platform === 'win32', stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }); child.once('message', () => process.exit(0));`
   const outcome = await run(launcher, { timeoutMs: 4000 })
-  expect(outcome.status).toBe('success')
+  expect(outcome.status, JSON.stringify(outcome)).toBe('success')
   expect(outcome.report).toBe('late report')
 })
 
