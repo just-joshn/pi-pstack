@@ -50,6 +50,13 @@ describe("plan GitHub releases from npm", () => {
 		expect(missingReleases(registry, releases)).toEqual({ latest: "0.10.0", versions: ["0.5.1", "0.10.0"] });
 	});
 
+	it("reads one npm 12 result and rejects ambiguous registry responses", () => {
+		const registry = { "dist-tags.latest": "0.5.1", versions: ["0.5.1"] };
+		expect(missingReleases([registry], [])).toEqual({ latest: "0.5.1", versions: ["0.5.1"] });
+		expect(() => missingReleases([], [])).toThrow("Expected one npm package result");
+		expect(() => missingReleases([registry, registry], [])).toThrow("Expected one npm package result");
+	});
+
 	it("keeps the next sync a no-op when the release exists", () => {
 		expect(
 			missingReleases({ "dist-tags.latest": "0.5.0", versions: ["0.1.0", "0.5.0"] }, [

@@ -6,6 +6,11 @@ ADDED:
 
 - Foreground Pi workers show live tool activity and short text previews. Workers still save separate reports and resumable sessions.
 
+CHANGED:
+
+- Test the package on Pi 1.7.0 as well as Pi 1.6.0 and 1.6.1.
+- Update the development toolchain to npm 12 and Vitest 5.
+
 FIXED:
 
 - `pstack_delegate` reports a failed single worker as a tool error even when Pi exits with code 0. Swarms keep both successes and failures in task order.

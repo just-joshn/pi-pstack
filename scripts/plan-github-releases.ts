@@ -42,7 +42,12 @@ function compareVersions(a: string, b: string): number {
 }
 
 export function missingReleases(registry: unknown, releases: unknown): { versions: string[]; latest: string } {
-	const latest = field(registry, "dist-tags.latest");
+	let metadata = registry;
+	if (Array.isArray(metadata)) {
+		assert.equal(metadata.length, 1, "Expected one npm package result");
+		[metadata] = metadata;
+	}
+	const latest = field(metadata, "dist-tags.latest");
 	assert.ok(typeof latest === "string", "npm must report a latest tag");
 	const released = new Set(
 		array(releases)
@@ -50,7 +55,7 @@ export function missingReleases(registry: unknown, releases: unknown): { version
 			.filter((release) => field(release, "draft") === false)
 			.map((release) => field(release, "tag_name")),
 	);
-	const versions = array(field(registry, "versions")).filter(
+	const versions = array(field(metadata, "versions")).filter(
 		(version): version is string =>
 			typeof version === "string" &&
 			version.length <= 256 &&

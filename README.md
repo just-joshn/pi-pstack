@@ -17,7 +17,7 @@ pstack was first made by Lauren Tan for a different coding tool, called Cursor. 
 
 ## What you need
 
-- **Pi** 1.6.0 or 1.6.1
+- **Pi** 1.6.0, 1.6.1, or 1.7.0
 - **Node.js** 22.23.5 or later in the 22.x line, 24.22.3 or later in the 24.x line, or 26.13.1 or later in the 26.x line. We support Linux and macOS. CI also runs Windows checks, but Windows is not supported.
 - **Git**, if you want helpers to work on their own copy of your code
 - **The GitHub tool `gh`**, if you want Pi to work with pull requests
@@ -133,7 +133,7 @@ Set `PSTACK_PI_BIN` to override the Pi executable. An absolute `.js`, `.mjs`, or
 
 ## Working on this package
 
-These steps are for people who change the package itself.
+Use npm 12.2.3 to work on this package.
 
 **Check everything still works:**
 
@@ -162,7 +162,7 @@ Set up trusted publishing once after `stage-npm.yml` is on `main`:
 
 Stage and approve the first version within two days of adding the trusted publisher. If the version on `main` is unpublished, use **Run workflow** to stage it without another version bump.
 
-Merge the release pull request. A stable version increase on `main` runs the release checks, verifies one tarball on both supported Pi versions, and stages it on npm. Other pushes skip staging. Once CI passes, open **Staged Packages** on npmjs.com. Review the version and tag, click **Approve**, and complete 2FA. You do not need to run a local release command or create a tag.
+Merge the release pull request. A stable version increase on `main` runs the release checks, verifies one tarball on the supported Pi versions, and stages it on npm. Other pushes skip staging. Once CI passes, open **Staged Packages** on npmjs.com. Review the version and tag, click **Approve**, and complete 2FA. You do not need to run a local release command or create a tag.
 
 If a run fails before staging, use **Re-run jobs** on its GitHub Actions run. If the artifact expired, rerun all jobs to rebuild it. If the version is still on `main`, you can also open **Stage npm package** in **Actions** and click **Run workflow**. Select `main` and enter the exact version in its `package.json`. For an older release, select **backfill** to leave the `latest` tag unchanged. The workflow cannot recover missing source or assign a new version to existing source. If npm already has a staged entry for the version, review that entry instead of staging it again. If the entry has the wrong tag, reject it on npmjs.com before you rerun the workflow.
 

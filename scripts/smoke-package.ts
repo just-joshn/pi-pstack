@@ -31,7 +31,8 @@ try {
 			timeout: 60_000,
 		},
 	);
-	const packs: unknown = JSON.parse(output);
+	const packed: unknown = JSON.parse(output);
+	const packs = isRecord(packed) ? Object.values(packed) : packed;
 	assert(Array.isArray(packs) && packs.length === 1, "Expected exactly one packed tarball");
 	const pack: unknown = packs[0];
 	const filename = `${manifest.name}-${manifest.version}.tgz`;

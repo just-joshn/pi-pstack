@@ -55,8 +55,10 @@ jobs:
         with:
           node-version: '26.13.1'
           package-manager-cache: false
-      - name: Check npm version
-        run: test "npm@$(npm --version)" = "$(jq -er '.packageManager' package.json)"
+      - name: Pin npm
+        run: |
+          npm install --global --ignore-scripts npm@12.2.3
+          test "npm@$(npm --version)" = "$(jq -er '.packageManager' package.json)"
       - name: Read existing GitHub releases
         env:
           GH_TOKEN: ${{ github.token }}
