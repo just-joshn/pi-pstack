@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.5.2 (Unreleased)
 
 ADDED:
 
-- Foreground Pi workers stream tool activity and text previews while keeping their own reports and resumable sessions.
+- Foreground Pi workers show live tool activity and short text previews. Workers still save separate reports and resumable sessions.
 
 FIXED:
 
-- Delegation detects Pi model failures even when the JSON worker exits with code zero.
+- `pstack_delegate` reports a failed single worker as a tool error even when Pi exits with code 0. Swarms keep both successes and failures in task order.
 - On shutdown, pstack waits briefly for running workers to stop and save their final state.
 
 ## 0.5.1 (Unreleased)
