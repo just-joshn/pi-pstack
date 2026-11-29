@@ -4,7 +4,8 @@
 
 ADDED:
 
-- Foreground Pi workers show live tool activity and short text previews. Workers still save separate reports and resumable sessions.
+- Foreground Pi workers show live activity together and display usage for each result. Expand a result to read its Markdown report. Workers still save separate reports and resumable sessions.
+- Press `Ctrl+C` once during foreground delegation to stop its workers without quitting Pi.
 
 CHANGED:
 
