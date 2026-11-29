@@ -41,7 +41,7 @@ async function watch(jobs: readonly Watched[], statePath: string, request: Watch
   }
 }
 
-async function liveIo(env: NodeJS.ProcessEnv): Promise<WatchIo> {
+function liveIo(env: NodeJS.ProcessEnv): WatchIo {
   const token = env.PSTACK_SLACK_TRIGGER_TOKEN
   const secret = env.PSTACK_EVENT_SECRET
   if (!token || !secret) throw Error('Set PSTACK_SLACK_TRIGGER_TOKEN and PSTACK_EVENT_SECRET')
@@ -55,7 +55,7 @@ async function liveIo(env: NodeJS.ProcessEnv): Promise<WatchIo> {
  * @param deps replaced in tests so no request leaves the process
  */
 export async function watchSlack(request: WatchRequest, deps: WatchDeps = {}): Promise<number> {
-  const io = deps.io ?? (await liveIo(deps.env ?? process.env))
+  const io = deps.io ?? liveIo(deps.env ?? process.env)
   const [first] = request.paths
   const paths = request.paths.map((path) => resolve(path))
   const jobs = await watchedJobs(paths)

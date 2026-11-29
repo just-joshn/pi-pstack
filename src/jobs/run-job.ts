@@ -47,7 +47,6 @@ interface Runtime {
   readonly announce: Announce | undefined
   readonly stopping: AbortController
   readonly slot: ChildSlot
-  readonly trackChild: (child: ChildProcess) => void
 }
 interface Session extends Runtime {
   readonly job: Job
@@ -69,6 +68,7 @@ interface Session extends Runtime {
 const git = promisify(execFile)
 const errorCode = (error: unknown) => (isRecord(error) && typeof error.code === 'string' ? error.code : 'unknown error')
 const notStarted = (error: string) => ({ status: 'not-started', code: 1, error })
+const unableToStart = (reason: string) => notStarted(`Unable to start Pi (${reason}); check PSTACK_PI_BIN`)
 
 function processAnnounce(): Announce | undefined {
   if (!process.send || !process.connected) return undefined
@@ -79,17 +79,13 @@ function processAnnounce(): Announce | undefined {
 }
 
 function runtimeFor(deps: JobRunDeps): Runtime {
-  const slot: ChildSlot = { child: undefined, forceStop: undefined }
   return {
     env: deps.env ?? process.env,
     out: deps.out ?? ((text: string) => void process.stdout.write(text)),
     err: deps.err ?? ((text: string) => void process.stderr.write(text)),
     announce: 'announce' in deps ? deps.announce : processAnnounce(),
     stopping: new AbortController(),
-    slot,
-    trackChild: (child) => {
-      slot.child = child
-    }
+    slot: { child: undefined, forceStop: undefined }
   }
 }
 
@@ -267,16 +263,17 @@ async function sharedSkillFilesOrFailure(session: Session) {
       ? notStarted(`pstack skills not in the checkout's project scope: ${unresolved.join(', ')}`)
       : files
   } catch (error) {
-    return notStarted(`Unable to start Pi (${errorCode(error)}); check PSTACK_PI_BIN`)
+    return unableToStart(errorCode(error))
   }
 }
 
-async function prepareBennyRun(session: Session, defaultBranch: string | undefined) {
-  if (!defaultBranch) return undefined
+async function prepareBennyRun(session: Session) {
+  if (session.job.kind === 'custom') return undefined
+  const branch = session.job.config.defaultBranch
   try {
-    await checkout(session, defaultBranch)
+    await checkout(session, branch)
   } catch {
-    return notStarted(`Could not check out origin/${defaultBranch} in ${session.repository}`)
+    return notStarted(`Could not check out origin/${branch} in ${session.repository}`)
   }
   const files = await sharedSkillFilesOrFailure(session)
   if (!(files instanceof Map)) return files
@@ -287,7 +284,9 @@ async function prepareBennyRun(session: Session, defaultBranch: string | undefin
 const launchFailure = (launched: boolean, reason: string, runDir: string): Outcome =>
   launched
     ? { status: 'unconfirmed', code: 1, error: `Pi run failed after launch (${reason}); inspect ${runDir}` }
-    : { status: 'not-started', code: 1, error: `Unable to start Pi (${reason}); check PSTACK_PI_BIN` }
+    : unableToStart(reason)
+
+const stopped = (): Outcome => ({ status: 'stopped', code: 1, error: 'Stopped before Pi started' })
 
 async function runPi(session: Session): Promise<Outcome> {
   let out: FileHandle | undefined
@@ -295,13 +294,14 @@ async function runPi(session: Session): Promise<Outcome> {
   try {
     out = await open(session.log, 'wx', privateFileMode)
     err = await open(session.errorLog, 'wx', privateFileMode)
-    if (session.stopping.signal.aborted) return { status: 'stopped', code: 1, error: 'Stopped before Pi started' }
+    if (session.stopping.signal.aborted) return stopped()
     const child = spawn(...piCommand(session.piBin, session.args), {
       cwd: session.cwd,
       env: session.piEnv,
       stdio: ['pipe', out.fd, err.fd]
     })
-    session.trackChild(child)
+    const { slot } = session
+    slot.child = child
     const stdin = child.stdin
     if (!stdin) throw Error('Pi started without a prompt stream')
     const exited = once(child, 'exit')
@@ -324,11 +324,8 @@ async function runPi(session: Session): Promise<Outcome> {
   }
 }
 
-const stopped = (): Outcome => ({ status: 'stopped', code: 1, error: 'Stopped before Pi started' })
-
 async function execute(session: Session): Promise<Outcome> {
-  const benny = session.job.kind === 'custom' ? undefined : session.job.config.defaultBranch
-  const prepared = await prepareBennyRun(session, benny)
+  const prepared = await prepareBennyRun(session)
   // A stop during preparation wins over whatever preparation reported.
   return session.stopping.signal.aborted ? stopped() : (prepared ?? (await runPi(session)))
 }
