@@ -12,6 +12,7 @@ import { expect, onTestFinished, test } from 'vitest'
 
 import { sharedSkills } from '../../src/jobs/job-check.ts'
 import { planRun, readJob } from '../../src/jobs/job-input.ts'
+import { runJob } from '../../src/jobs/run-job.ts'
 import { startRun } from '../../src/jobs/slack-watch.ts'
 import { srcDir } from '../../src/lib/catalog.ts'
 import { mcpExtensions } from '../../src/lib/mcp-access.ts'
@@ -446,6 +447,27 @@ async function runLog(runs: string) {
   }
   return pid
 }
+
+test('rejected callable runs do not retain process listeners', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pstack-entry-rejected-'))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  const events = ['SIGINT', 'SIGTERM', 'message'] as const
+  const before = new Map(events.map((event) => [event, process.listeners(event)]))
+  try {
+    for (const name of ['missing-one.json', 'missing-two.json']) {
+      await expect(runJob({ jobFile: join(dir, name), eventFile: undefined })).rejects.toMatchObject({
+        code: 'ENOENT'
+      })
+    }
+    for (const event of events) expect(process.listeners(event)).toEqual(before.get(event))
+  } finally {
+    for (const event of events) {
+      for (const listener of process.listeners(event)) {
+        if (!before.get(event)?.includes(listener)) process.off(event, listener)
+      }
+    }
+  }
+})
 
 test('a stopped runner terminates its Pi and records the run as stopped', jobTimeout, async () => {
   const { job, enabled, runs } = await fixture('custom')

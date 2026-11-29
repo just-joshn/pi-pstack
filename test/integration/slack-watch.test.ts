@@ -16,6 +16,7 @@ import {
   type WatchIo,
   watchedJobs
 } from '../../src/jobs/slack-watch.ts'
+import * as support from '../../src/support.ts'
 import { sandbox } from './host.ts'
 
 const watchModule = new URL('../../src/jobs/slack-watch.ts', import.meta.url).href
@@ -252,6 +253,21 @@ test('the cursor file is replaced whole, never rewritten in place', async () => 
     'original-state.json',
     'watch-state.json'
   ])
+})
+
+test('a final report does not cause a duplicate cursor write', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['C1', '1.0'])))
+  const writes = vi.spyOn(support, 'atomicWrite')
+  const { io, started } = fakeIo(channelHistory(['C1', [{ ts: '2.0' }]]))
+  await pollOnce([{ path: 'a.json', channel: 'C1' }], state, io)
+  expect(started).toHaveLength(1)
+  expect(writes.mock.calls.map(([, value]) => String(value))).toStrictEqual([
+    `${JSON.stringify(cursors(['C1', '1.0']), null, 2)}\n`,
+    `${JSON.stringify(cursors(['C1', '2.0']), null, 2)}\n`
+  ])
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '2.0']))
 })
 
 test('the cursor moves past messages that are not reports', async () => {
