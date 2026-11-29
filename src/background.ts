@@ -21,42 +21,60 @@ const statusFile = (dir: string, id: string) => join(dir, `${id}${STATUS_SUFFIX}
 const writeStatus = (dir: string, id: string, status: object) =>
   atomicWrite(statusFile(dir, id), JSON.stringify({ ...status, at: new Date().toISOString() }))
 
-interface Worker {
-  id: string
-  dir: string
-  controller: AbortController
-  fields: object
-  state: 'admitting' | 'queued' | 'running'
-  completion?: Promise<void>
-}
-
 interface Registry {
   workers: Map<string, Worker>
-  terminalWrites: WeakMap<Worker, Promise<void>>
   closed: boolean
 }
 
-function finish(registry: Registry, worker: Worker, status: object) {
-  const written = registry.terminalWrites.get(worker)
-  if (written !== undefined) return written
-  const settling = writeStatus(worker.dir, worker.id, { ...status, ...worker.fields }).finally(() => {
-    registry.workers.delete(worker.id)
-  })
-  registry.terminalWrites.set(worker, settling)
-  return settling
+class Worker {
+  readonly id: string
+  readonly dir: string
+  readonly fields: object
+  readonly controller = new AbortController()
+  readonly #completion = Promise.withResolvers<void>()
+  readonly completed = this.#completion.promise
+  #terminalWrite: Promise<void> | undefined = undefined
+  state: 'admitting' | 'queued' | 'running' = 'admitting'
+
+  constructor(id: string, dir: string, fields: object) {
+    this.id = id
+    this.dir = dir
+    this.fields = fields
+  }
+
+  release(registry: Registry) {
+    if (registry.workers.get(this.id) === this) registry.workers.delete(this.id)
+    this.#completion.resolve()
+  }
+
+  finish(registry: Registry, status: object) {
+    this.#terminalWrite ??= writeStatus(this.dir, this.id, { ...status, ...this.fields }).finally(() =>
+      this.release(registry)
+    )
+    return this.#terminalWrite
+  }
+
+  async run<T>(registry: Registry, run: () => Promise<T>) {
+    let output: T
+    try {
+      if (this.controller.signal.aborted) fail(`Worker ${this.id} was stopped before it started`)
+      this.state = 'running'
+      output = await run()
+    } catch (error) {
+      const state = this.controller.signal.aborted ? 'stopped' : 'failed'
+      await this.finish(registry, { state, error: errorMessage(error) })
+      throw error
+    }
+    await this.finish(registry, { state: 'done' })
+    return output
+  }
 }
 
 async function enqueue(registry: Registry, dir: string, ids: readonly string[], fields: object = {}) {
   if (registry.closed) fail('The worker session has shut down')
   if (new Set(ids).size !== ids.length || ids.some((id) => registry.workers.has(id)))
     fail('A worker with the same ID is already active')
-  const queue: Worker[] = ids.map((id) => ({
-    id,
-    dir,
-    controller: new AbortController(),
-    fields,
-    state: 'admitting'
-  }))
+  const queue = ids.map((id) => new Worker(id, dir, fields))
   for (const worker of queue) registry.workers.set(worker.id, worker)
   const writes = await Promise.allSettled(ids.map((id) => writeStatus(dir, id, { state: 'queued' })))
   const failure = writes.find((write) => write.status === 'rejected')
@@ -64,9 +82,8 @@ async function enqueue(registry: Registry, dir: string, ids: readonly string[], 
     const cleanup = await Promise.allSettled(
       queue.map((worker, i) => {
         worker.controller.abort()
-        if (writes[i]?.status === 'fulfilled') return finish(registry, worker, { state: 'stopped' })
-        registry.workers.delete(worker.id)
-        return undefined
+        if (writes[i]?.status === 'fulfilled') return worker.finish(registry, { state: 'stopped' })
+        return worker.release(registry)
       })
     )
     const errors = [...writes, ...cleanup].flatMap((write) => (write.status === 'rejected' ? [write.reason] : []))
@@ -78,29 +95,6 @@ async function enqueue(registry: Registry, dir: string, ids: readonly string[], 
   return queue
 }
 
-async function runWorker<T>(registry: Registry, id: string, run: () => Promise<T>) {
-  const worker = registry.workers.get(id)
-  if (!worker) fail(`Worker ${id} was stopped before it started`)
-  const completion = Promise.withResolvers<void>()
-  worker.completion = completion.promise
-  try {
-    let output: T
-    try {
-      if (worker.controller.signal.aborted) fail(`Worker ${worker.id} was stopped before it started`)
-      worker.state = 'running'
-      output = await run()
-    } catch (error) {
-      const state = worker.controller.signal.aborted ? 'stopped' : 'failed'
-      await finish(registry, worker, { state, error: errorMessage(error) })
-      throw error
-    }
-    await finish(registry, worker, { state: 'done' })
-    return output
-  } finally {
-    completion.resolve()
-  }
-}
-
 async function startBackground(registry: Registry, dir: string, jobs: readonly BackgroundJob[], concurrency: number) {
   const queue = await enqueue(
     registry,
@@ -109,7 +103,7 @@ async function startBackground(registry: Registry, dir: string, jobs: readonly B
   )
   const byId = new Map(jobs.map((job) => [job.id, job]))
   const done = pool(queue, concurrency, (worker) =>
-    runWorker(registry, worker.id, () => {
+    worker.run(registry, () => {
       const job = byId.get(worker.id)
       if (!job) fail(`Missing job for worker ${worker.id}`)
       return job.run(worker.controller.signal)
@@ -139,7 +133,7 @@ async function runForeground<T>(
   else options.signal?.addEventListener('abort', abortQueue, { once: true })
   try {
     return await pool(queue, concurrency, (worker) =>
-      runWorker(registry, worker.id, () => run(worker.id, worker.controller.signal))
+      worker.run(registry, () => run(worker.id, worker.controller.signal))
     )
   } finally {
     options.signal?.removeEventListener('abort', abortQueue)
@@ -147,7 +141,7 @@ async function runForeground<T>(
 }
 
 export function backgroundWorkers() {
-  const registry: Registry = { workers: new Map(), terminalWrites: new WeakMap(), closed: false }
+  const registry: Registry = { workers: new Map(), closed: false }
   return {
     start: (dir: string, jobs: readonly BackgroundJob[], concurrency: number) =>
       startBackground(registry, dir, jobs, concurrency),
@@ -166,20 +160,26 @@ export function backgroundWorkers() {
       const worker = registry.workers.get(id)
       if (!worker || worker.state === 'admitting') fail(`No queued or running worker ${id} in this session`)
       worker.controller.abort()
-      if (worker.state === 'queued') await finish(registry, worker, { state: 'stopped' })
+      if (worker.state === 'queued') await worker.finish(registry, { state: 'stopped' })
     },
     async stopAll() {
       registry.closed = true
-      const stopping: Promise<void>[] = []
-      for (const worker of registry.workers.values()) {
+      const stopping = Array.from(registry.workers.values(), (worker) => {
         worker.controller.abort()
-        if (worker.state === 'queued') stopping.push(finish(registry, worker, { state: 'stopped' }))
-        else if (worker.completion !== undefined) stopping.push(worker.completion)
-      }
+        return worker.state === 'queued' ? worker.finish(registry, { state: 'stopped' }) : worker.completed
+      })
       if (!stopping.length) return
       const deadline = new AbortController()
       try {
-        await Promise.race([Promise.all(stopping), delay(STOP_TIMEOUT_MS, undefined, { signal: deadline.signal })])
+        const completed = await Promise.race([
+          Promise.allSettled(stopping),
+          delay(STOP_TIMEOUT_MS, undefined, { signal: deadline.signal })
+        ])
+        if (completed !== undefined) {
+          const errors = completed.flatMap((item) => (item.status === 'rejected' ? [item.reason] : []))
+          if (errors.length === 1) throw errors[0]
+          if (errors.length) throw new AggregateError(errors, 'Could not stop workers')
+        }
       } finally {
         deadline.abort()
       }

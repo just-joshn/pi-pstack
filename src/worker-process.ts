@@ -34,7 +34,8 @@ const DIAGNOSTIC_LIMIT = 16_384
 const PREVIEW_LIMIT = 240
 const TOOL_LABEL_LIMIT = 80
 const UPDATE_INTERVAL_MS = 150
-const KILL_DELAY_MS = 1000
+const PIPE_IDLE_MS = 1000
+const TERM_GRACE_MS = 2000
 const LINE_FEED = 10
 const REPORT_NOTICE = '\n[Report truncated. Read the saved Pi session for the full message.]'
 
@@ -65,7 +66,6 @@ class WorkerStream {
   killTimer: ReturnType<typeof setTimeout> | undefined = undefined
   drainTimer: ReturnType<typeof setTimeout> | undefined = undefined
   deadline: ReturnType<typeof setTimeout> | undefined = undefined
-  finished: boolean = false
 
   constructor(options: WorkerProcessOptions, resolve: (outcome: WorkerRunOutcome) => void, child: ChildProcess) {
     this.options = options
@@ -87,8 +87,10 @@ class WorkerStream {
   terminate(reason: WorkerTermination) {
     if (this.termination) return
     this.termination = reason
+    clearTimeout(this.drainTimer)
+    this.drainTimer = undefined
     this.kill('SIGTERM')
-    this.killTimer = setTimeout(() => this.kill('SIGKILL'), KILL_DELAY_MS)
+    this.killTimer = setTimeout(() => this.forceClose(), TERM_GRACE_MS)
   }
 
   protocolError(reason: string) {
@@ -177,6 +179,7 @@ class WorkerStream {
   }
 
   readStdout(chunk: Buffer) {
+    this.drainTimer?.refresh()
     for (let offset = 0; offset < chunk.length && this.termination?.status !== 'failed'; ) {
       const newline = chunk.indexOf(LINE_FEED, offset)
       const end = newline === -1 ? chunk.length : newline
@@ -196,21 +199,21 @@ class WorkerStream {
   }
 
   readStderr(chunk: Buffer) {
+    this.drainTimer?.refresh()
     this.diagnostics = (this.diagnostics + this.stderr.write(chunk)).slice(-DIAGNOSTIC_LIMIT)
   }
 
-  handleExit(code: number | null, signal: NodeJS.Signals | null) {
-    this.drainTimer = setTimeout(() => {
-      this.kill('SIGKILL')
-      this.child.stdout?.destroy()
-      this.child.stderr?.destroy()
-      this.settle(code, signal)
-    }, KILL_DELAY_MS)
+  forceClose() {
+    this.kill('SIGKILL')
+    this.child.stdout?.destroy()
+    this.child.stderr?.destroy()
+  }
+
+  handleExit() {
+    if (!this.termination) this.drainTimer = setTimeout(() => this.forceClose(), PIPE_IDLE_MS)
   }
 
   settle(code: number | null, signal: NodeJS.Signals | null) {
-    if (this.finished) return
-    this.finished = true
     clearTimeout(this.deadline)
     clearTimeout(this.killTimer)
     clearTimeout(this.drainTimer)
@@ -253,8 +256,8 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
     child.stdout?.on('data', (chunk: Buffer) => stream.readStdout(chunk))
     child.stderr?.on('data', (chunk: Buffer) => stream.readStderr(chunk))
     child.on('error', () => stream.failStart())
-    child.on('exit', (code, signal) => stream.handleExit(code, signal))
-    child.on('close', (code, signal) => stream.settle(code, signal))
+    child.once('exit', () => stream.handleExit())
+    child.once('close', (code, signal) => stream.settle(code, signal))
     if (options.signal?.aborted) stream.onAbort()
     else options.signal?.addEventListener('abort', stream.onAbort, { once: true })
     stream.startDeadline(options.timeoutMs)
