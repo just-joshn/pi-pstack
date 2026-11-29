@@ -1,6 +1,6 @@
 import { fixture } from './fixture.ts'
 import { mkdir, readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
 
@@ -45,7 +45,15 @@ function modelTable(...models: string[]): Run {
     .join('\n')
   return { code: 0, stderr: '', stdout }
 }
+function probeReport(...models: string[]): Run {
+  return {
+    code: 0,
+    stderr: '',
+    stdout: `${JSON.stringify({ type: 'entry_appended', entry: { type: 'custom', customType: 'pstack-worker-models', data: models } })}\n`
+  }
+}
 const listsModels = (args: readonly string[]) => args.includes('--list-models')
+const probesModels = (args: readonly string[]) => args.some((arg) => basename(arg) === 'model-probe.ts')
 const loadedBy = (args: readonly string[]) => args.filter((_, i) => args[i - 1] === '-e')
 const unlisted: Record<string, HostOptions> = {
   'no loaded extension registers a command': { loadedExtensions: [] },
@@ -124,6 +132,31 @@ test('setup lists each worker model once, in sorted order', async () => {
   ]
   await h.cmd('setup-pstack', 'show')
   expect(h.shown().available).toStrictEqual(['anthropic/claude', 'openai/gpt'])
+})
+
+test('an Anthropic override owns the same catalog as the built-in provider', async () => {
+  const provider = '/extensions/oauth.ts'
+  const unrelated = '/extensions/unrelated.ts'
+  const workers: string[][] = []
+  const h = host({
+    extensionProviders: ['anthropic'],
+    loadedExtensions: [provider, unrelated],
+    execute: async (bin, args) => {
+      if (bin === 'git') return noRepository
+      if (listsModels(args)) return modelTable('anthropic/claude', 'google/gemini')
+      if (probesModels(args)) {
+        const models = loadedBy(args).includes(provider) ? ['anthropic/claude'] : []
+        return probeReport(...models)
+      }
+      workers.push(args)
+      return { code: 0, stdout: 'worker report', stderr: '' }
+    }
+  })
+  await h.cmd('setup-pstack', 'show')
+  expect(h.shown().available).toContain('anthropic/claude')
+  const result = delegated(await h.call('pstack_delegate', swarm))
+  expect(fulfilled(result.outputs).model).toBe('anthropic/claude')
+  expect(loadedBy(nth(workers, 0))).toStrictEqual([provider])
 })
 
 test('a worker loads only the extension that lists its model', async () => {
