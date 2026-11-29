@@ -31,8 +31,6 @@ async function outcome(name: string, spec: string, config: string) {
 
 const verdicts = (rules: { rule: unknown; outcome: unknown }[]) => rules.map(({ rule, outcome }) => ({ rule, outcome }))
 
-// A run the report rejects with a message explains why it stopped; read that
-// message as a value so every test asserts on the wording with expect().
 async function rejection(run: Promise<unknown>): Promise<Error> {
   try {
     await run
@@ -43,7 +41,6 @@ async function rejection(run: Promise<unknown>): Promise<Error> {
   throw new Error('the chart run was expected to reject')
 }
 
-// The fixture's third seen value, which the second state adds to the set.
 const thirdSeen = 3
 
 test('holds every rule and draws the whole graph when TLC finds no error', async () => {
@@ -74,8 +71,6 @@ test('marks the terminal state a deadlock ends on', async () => {
   expect(verdicts(result.rules)).toStrictEqual([{ rule: { kind: 'deadlock', name: 'NoDeadlock' }, outcome: 'broken' }])
   const states = [...result.graph.states.values()]
   expect(states.map((state) => state.vars.x)).toStrictEqual([0, 1, 2])
-  // The dead-end pass marks the state with no outgoing step, and the trace
-  // that ends there does not add the same rule twice.
   expect(states[2]?.breaks).toStrictEqual([{ kind: 'deadlock', name: 'NoDeadlock' }])
   expect(states[2]?.ends).toStrictEqual([{ kind: 'deadlock', name: 'NoDeadlock' }])
   expect(states[0]?.ends).toStrictEqual(undefined)
@@ -241,7 +236,6 @@ test('keeps every TLA+ value kind readable in a graph state', async () => {
   expect(second?.vars.range).toStrictEqual({ kind: 'interval', lo: 0, hi: 3 })
   expect(second?.breaks).toStrictEqual([{ kind: 'invariant', name: 'Types' }])
   expect(second?.ends).toStrictEqual([{ kind: 'invariant', name: 'Types' }])
-  // The counterexample matches the dumped state by value, so no extra state appears.
   expect(result.graph.states.size).toBe(2)
   expect(result.paths).toBe(undefined)
   expect(result.graph.steps.map((step) => step.action)).toStrictEqual(['Next'])

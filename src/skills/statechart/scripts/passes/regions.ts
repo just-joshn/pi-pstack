@@ -81,12 +81,14 @@ const insideCount = (layout: Layout) => {
   return inside
 }
 
-const comboOf = (layout: Layout) => {
+type Combo = Pick<Layout, 'tla' | 'kinds' | 'names'>
+
+const comboOf = (layout: Combo) => {
   if (layout.names.length === 1) return (i: number) => nth(nth(layout.kinds, 0), i)
   return (i: number) => layout.kinds.map((kind) => nth(kind, i)).join(',')
 }
 
-const dirtyOf = (layout: Layout) => {
+const dirtyOf = (layout: Combo & Pick<Layout, 'order'>) => {
   const combo = comboOf(layout)
   const dirty = new Map<number | string, number>()
   for (const i of layout.order) {
@@ -97,7 +99,7 @@ const dirtyOf = (layout: Layout) => {
   return dirty
 }
 
-const cleanOf = (layout: Layout, dirty: Map<number | string, number>) => {
+const cleanOf = (layout: Combo, dirty: Map<number | string, number>) => {
   const clean = new Uint8Array(layout.tla.length)
   if (!dirty.size) {
     clean.fill(1)
@@ -121,7 +123,7 @@ const marked = (size: number, found: Bug[], index: Map<string, number>) => {
 const layoutOf = (walk: Walk, labels: Labels, order: Int32Array, found: Bug[]) => {
   const size = walk.states.length
   const { lead, looped } = marked(size, found, walk.index)
-  const layout: Layout = {
+  const layoutData = {
     tla: walk.states,
     index: walk.index,
     from: walk.from,
@@ -138,12 +140,10 @@ const layoutOf = (walk: Walk, labels: Labels, order: Int32Array, found: Bug[]) =
     order,
     lead,
     looped,
-    clean: new Uint8Array(size),
     notes: labels.notes
   }
-  const dirty = dirtyOf(layout)
-  layout.clean = cleanOf(layout, dirty)
-  return { layout, dirty }
+  const dirty = dirtyOf(layoutData)
+  return { layout: { ...layoutData, clean: cleanOf(layoutData, dirty) }, dirty }
 }
 
 const parentsOf = (states: Map<string, ChartState>) => {

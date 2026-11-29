@@ -359,45 +359,6 @@ function statusOnlyResult(stamp: VerdictStamp, rows: T.NonEmpty<T.PrSnapshot>): 
   }
 }
 
-function decisionResult(
-  stamp: VerdictStamp,
-  mode: 'single' | 'stack',
-  decision: T.PrDecision | T.StackDecision
-): StepResult<T.TerminalVerdict> | null {
-  if (decision.kind === 'blocker')
-    return {
-      kind: 'terminal',
-      verdict: blockerVerdict(stamp, decision.blocker)
-    }
-  if (decision.kind === 'ready' || decision.kind === 'merged')
-    return {
-      kind: 'terminal',
-      verdict: stamp(
-        {
-          kind: 'READY',
-          terminal: true,
-          exitCode: exitCodeSuccess,
-          scope: { kind: 'single', pr: decision.pr }
-        },
-        mode
-      )
-    }
-  if (decision.kind === 'clear')
-    return {
-      kind: 'terminal',
-      verdict: stamp(
-        {
-          kind: 'READY',
-          terminal: true,
-          exitCode: exitCodeSuccess,
-          scope: { kind: 'stack', prs: decision.prs }
-        },
-        mode
-      )
-    }
-  return null
-}
-
 function waitResult(
   stamp: VerdictStamp,
   intervalSeconds: number,
@@ -434,8 +395,25 @@ export async function runSimple(args: {
       args.mode === 'single'
         ? classifyPr(complete[0], args.options.allowDraft)
         : selectTierMajorStackDecision(complete, args.options.allowDraft)
-    const settled = decisionResult(stamp, args.mode, decision)
-    if (settled !== null) return settled
+    if (decision.kind === 'blocker')
+      return {
+        kind: 'terminal',
+        verdict: blockerVerdict(stamp, decision.blocker)
+      }
+    if (decision.kind === 'ready' || decision.kind === 'merged' || decision.kind === 'clear')
+      return {
+        kind: 'terminal',
+        verdict: stamp(
+          {
+            kind: 'READY',
+            terminal: true,
+            exitCode: exitCodeSuccess,
+            scope:
+              decision.kind === 'clear' ? { kind: 'stack', prs: decision.prs } : { kind: 'single', pr: decision.pr }
+          },
+          args.mode
+        )
+      }
     if (decision.kind !== 'waiting') throw new Error('snapshot has no classified decision')
     args.dependencies.emit(
       stamp({

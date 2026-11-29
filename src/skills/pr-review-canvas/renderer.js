@@ -143,25 +143,20 @@ function readHunkStart(line) {
   return { oldLine: Number.parseInt(match[1], 10), newLine: Number.parseInt(match[2], 10) }
 }
 
-function nextState(state, changes) {
-  return { ...state, ...changes }
-}
-
 function readHunk(line, state) {
   const start = readHunkStart(line)
   const entry = { type: 'hunk', text: line }
-  const positioned = start ? nextState(state, { oldLine: start.oldLine, newLine: start.newLine }) : state
-  return { entry, state: nextState(positioned, { previousDel: false, previousAdd: false }) }
+  return { entry, state: { ...state, ...start, previousDel: false, previousAdd: false } }
 }
 
 function readAdd(line, state) {
   const entry = { type: 'add', code: line.slice(1), newLine: state.newLine, consecutive: state.previousAdd }
-  return { entry, state: nextState(state, { newLine: state.newLine + 1, previousAdd: true, previousDel: false }) }
+  return { entry, state: { ...state, newLine: state.newLine + 1, previousAdd: true, previousDel: false } }
 }
 
 function readDel(line, state) {
   const entry = { type: 'del', code: line.slice(1), oldLine: state.oldLine, consecutive: state.previousDel }
-  return { entry, state: nextState(state, { oldLine: state.oldLine + 1, previousDel: true, previousAdd: false }) }
+  return { entry, state: { ...state, oldLine: state.oldLine + 1, previousDel: true, previousAdd: false } }
 }
 
 function readContext(line, state) {
@@ -169,12 +164,13 @@ function readContext(line, state) {
   const entry = { type: 'ctx', code, oldLine: state.oldLine, newLine: state.newLine }
   return {
     entry,
-    state: nextState(state, {
+    state: {
+      ...state,
       oldLine: state.oldLine + 1,
       newLine: state.newLine + 1,
       previousDel: false,
       previousAdd: false
-    })
+    }
   }
 }
 

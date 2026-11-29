@@ -24,17 +24,14 @@ const writeDraft = (stage: string, files: ReadonlyMap<string, Iterable<string | 
   fs.renameSync(draft, path.join(stage, 'done'))
 }
 
-// The caller selects the executable view module at runtime.
-const loadView = async (viewFile: string | undefined) =>
-  checkView(viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {}, inspect)
-
 /** Run one staged check and write its output into `stage/done`. */
 export const workerMain = async (argv: readonly string[]) => {
   try {
     const [stage, specFile, configFile, viewFile] = argv
     if (stage === undefined || specFile === undefined || configFile === undefined)
       throw new Error('Expected staging, spec, and config paths.')
-    const view = await loadView(viewFile)
+    // The caller selects the executable view module at runtime.
+    const view = checkView(viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {}, inspect)
     const { files, exit } = compile(await check(specFile, configFile), view)
     writeDraft(stage, files)
     return exit
