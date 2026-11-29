@@ -112,11 +112,10 @@ export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, 
   ])
   if (signal?.aborted) fail('Cancelled')
   if (!probeSucceeded(baseline)) fail(`Could not list worker models: ${piBin} --list-models failed`)
-  return new Map(
-    loaded.flatMap((extension, i) =>
-      (listings[i] ?? []).filter((listed) => wanted.has(listed)).map((listed) => [listed, extension] as const)
-    )
+  const reports = loaded.flatMap((extension, i) =>
+    [...new Set(listings[i] ?? [])].filter((listed) => wanted.has(listed)).map((listed) => [listed, extension] as const)
   )
+  return new Map([...Map.groupBy(reports, ([listed]) => listed).values()].filter((group) => group.length === 1).flat())
 }
 
 export function availableWorkerModels(ctx: ExtensionContext, extensions: ReadonlyMap<string, string>) {
