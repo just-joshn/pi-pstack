@@ -185,7 +185,7 @@ If any candidate fails provenance or changelog verification, the sync writes not
 | `src/automations/benny/` | Benny.                                                        |
 | `src/jobs/`              | The parts that run Benny without you watching.                |
 | `src/reference/`         | Notes on what matches the original and what does not.         |
-| `test/`                  | Vitest suites and standalone Statechart checks.              |
+| `test/`                  | Vitest suites and standalone Statechart checks.               |
 | `tests/`                 | Test fixtures and the release writer shell check.             |
 
 The skills, plans, agents, guide and Benny are copied from the original pstack, word for word. Only the sentences that named a Cursor feature were changed, to name the Pi feature that does the same thing. Please keep it that way.

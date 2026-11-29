@@ -103,16 +103,13 @@ test('rejects missing settle, malformed, incomplete and oversized records', asyn
 
 test('cancels a child', async () => {
   const controller = new AbortController()
-  let start: (() => void) | undefined
-  const ready = new Promise<void>((resolve) => {
-    start = resolve
-  })
+  const ready = Promise.withResolvers<void>()
   const progress = event({ type: 'tool_execution_start', toolName: 'read' })
   const pending = run(`process.stdout.write(${JSON.stringify(progress)}); setInterval(() => {}, 1000);`, {
     signal: controller.signal,
-    onActivity: () => start?.()
+    onActivity: () => ready.resolve()
   })
-  await ready
+  await ready.promise
   controller.abort()
   const result = await pending
   expect(result.status).toBe('stopped')
@@ -123,19 +120,16 @@ test('cancels a child', async () => {
 if (process.platform !== 'win32')
   test('escalates cancellation when the child ignores TERM', async () => {
     const controller = new AbortController()
-    let start: (() => void) | undefined
-    const ready = new Promise<void>((resolve) => {
-      start = resolve
-    })
+    const ready = Promise.withResolvers<void>()
     const progress = event({ type: 'tool_execution_start', toolName: 'read' })
     const pending = run(
       `process.on('SIGTERM', () => {}); process.stdout.write(${JSON.stringify(progress)}); setInterval(() => {}, 1000);`,
       {
         signal: controller.signal,
-        onActivity: () => start?.()
+        onActivity: () => ready.resolve()
       }
     )
-    await ready
+    await ready.promise
     controller.abort()
     expect((await pending).status).toBe('stopped')
   })

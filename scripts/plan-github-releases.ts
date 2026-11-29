@@ -50,7 +50,7 @@ export function missingReleases(registry: unknown, releases: unknown): { version
   let metadata = registry
   if (Array.isArray(metadata)) {
     ensureEqual(metadata.length, 1, 'Expected one npm package result')
-    ;[metadata] = metadata
+    metadata = metadata[0]
   }
   const latest = field(metadata, 'dist-tags.latest')
   ensure(typeof latest === 'string', 'npm must report a latest tag')

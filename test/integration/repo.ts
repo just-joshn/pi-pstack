@@ -20,15 +20,6 @@ export async function repo() {
   return cwd
 }
 
-export interface Audited {
-  path: string
-  bare: boolean
-  prunable: boolean
-  merged: boolean | null
-  dirty: boolean | null
-  ignored: number | null
-  activeWorker: boolean
-}
 const createdSchema = Type.Object({ path: Type.String(), base: Type.String() })
 const removedSchema = Type.Object({ removed: Type.String() })
 const auditedSchema = Type.Object({

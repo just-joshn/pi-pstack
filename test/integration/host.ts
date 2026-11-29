@@ -211,12 +211,6 @@ export function host(options: HostOptions = {}) {
 }
 export type Host = ReturnType<typeof host>
 
-export type Setup = ReturnType<typeof fixture<'Setup'>>
-export type Summary = ReturnType<typeof fixture<'Summary'>>
-export type Report = ReturnType<typeof fixture<'Report'>>
-export type Delegated = ReturnType<typeof fixture<'Delegated'>>
-export type Shipped = ReturnType<typeof fixture<'Shipped'>>
-
 export function resultText(response: ToolResponse) {
   const [block] = response.content
   assert(block?.text !== undefined, 'The tool returned no text')

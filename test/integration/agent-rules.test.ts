@@ -5,8 +5,8 @@ import { hasErrorCode } from '../../src/support.ts'
 test('AGENTS.md links to the single repository rule set', async () => {
   const agents = await readFile(new URL('../../AGENTS.md', import.meta.url), 'utf8')
   const linked = [...agents.matchAll(/\]\(docs\/agent-rules\/([^\s/)]+\.md)\)/g)].map((match) => match[1])
-  expect(linked.length > 0, 'AGENTS.md must link to docs/agent-rules/').toBeTruthy()
-  expect(!agents.includes('.agents/rules/'), 'AGENTS.md must not point to the legacy rules').toBeTruthy()
+  expect(linked.length, 'AGENTS.md must link to docs/agent-rules/').toBeGreaterThan(0)
+  expect(agents, 'AGENTS.md must not point to the legacy rules').not.toContain('.agents/rules/')
   const rules = await readdir(new URL('../../docs/agent-rules/', import.meta.url))
   expect(linked.sort()).toStrictEqual(rules.filter((file) => file.endsWith('.md')).sort())
 
