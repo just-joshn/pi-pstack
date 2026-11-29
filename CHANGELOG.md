@@ -9,7 +9,7 @@ ADDED:
 CHANGED:
 
 - Test the package on Pi 1.7.0 as well as Pi 1.6.0 and 1.6.1.
-- Update the development toolchain to npm 12 and Vitest 5.
+- Update the development toolchain to npm 12, Vitest 5, and Biome 2.6.
 
 FIXED:
 
