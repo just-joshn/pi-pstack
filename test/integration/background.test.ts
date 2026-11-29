@@ -592,7 +592,9 @@ test("a resume's outcome and report replace the run it continued", async () => {
   ).outputs[0]?.value.sessionDir
   const resumeCode = 4
   code = resumeCode
-  await expect(() => h.call('pstack_delegate', { mode: 'single', tasks: ['more'], resume: first })).rejects.toThrow()
+  const failed = await h.call('pstack_delegate', { mode: 'single', tasks: ['more'], resume: first })
+  expect(failed.isError).toBe(true)
+  expect(failed.content[0]?.text).toContain(`failed (${resumeCode})`)
   const [worker] = await list()
   expect(worker?.state).toBe('failed')
   expect(worker?.report ?? '').toMatch(/resume-.*\.txt$/)
@@ -642,21 +644,18 @@ test('a running foreground worker or resume can be stopped, and is listed as sto
     '{ outputs: { value: { id: string; sessionDir: string } }[] }',
     readResult(await h.call('pstack_delegate', { mode: 'single', tasks: ['start'] }))
   ).outputs[0]?.value
-  const resumed = h
-    .call('pstack_delegate', {
-      mode: 'single',
-      tasks: ['more'],
-      resume: first?.sessionDir
-    })
-    .then(
-      () => 'finished',
-      (error: unknown) => String(error)
-    )
+  const resumed = h.call('pstack_delegate', {
+    mode: 'single',
+    tasks: ['more'],
+    resume: first?.sessionDir
+  })
   const deadline = Date.now() + waitLimitMs
   while ((await list())[0]?.state !== 'running' && Date.now() < deadline) await settle()
   expect((await list())[0]?.state).toBe('running')
   await list('stop', first?.id)
-  expect(await resumed).toMatch(/killed/)
+  const stopped = await resumed
+  expect(stopped.isError).toBe(true)
+  expect(stopped.content[0]?.text).toMatch(/killed/)
   expect((await list())[0]?.state).toBe('stopped')
 })
 

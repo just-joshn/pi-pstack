@@ -26,6 +26,10 @@ interface Registry {
   closed: boolean
 }
 
+type TerminalStatus = { state: 'done' } | { state: 'failed'; error: string } | { state: 'stopped'; error?: string }
+export type ForegroundSettlement = TerminalStatus | { state: 'write-failed'; error: string }
+type OnSettled = (id: string, outcome: ForegroundSettlement) => void
+
 class Worker {
   readonly id: string
   readonly dir: string
@@ -47,14 +51,21 @@ class Worker {
     this.#completion.resolve()
   }
 
-  finish(registry: Registry, status: object) {
+  finish(registry: Registry, status: TerminalStatus, onSettled?: OnSettled) {
     this.#terminalWrite ??= writeStatus(this.dir, this.id, { ...status, ...this.fields }).finally(() =>
       this.release(registry)
     )
-    return this.#terminalWrite
+    if (!onSettled) return this.#terminalWrite
+    return this.#terminalWrite.then(
+      () => onSettled(this.id, status),
+      (error: unknown) => {
+        onSettled(this.id, { state: 'write-failed', error: errorMessage(error) })
+        throw error
+      }
+    )
   }
 
-  async run<T>(registry: Registry, run: () => Promise<T>) {
+  async run<T>(registry: Registry, run: () => Promise<T>, onSettled?: OnSettled) {
     let output: T
     try {
       if (this.controller.signal.aborted) fail(`Worker ${this.id} was stopped before it started`)
@@ -62,10 +73,10 @@ class Worker {
       output = await run()
     } catch (error) {
       const state = this.controller.signal.aborted ? 'stopped' : 'failed'
-      await this.finish(registry, { state, error: errorMessage(error) })
+      await this.finish(registry, { state, error: errorMessage(error) }, onSettled)
       throw error
     }
-    await this.finish(registry, { state: 'done' })
+    await this.finish(registry, { state: 'done' }, onSettled)
     return output
   }
 }
@@ -115,6 +126,7 @@ async function startBackground(registry: Registry, dir: string, jobs: readonly B
 interface ForegroundOptions {
   signal?: AbortSignal | undefined
   fields?: object
+  onSettled?: OnSettled | undefined
 }
 
 async function runForeground<T>(
@@ -133,7 +145,7 @@ async function runForeground<T>(
   else options.signal?.addEventListener('abort', abortQueue, { once: true })
   try {
     return await pool(queue, concurrency, (worker) =>
-      worker.run(registry, () => run(worker.id, worker.controller.signal))
+      worker.run(registry, () => run(worker.id, worker.controller.signal), options.onSettled)
     )
   } finally {
     options.signal?.removeEventListener('abort', abortQueue)

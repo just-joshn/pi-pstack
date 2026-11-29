@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { isKeyRelease, matchesKey } from '@earendil-works/pi-tui'
 import { type Static, Type } from 'typebox'
 
 import type { BackgroundWorkers } from './background.ts'
@@ -26,7 +27,8 @@ import { errorMessage, isRecord, parseJson } from './lib/validation.ts'
 import { availableWorkerModels, modelName, readConfig, workerExtensions, workerIsolation } from './models.ts'
 import { type ParentDiff, saveParentDiff } from './parent-diff.ts'
 import { artifacts, atomicWrite, fail, piBin, result, stringEnum } from './support.ts'
-import { runWorkerProcess, type WorkerActivity, type WorkerRunOutcome } from './worker-process.ts'
+import { runWorkerProcess, type WorkerActivity } from './worker-process.ts'
+import { renderWorkerResult, WorkerLog, type RenderTheme, type WorkerDetails } from './worker-view.ts'
 import { type BusyPaths, createWorktree } from './worktrees.ts'
 
 const modes = ['single', 'swarm', 'arena', 'interrogate'] as const
@@ -198,7 +200,6 @@ interface WorkerRequest {
   id?: string
   shell?: boolean | undefined
 }
-type WorkerProgress = { status: 'running'; activity: WorkerActivity } | { status: WorkerRunOutcome['status'] }
 
 interface RunnerOptions {
   dir: string
@@ -209,7 +210,7 @@ interface RunnerOptions {
   timeoutMs?: number | 'none'
   diff: ParentDiff | undefined
   signal: AbortSignal | undefined
-  progress: ((id: string, progress: WorkerProgress) => void) | undefined
+  log: WorkerLog | undefined
 }
 
 function diffNotes(diff: ParentDiff | undefined) {
@@ -264,7 +265,7 @@ const isWorkerRecord = (value: unknown): value is WorkerRecord =>
   isThinking(value.thinking)
 
 async function execWorker(
-  options: Pick<RunnerOptions, 'signal' | 'progress' | 'timeoutMs'>,
+  options: Pick<RunnerOptions, 'signal' | 'log' | 'timeoutMs'>,
   worker: WorkerRecord,
   run: { thinking: Thinking; prompt: string; report: string }
 ) {
@@ -278,16 +279,16 @@ async function execWorker(
     thinking: run.thinking,
     prompt: run.prompt
   })
-  const progress = options.progress
-  progress?.(worker.id, { status: 'running', activity: { tool: null, preview: '' } })
+  const log = options.log
+  log?.update(worker.id, worker.model, { status: 'running', activity: { tool: null, preview: '' } })
   const exec = await runWorkerProcess({
     bin: piBin,
     args,
     cwd: worker.cwd,
     ...(options.timeoutMs !== 'none' && { timeoutMs: options.timeoutMs ?? WORKER_TIMEOUT_MS }),
     signal: options.signal,
-    ...(progress && {
-      onActivity: (activity: WorkerActivity) => progress(worker.id, { status: 'running', activity })
+    ...(log && {
+      onActivity: (activity: WorkerActivity) => log.update(worker.id, worker.model, { status: 'running', activity })
     })
   })
   const diagnosticPath = run.report.replace(/\.txt$/, '.stderr.txt')
@@ -295,7 +296,14 @@ async function execWorker(
     writeFile(run.report, exec.report, { mode: 0o600 }),
     writeFile(diagnosticPath, exec.diagnostics, { mode: 0o600 })
   ])
-  progress?.(worker.id, { status: exec.status })
+  const reported = { usage: exec.usage, report: run.report, summary: exec.report }
+  log?.stage(
+    worker.id,
+    worker.model,
+    exec.status === 'failed'
+      ? { ...reported, status: 'failed', reason: exec.reason }
+      : { ...reported, status: exec.status }
+  )
   if (exec.status !== 'success')
     fail(`Worker ${worker.id} failed (${exec.reason}); inspect ${run.report} and ${diagnosticPath}`)
   return {
@@ -340,7 +348,7 @@ async function resumeWorker(
   ctx: ExtensionContext,
   workers: { active: BusyPaths; background: BackgroundWorkers },
   p: DelegateParams & { resume: string },
-  options: Pick<RunnerOptions, 'signal' | 'progress'>
+  options: Pick<RunnerOptions, 'signal' | 'log'>
 ) {
   assertResumable(p)
   const workersDir = join(artifacts(ctx), 'workers')
@@ -361,14 +369,15 @@ async function resumeWorker(
         report
       })
     )
-  const output = await trackedRun(
+  const outcome = await trackedRun(
     workers.background,
     dirname(sessionDir),
-    worker.id,
-    { fields: { report }, signal: options.signal },
+    worker,
+    { ...options, fields: { report } },
     (stop) => (worker.readOnly ? run(stop) : workers.active.hold(worker.cwd, () => run(stop)))
   )
-  const value = { id: worker.id, model: worker.model, path: worker.cwd, base: null, ...output }
+  if (outcome.status === 'rejected') return { error: outcome.reason }
+  const value = { id: worker.id, model: worker.model, path: worker.cwd, base: null, ...outcome.value }
   return { outputs: [{ status: 'fulfilled', value }], dir: dirname(sessionDir) }
 }
 
@@ -396,13 +405,18 @@ type RunWorker = ReturnType<typeof createRunner>
 async function trackedRun<T>(
   background: BackgroundWorkers,
   dir: string,
-  id: string,
-  options: { fields?: object; signal: AbortSignal | undefined },
+  worker: { id: string; model: string },
+  { log, signal, fields }: Pick<RunnerOptions, 'log' | 'signal'> & { fields?: object },
   work: (stop: AbortSignal) => Promise<T>
 ) {
-  const [outcome] = await background.foreground(dir, [id], 1, (_id, stop) => work(stop), options)
-  if (outcome?.status !== 'fulfilled') fail(outcome?.reason ?? `Worker ${id} did not run`)
-  return outcome.value
+  const { id } = worker
+  log?.plan([worker])
+  const [outcome] = await background.foreground(dir, [id], 1, (_id, stop) => work(stop), {
+    signal,
+    ...(fields && { fields }),
+    onSettled: log?.finish
+  })
+  return outcome ?? { status: 'rejected' as const, reason: `Worker ${id} did not run` }
 }
 type WorkerReport = Awaited<ReturnType<RunWorker>>
 async function blindCandidates(dir: string, outputs: PoolResult<WorkerReport>[]) {
@@ -484,7 +498,7 @@ async function prepareBatch(
   ctx: ExtensionContext,
   p: DelegateParams,
   signal: AbortSignal | undefined,
-  progress: RunnerOptions['progress']
+  log: WorkerLog | undefined
 ) {
   if (!ctx.model) fail('Select a parent model first')
   if (p.background && p.mode !== 'single' && p.mode !== 'swarm') fail('Background workers take mode single or swarm')
@@ -502,13 +516,14 @@ async function prepareBatch(
     extensions,
     base: p.base,
     workerRubric: p.mode === 'arena' ? undefined : p.rubric,
-    progress
+    log
   }
   const { role, modelRole, readOnly, shell, thinking } = resolved
   const requests = resolved.workers.map(({ task, model }, index) => {
     const id = workerId(index)
     return { task, index, model, readOnly, shell, role, modelRole, thinking, id }
   })
+  log?.plan(requests.map(({ id, model }) => ({ id, model })))
   return { dir, options, requests, judge: resolved.judge }
 }
 
@@ -518,9 +533,9 @@ async function delegate(
   workers: { active: BusyPaths; background: BackgroundWorkers },
   p: DelegateParams,
   signal: AbortSignal | undefined,
-  progress: RunnerOptions['progress']
+  log: WorkerLog | undefined
 ) {
-  const { dir, options, requests, judge } = await prepareBatch(pi, ctx, p, signal, progress)
+  const { dir, options, requests, judge } = await prepareBatch(pi, ctx, p, signal, log)
   if (p.background) {
     const jobs = requests.map((request) => ({
       id: request.id,
@@ -536,16 +551,24 @@ async function delegate(
     return { background: ids, dir, next: 'Check them with pstack_workers action list.' }
   }
   const runner = (stop: AbortSignal) => createRunner(pi, ctx, workers.active, { ...options, signal: stop })
-  const tracked = { signal: options.signal }
-  const run: RunWorker = (request) =>
-    trackedRun(workers.background, dir, request.id ?? '', tracked, (stop) => runner(stop)(request))
+  const run: RunWorker = async (request) => {
+    const outcome = await trackedRun(
+      workers.background,
+      dir,
+      { id: request.id ?? '', model: request.model },
+      options,
+      (stop) => runner(stop)(request)
+    )
+    if (outcome.status === 'rejected') fail(outcome.reason)
+    return outcome.value
+  }
   const byId = new Map(requests.map((request) => [request.id, request]))
   const outputs = await workers.background.foreground(
     dir,
     [...byId.keys()],
     p.concurrency ?? DEFAULT_CONCURRENCY,
     (id, stop) => runner(stop)(byId.get(id) ?? fail(`Unknown worker ${id}`)),
-    tracked
+    { signal: options.signal, onSettled: log?.finish }
   )
   const judgment = p.mode === 'arena' ? await arenaJudgment(dir, outputs, p.rubric, judge, run) : undefined
   return {
@@ -557,37 +580,55 @@ async function delegate(
 }
 
 export function registerDelegation(pi: ExtensionAPI, active: BusyPaths, background: BackgroundWorkers) {
-  pi.registerTool({
+  pi.registerTool<typeof parameters, WorkerDetails>({
     name: 'pstack_delegate',
     label: 'Pstack Pi workers',
     description:
       'Run independent Pi workers: single, swarm, arena or interrogate. Foreground workers stream progress. Read-only by default; write workers use detached worktrees. Child sessions and reports are retained.',
     parameters,
     async execute(_id, p, signal, onUpdate, ctx) {
-      const latest = new Map<string, WorkerProgress>()
-      const progress: RunnerOptions['progress'] =
-        onUpdate && !p.background
-          ? (id, update) => {
-              latest.set(id, update)
-              const workers = Array.from(latest, ([id, state]) => ({ id, ...state }))
-              const lines = workers.map((worker) => {
-                if (worker.status !== 'running') return `Worker ${worker.id}: ${worker.status}`
-                const { tool, preview } = worker.activity
-                return `Worker ${worker.id}: ${tool ?? 'working'}${preview ? ` ${preview}` : ''}`
-              })
-              onUpdate({ ...result(lines.join('\n')), details: { workers } })
-            }
-          : undefined
-      const { resume } = p
-      const output =
-        resume === undefined
-          ? await delegate(pi, ctx, { active, background }, p, signal, progress)
-          : await resumeWorker(ctx, { active, background }, { ...p, resume }, { signal, progress })
-      return {
-        ...result(output),
-        isError:
-          p.mode === 'single' && 'outputs' in output && output.outputs.some((entry) => entry.status === 'rejected')
+      const log = p.background ? undefined : new WorkerLog(onUpdate)
+      const stopOnCtrlC = p.background || !ctx.hasUI || ctx.mode !== 'tui' ? undefined : interruptKey(ctx)
+      try {
+        const { resume } = p
+        const output =
+          resume === undefined
+            ? await delegate(pi, ctx, { active, background }, p, signal, log)
+            : await resumeWorker(ctx, { active, background }, { ...p, resume }, { signal, log })
+        if ('error' in output && output.error !== undefined)
+          return { ...result(output.error), details: log?.details() ?? { workers: [] }, isError: true }
+        return {
+          ...result(output),
+          details: {
+            ...(log?.details() ?? { workers: [] }),
+            ...('judgment' in output && output.judgment ? { judgment: output.judgment.status } : {})
+          },
+          isError:
+            p.mode === 'single' && 'outputs' in output && output.outputs.some((entry) => entry.status === 'rejected')
+        }
+      } finally {
+        stopOnCtrlC?.()
       }
+    },
+    renderResult(result, options, theme: RenderTheme, context) {
+      const [first] = result.content
+      const fallback = first?.type === 'text' ? first.text : ''
+      return renderWorkerResult(
+        result.details?.workers ?? [],
+        fallback,
+        options.expanded,
+        theme,
+        context.keyHint('app.tools.expand', 'to expand'),
+        result.details?.judgment
+      )
     }
+  })
+}
+
+function interruptKey(ctx: ExtensionContext) {
+  return ctx.ui.onTerminalInput((data) => {
+    if (isKeyRelease(data) || !matchesKey(data, 'ctrl+c')) return undefined
+    ctx.abort()
+    return { consume: true }
   })
 }

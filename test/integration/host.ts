@@ -13,8 +13,11 @@ import type {
   ExtensionToolContext,
   RegisteredCommand
 } from '@earendil-works/pi-coding-agent'
+import type { Component } from '@earendil-works/pi-tui'
 import { afterAll, vi } from 'vitest'
 import type { PoolResult } from '../../src/lib/pool.ts'
+import { emptyUsage, type WorkerUsage } from '../../src/lib/usage.ts'
+import type { RenderTheme } from '../../src/worker-view.ts'
 import type { runWorkerProcess } from '../../src/worker-process.ts'
 import { fixture } from './fixture.ts'
 import { model, testContext, testPi, testRegistry } from './pi-fixture.ts'
@@ -22,17 +25,23 @@ import { spawned } from './support.ts'
 
 export { model } from './pi-fixture.ts'
 
-const workerExec = new AsyncLocalStorage<ExtensionAPI['exec']>()
+interface WorkerExec {
+  exec: ExtensionAPI['exec']
+  usage: () => WorkerUsage
+}
+const workerExec = new AsyncLocalStorage<WorkerExec>()
 vi.mock('../../src/worker-process.ts', () => ({
   runWorkerProcess: (async (run) => {
-    const exec = workerExec.getStore()
-    assert(exec, 'Expected a fake host for the worker')
-    const output = await exec(run.bin, run.args, {
+    const store = workerExec.getStore()
+    assert(store, 'Expected a fake host for the worker')
+    run.onActivity?.({ tool: 'bash', preview: 'running tests' })
+    const output = await store.exec(run.bin, run.args, {
       cwd: run.cwd,
       ...(run.timeoutMs !== undefined && { timeout: run.timeoutMs }),
       ...(run.signal && { signal: run.signal })
     })
-    const fields = { report: output.stdout, diagnostics: output.stderr }
+    const fields = { report: output.stdout, diagnostics: output.stderr, usage: store.usage() }
+    if (run.signal?.aborted) return { status: 'stopped', reason: 'cancelled', ...fields }
     if (output.code !== 0 || output.truncated || output.killed)
       return { status: 'failed', reason: String(output.code), ...fields }
     return { status: 'success', ...fields }
@@ -49,15 +58,25 @@ type Context = ExtensionCommandContext & ExtensionToolContext
 type Command = Omit<RegisteredCommand, 'name' | 'sourceInfo'>
 type Handler = (...args: never[]) => unknown
 type Entry = Extract<ReturnType<Context['sessionManager']['getBranch']>[number], { type: 'custom' }>
+export interface ToolUpdate {
+  content: { type: string; text?: string }[]
+  details?: unknown
+}
 interface Tool {
   name: string
   execute(
     id: string,
     params: unknown,
     signal: AbortSignal | undefined,
-    onUpdate: undefined,
+    onUpdate: ((update: ToolUpdate) => void) | undefined,
     ctx: ExtensionToolContext
-  ): Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
+  ): Promise<{ content: { type: string; text?: string }[]; details?: unknown; isError?: boolean }>
+  renderResult?(
+    result: { content: { type: string; text?: string }[]; details?: unknown },
+    options: { expanded: boolean; isPartial: boolean },
+    theme: RenderTheme,
+    context: unknown
+  ): Component
 }
 export type ToolResponse = Awaited<ReturnType<Tool['execute']>>
 export type Run = Pick<ExecResult, 'code' | 'stdout' | 'stderr'> & Partial<ExecResult>
@@ -67,6 +86,8 @@ export interface HostOptions {
   cwd?: string
   realGit?: boolean
   execute?: (bin: string, args: string[], options?: ExecOptions) => Run | Promise<Run>
+  usage?: (index: number) => WorkerUsage
+  abort?: () => void
   extensionProviders?: string[]
   loadedExtensions?: string[]
 }
@@ -83,6 +104,7 @@ function recorder() {
   const messages: string[] = []
   const notifications: string[] = []
   const executions: [bin: string, args: string[], options: ExecOptions | undefined][] = []
+  const aborts: string[] = []
   return {
     commands: new Map<string, Command>(),
     tools: new Map<string, Tool>(),
@@ -90,7 +112,9 @@ function recorder() {
     entries,
     messages,
     notifications,
-    executions
+    executions,
+    terminalInputs: new Set<(data: string) => { consume?: boolean } | undefined>(),
+    aborts
   }
 }
 type Recorder = ReturnType<typeof recorder>
@@ -142,7 +166,7 @@ function fakePi(record: Recorder, { realGit = false, execute, loadedExtensions =
 function fakeContext(
   record: Recorder,
   sessionId: string,
-  { confirm = false, mode = 'tui', cwd = sandbox, extensionProviders = [] }: HostOptions
+  { confirm = false, mode = 'tui', cwd = sandbox, extensionProviders = [], abort }: HostOptions
 ): Context {
   const context = testContext()
   const registry = testRegistry()
@@ -169,10 +193,18 @@ function fakeContext(
       },
       setStatus: () => undefined,
       setWidget: () => undefined,
+      onTerminalInput: (handler: (data: string) => { consume?: boolean } | undefined) => {
+        record.terminalInputs.add(handler)
+        return () => record.terminalInputs.delete(handler)
+      },
       confirm: async (title: string, message: string) =>
         typeof confirm === 'function' ? confirm(title, message) : confirm,
       input: async () => undefined,
       select: async () => undefined
+    },
+    abort: () => {
+      record.aborts.push('aborted')
+      abort?.()
     },
     isIdle: () => true,
     hasPendingMessages: () => false
@@ -181,6 +213,8 @@ function fakeContext(
 
 export function host(options: HostOptions = {}) {
   const sessionId = randomUUID()
+  const usageOf = options.usage
+  let usageCount = 0
   const record = recorder()
   const ctx = fakeContext(record, sessionId, options)
   const pi = fakePi(record, options)
@@ -197,10 +231,30 @@ export function host(options: HostOptions = {}) {
       assert(handler, `No handler for ${name}`)
       return Reflect.apply(handler, undefined, [event, ctx])
     },
-    async call(name: string, args: unknown, signal?: AbortSignal) {
+    async call(
+      name: string,
+      args: unknown,
+      options:
+        | {
+            signal?: AbortSignal | undefined
+            onUpdate?: ((update: ToolUpdate) => void) | undefined
+            usage?: ((index: number) => WorkerUsage) | undefined
+          }
+        | AbortSignal = {}
+    ) {
       const tool = tools.get(name)
       assert(tool, `No tool ${name}`)
-      return workerExec.run(pi.exec, () => tool.execute('test', args, signal, undefined, ctx))
+      const store: WorkerExec = { exec: pi.exec, usage: () => usageOf?.(usageCount++) ?? emptyUsage() }
+      const settings = options instanceof AbortSignal ? { signal: options } : options
+      return workerExec.run(store, () => tool.execute('test', args, settings.signal, settings.onUpdate, ctx))
+    },
+    render(name: string, response: ToolResponse, expanded: boolean) {
+      const tool = tools.get(name)
+      assert(tool?.renderResult, `No result renderer for ${name}`)
+      const theme: RenderTheme = { fg: (_color, text) => text, bold: (text) => text }
+      return tool.renderResult(response, { expanded, isPartial: false }, theme, {
+        keyHint: (_key: string, description: string) => `custom-key ${description}`
+      })
     },
     async cmd(name: string, args = '') {
       const command = commands.get(name)

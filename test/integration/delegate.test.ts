@@ -1,14 +1,33 @@
 import assert from 'node:assert/strict'
-import { access, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
+import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { expect, onTestFinished, test } from 'vitest'
 
+import { initTheme } from '@earendil-works/pi-coding-agent'
 import { srcDir } from '../../src/lib/catalog.ts'
-import { configFile, delegated, fulfilled, type Host, host, model, noRepository, sandbox, swarm } from './host.ts'
+import { isRecord } from '../../src/lib/validation.ts'
+import type { WorkerUsage } from '../../src/lib/usage.ts'
+import type { WorkerDetail } from '../../src/worker-view.ts'
+import {
+  configFile,
+  delegated,
+  fulfilled,
+  type Host,
+  host,
+  model,
+  noRepository,
+  sandbox,
+  swarm,
+  readResult,
+  type ToolResponse,
+  type ToolUpdate
+} from './host.ts'
 import { audited, git, repo } from './repo.ts'
 import { flag, loadedExtensions, nth } from './support.ts'
 
+initTheme('dark', false)
 // The fake host must register its worker-process mock before loading delegation.
 const { workerArgs, workerRoles } = await import('../../src/delegate.ts')
 
@@ -142,9 +161,13 @@ test('an arena with no usable judge skips the judge, as upstream does', async ()
   expect(fulfilled(result.outputs).model).toBe('anthropic/claude')
   const workers = () => h.executions.filter(([bin]) => bin !== 'git').length
   const runs = workers()
-  const arena = delegated(await h.call('pstack_delegate', { mode: 'arena', tasks, rubric: 'quality' }))
+  const arenaResponse = await h.call('pstack_delegate', { mode: 'arena', tasks, rubric: 'quality' })
+  const arena = delegated(arenaResponse)
   expect(workers(), 'the candidates run without a judge').toBe(runs + 2)
   expect(arena.judgment?.status ?? '').toMatch(/skipped: no available judge/)
+  expect(h.render('pstack_delegate', arenaResponse, false).render(viewWidth).join('\n')).toContain(
+    'Judgment: skipped: no available judge'
+  )
 })
 
 test('worker flags disable nested extensions, MCP for readers, and writes for reviewers', () => {
@@ -396,4 +419,331 @@ test('two resumes of one worker started together cannot both run', async () => {
   const results = await Promise.allSettled([h.call('pstack_delegate', resume), h.call('pstack_delegate', resume)])
   expect(results.map((r) => r.status).toSorted()).toStrictEqual(['fulfilled', 'rejected'])
   expect(runs.length).toBe(2)
+})
+
+const isWorkerDetail = (value: unknown): value is WorkerDetail =>
+  isRecord(value) && typeof value.id === 'string' && typeof value.model === 'string' && typeof value.status === 'string'
+
+function workersOf(response: ToolResponse) {
+  const details = response.details
+  assert(isRecord(details) && Array.isArray(details.workers), 'the result carries no worker details')
+  const workers = details.workers.filter(isWorkerDetail)
+  assert(workers.length === details.workers.length, 'a worker row is malformed')
+  return workers
+}
+
+const noUpdates = 0
+const viewWidth = 100
+const spendOutputTokens = 8
+const spendInputStep = 100
+const spendCostStep = 0.01
+const spendPerWorker = { turns: 2, input: 40, cost: 0.5 }
+
+const spend = (turns: number, input: number, cost: number): WorkerUsage => ({
+  turns,
+  input,
+  output: spendOutputTokens,
+  cacheRead: 0,
+  cacheWrite: 0,
+  cost,
+  missingCost: false,
+  contextTokens: input + spendOutputTokens
+})
+
+test('the result carries each worker’s usage, status and report in task order', async () => {
+  const h = host({
+    execute: async (bin) => (bin === 'git' ? noRepository : { code: 0, stdout: 'worker report', stderr: '' }),
+    usage: (index) => spend(index + 1, spendInputStep * (index + 1), spendCostStep * (index + 1))
+  })
+  const response = await h.call('pstack_delegate', { mode: 'swarm', tasks: ['first', 'second'], concurrency: 1 })
+  const workers = workersOf(response)
+  expect(workers.map((worker) => worker.status)).toStrictEqual(['success', 'success'])
+  const finished = workers.filter((worker) => worker.status === 'success')
+  expect(finished.map((worker) => worker.usage.turns)).toStrictEqual([1, 2])
+  expect(finished.map((worker) => worker.usage.cost)).toStrictEqual([spendCostStep, spendCostStep + spendCostStep])
+  expect(finished.every((worker) => worker.summary === 'worker report')).toBeTruthy()
+  expect(finished.every((worker) => worker.report.endsWith('.txt'))).toBeTruthy()
+  expect(delegated(response).outputs.map((entry) => entry.status)).toStrictEqual(['fulfilled', 'fulfilled'])
+})
+
+test('a failed worker keeps its reason, partial usage and report while the model output stays JSON', async () => {
+  const h = host({
+    execute: async (bin) => (bin === 'git' ? noRepository : { code: 1, stdout: 'partial findings', stderr: 'crash' }),
+    usage: () => spend(spendPerWorker.turns, spendPerWorker.input, spendPerWorker.cost)
+  })
+  const response = await h.call('pstack_delegate', { mode: 'single', tasks: ['review'] })
+  const [worker] = workersOf(response)
+  expect(worker?.status).toBe('failed')
+  expect(worker?.status === 'failed' ? worker.reason : '').toBe('1')
+  expect(worker?.status === 'failed' ? worker.summary : '').toBe('partial findings')
+  expect(worker?.status === 'failed' ? worker.usage.cost : null).toBe(spendPerWorker.cost)
+  expect(response.isError).toBe(true)
+  expect(!JSON.stringify(delegated(response)).includes('partial findings')).toBeTruthy()
+})
+
+test('a foreground batch streams the finished worker without waiting for a held worker', async () => {
+  const release = Promise.withResolvers<void>()
+  const updates: ToolUpdate[] = []
+  const h = host({
+    execute: async (bin, args) => {
+      if (bin === 'git') return noRepository
+      await writeFile(join(flag(args, '--session-dir') ?? '', 'session.jsonl'), '{}')
+      if (args.at(-1)?.includes('slow')) await release.promise
+      return { code: 0, stdout: 'report', stderr: '' }
+    }
+  })
+  const call = h.call(
+    'pstack_delegate',
+    { mode: 'swarm', tasks: ['slow', 'fast'], concurrency: 2 },
+    { onUpdate: (update) => updates.push(update) }
+  )
+  try {
+    await expect.poll(() => updates.length > noUpdates).toBe(true)
+    const planned = workersOf(updates[0] ?? { content: [] })
+    expect(planned.map((worker) => worker.status)).toStrictEqual(['queued', 'queued'])
+    const slowId = planned[0]?.id
+    const sawTool = () =>
+      updates.some((update) =>
+        workersOf(update).some(
+          (worker) => worker.id === slowId && worker.status === 'running' && worker.activity.tool === 'bash'
+        )
+      )
+    await expect.poll(sawTool).toBe(true)
+    await expect
+      .poll(() => workersOf(updates.at(-1) ?? { content: [] }).map((worker) => worker.status))
+      .toStrictEqual(['running', 'success'])
+  } finally {
+    release.resolve()
+  }
+  const workers = workersOf(await call)
+  expect(workers.map((worker) => worker.id)).toStrictEqual(
+    workersOf(updates[0] ?? { content: [] }).map((worker) => worker.id)
+  )
+  expect(workers.map((worker) => worker.status)).toStrictEqual(['success', 'success'])
+})
+
+test('one Ctrl+C aborts the workers instead of quitting Pi, and queued work never starts', async () => {
+  const controller = new AbortController()
+  const started: string[] = []
+  const h = host({
+    abort: () => controller.abort(),
+    execute: async (bin, args, options) => {
+      if (bin === 'git') return noRepository
+      started.push(args.at(-1)?.split('Assigned task: ')[1]?.split('\n')[0] ?? '')
+      await writeFile(join(flag(args, '--session-dir') ?? '', 'session.jsonl'), '{}')
+      await new Promise((resolve) => options?.signal?.addEventListener('abort', resolve, { once: true }))
+      return { code: 0, stdout: '', stderr: '' }
+    }
+  })
+  const call = h.call(
+    'pstack_delegate',
+    { mode: 'swarm', tasks: ['one', 'two'], concurrency: 1 },
+    {
+      signal: controller.signal
+    }
+  )
+  await expect.poll(() => started.length).toBe(1)
+  const [handler] = [...h.terminalInputs]
+  assert(handler, 'Ctrl+C is not subscribed while a foreground call runs')
+  expect(handler('\u001b')).toBe(undefined)
+  expect(handler('\u001b[99;5:3u')).toBe(undefined)
+  expect(h.aborts).toStrictEqual([])
+  expect(handler('\u0003')).toStrictEqual({ consume: true })
+  expect(h.aborts).toStrictEqual(['aborted'])
+  const workers = workersOf(await call)
+  expect(workers.map((worker) => worker.status)).toStrictEqual(['stopped', 'stopped'])
+  expect(started).toStrictEqual(['one'])
+  expect(h.terminalInputs.size).toBe(0)
+})
+
+test('stopping a queued worker through pstack_workers displays it as stopped', async () => {
+  const release = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const updates: ToolUpdate[] = []
+  const h = host({
+    execute: async (bin) => {
+      if (bin === 'git') return noRepository
+      started.resolve()
+      await release.promise
+      return { code: 0, stdout: 'done', stderr: '' }
+    }
+  })
+  const call = h.call(
+    'pstack_delegate',
+    { mode: 'swarm', tasks: ['one', 'two'], concurrency: 1 },
+    { onUpdate: (update) => updates.push(update) }
+  )
+  await started.promise
+  const queued = workersOf(updates[0] ?? { content: [] })[1]
+  assert(queued)
+  await h.call('pstack_workers', { action: 'stop', id: queued.id })
+  release.resolve()
+  expect(workersOf(await call).map((worker) => worker.status)).toStrictEqual(['success', 'stopped'])
+})
+
+test('Ctrl+C is subscribed only while a foreground TUI call runs, and released when delegation fails', async () => {
+  const subscribed: number[] = []
+  const h: Host = host({
+    mode: 'tui',
+    execute: async (bin) => {
+      if (bin === 'git') return noRepository
+      subscribed.push(h.terminalInputs.size)
+      return { code: 0, stdout: 'ok', stderr: '' }
+    }
+  })
+  await h.call('pstack_delegate', swarm)
+  expect(subscribed).toStrictEqual([1])
+  expect(h.terminalInputs.size).toBe(0)
+  await expect(() => h.call('pstack_delegate', { mode: 'single', tasks: ['a', 'b'] })).rejects.toThrow(
+    /one shared task/
+  )
+  expect(h.terminalInputs.size).toBe(0)
+  expect(h.aborts).toStrictEqual([])
+})
+
+test('a non-TUI session and a background call subscribe to no terminal input', async () => {
+  const subscribed: number[] = []
+  const h: Host = host({
+    mode: 'print',
+    execute: async (bin) => {
+      if (bin === 'git') return noRepository
+      subscribed.push(h.terminalInputs.size)
+      return { code: 0, stdout: 'ok', stderr: '' }
+    }
+  })
+  await h.call('pstack_delegate', swarm)
+  expect(subscribed).toStrictEqual([0])
+  const background = await h.call('pstack_delegate', { ...swarm, background: true })
+  expect(h.terminalInputs.size).toBe(0)
+  expect(workersOf(background)).toStrictEqual([])
+  const payload = readResult(background)
+  expect(isRecord(payload) && Array.isArray(payload.background) && payload.background.length).toBe(1)
+})
+
+test('a resume reports only that invocation’s usage, not the resumed session total', async () => {
+  const h = host({
+    execute: async (bin, args) => {
+      if (bin === 'git') return noRepository
+      await writeFile(join(flag(args, '--session-dir') ?? '', 'session.jsonl'), '{}')
+      return { code: 0, stdout: 'report', stderr: '' }
+    },
+    usage: (index) => spend(index + 1, spendInputStep, spendCostStep)
+  })
+  const first = fulfilled(delegated(await h.call('pstack_delegate', { mode: 'single', tasks: ['start'] })).outputs)
+  const resumed = await h.call('pstack_delegate', { mode: 'single', tasks: ['more'], resume: first.sessionDir })
+  const workers = workersOf(resumed)
+  expect(workers.map((worker) => worker.id)).toStrictEqual([first.id])
+  expect(workers.map((worker) => worker.status)).toStrictEqual(['success'])
+  expect(workers[0]?.status === 'success' ? workers[0].usage.turns : 0).toBe(spendPerWorker.turns)
+})
+
+test('a failed resume preserves its tool error text and shows the current run’s usage', async () => {
+  const h = host({
+    execute: async (bin, args) => {
+      if (bin === 'git') return noRepository
+      if (args.at(-1) === 'fail this follow-up') return { code: 1, stdout: 'partial report', stderr: '' }
+      await writeFile(join(flag(args, '--session-dir') ?? '', 'session.jsonl'), '{}')
+      return { code: 0, stdout: 'first report', stderr: '' }
+    },
+    usage: (index) => spend(index + 1, spendInputStep, spendCostStep)
+  })
+  const first = fulfilled(delegated(await h.call('pstack_delegate', { mode: 'single', tasks: ['start'] })).outputs)
+  const response = await h.call('pstack_delegate', {
+    mode: 'single',
+    tasks: ['fail this follow-up'],
+    resume: first.sessionDir
+  })
+  expect(response.isError).toBe(true)
+  expect(response.content[0]?.text).toContain(`Worker ${first.id} failed (1); inspect`)
+  const [worker] = workersOf(response)
+  expect(worker).toMatchObject({ id: first.id, status: 'failed', summary: 'partial report', usage: { turns: 2 } })
+})
+
+test('a worker that could not get a worktree still ends with a failed row and its reason', async () => {
+  const h = host({ execute: async (bin) => (bin === 'git' ? noRepository : { code: 0, stdout: '', stderr: '' }) })
+  const response = await h.call('pstack_delegate', { mode: 'single', tasks: ['edit'], readOnly: false })
+  const [worker] = workersOf(response)
+  expect(worker?.status).toBe('failed')
+  expect(worker?.status === 'failed' ? worker.reason : '').toMatch(/git/)
+  expect(response.isError).toBe(true)
+})
+
+test('status persistence failure after a successful child is rendered as failure', async () => {
+  const h = host({
+    execute: async (bin, args) => {
+      if (bin === 'git') return noRepository
+      const session = flag(args, '--session-dir') ?? ''
+      const status = join(dirname(session), `${basename(session)}.status.json`)
+      await rm(status)
+      await mkdir(status)
+      return { code: 0, stdout: 'finished work', stderr: '' }
+    }
+  })
+  const response = await h.call('pstack_delegate', { mode: 'single', tasks: ['review'] })
+  const [worker] = workersOf(response)
+  expect(delegated(response).outputs[0]?.status).toBe('rejected')
+  expect(worker?.status).toBe('failed')
+  expect(worker?.status === 'failed' && worker.summary).toBe('finished work')
+  expect(response.isError).toBe(true)
+})
+
+test('status persistence failure after cancellation is rendered as failure', async () => {
+  const controller = new AbortController()
+  const started = Promise.withResolvers<void>()
+  const h = host({
+    execute: async (bin, args, options) => {
+      if (bin === 'git') return noRepository
+      started.resolve()
+      await new Promise((resolve) => options?.signal?.addEventListener('abort', resolve, { once: true }))
+      const session = flag(args, '--session-dir') ?? ''
+      const status = join(dirname(session), `${basename(session)}.status.json`)
+      await rm(status)
+      await mkdir(status)
+      return { code: 0, stdout: 'partial', stderr: '' }
+    }
+  })
+  const call = h.call('pstack_delegate', { mode: 'single', tasks: ['review'] }, controller.signal)
+  await started.promise
+  controller.abort()
+  const response = await call
+  expect(delegated(response).outputs[0]?.status).toBe('rejected')
+  expect(workersOf(response)[0]?.status).toBe('failed')
+})
+
+test('a transcript read failure after a successful child is rendered as failure', async () => {
+  const h = host({
+    execute: async (bin, args) => {
+      if (bin === 'git') return noRepository
+      await rm(flag(args, '--session-dir') ?? '', { recursive: true })
+      return { code: 0, stdout: 'finished work', stderr: '' }
+    }
+  })
+  const response = await h.call('pstack_delegate', { mode: 'single', tasks: ['review'] })
+  expect(delegated(response).outputs[0]?.status).toBe('rejected')
+  expect(workersOf(response)[0]?.status).toBe('failed')
+})
+
+test('the registered renderer draws usage and a Markdown report for the final result', async () => {
+  const h = host({
+    execute: async (bin) => (bin === 'git' ? noRepository : { code: 0, stdout: '## Verdict\n\n- checked', stderr: '' }),
+    usage: () => spend(spendPerWorker.turns, spendPerWorker.input, spendPerWorker.cost)
+  })
+  const response = await h.call('pstack_delegate', { mode: 'single', tasks: ['review'] })
+  const collapsed = h
+    .render('pstack_delegate', response, false)
+    .render(viewWidth)
+    .map((line) => stripTerminalSequences(line).trimEnd())
+    .join('\n')
+  expect(collapsed).toContain('2 turns')
+  expect(collapsed).toContain('Verdict')
+  expect(collapsed).toContain('custom-key to expand')
+  expect(collapsed).not.toContain('.txt')
+  const expanded = h
+    .render('pstack_delegate', response, true)
+    .render(viewWidth)
+    .map((line) => stripTerminalSequences(line).trimEnd())
+    .join('\n')
+  expect(expanded).toContain('report')
+  expect(expanded).toContain('.txt')
+  expect(expanded).not.toContain('(Ctrl+O to expand)')
 })
