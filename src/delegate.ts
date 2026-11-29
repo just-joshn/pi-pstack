@@ -26,6 +26,7 @@ import { errorMessage, isRecord, parseJson } from "./lib/validation.ts";
 import { availableWorkerModels, modelName, readConfig, workerExtensions, workerIsolation } from "./models.ts";
 import { type ParentDiff, saveParentDiff } from "./parent-diff.ts";
 import { artifacts, atomicWrite, fail, piBin, result, stringEnum } from "./support.ts";
+import { runWorkerProcess, type WorkerActivity, type WorkerRunOutcome } from "./worker-process.ts";
 import { type BusyPaths, createWorktree } from "./worktrees.ts";
 
 const modes = ["single", "swarm", "arena", "interrogate"] as const;
@@ -154,7 +155,8 @@ export function workerArgs(options: {
 	prompt: string;
 }) {
 	return [
-		"--print",
+		"--mode",
+		"json",
 		...(options.readOnly
 			? workerIsolation
 			: [
@@ -190,6 +192,8 @@ interface WorkerRequest {
 	id?: string;
 	shell?: boolean | undefined;
 }
+type WorkerProgress = { status: "running"; activity: WorkerActivity } | { status: WorkerRunOutcome["status"] };
+
 interface RunnerOptions {
 	dir: string;
 	budget: Budget;
@@ -199,7 +203,7 @@ interface RunnerOptions {
 	timeoutMs?: number | "none";
 	diff: ParentDiff | undefined;
 	signal: AbortSignal | undefined;
-	progress: (message: string) => void;
+	progress: ((id: string, progress: WorkerProgress) => void) | undefined;
 }
 
 function diffNotes(diff: ParentDiff | undefined) {
@@ -254,7 +258,6 @@ const isWorkerRecord = (value: unknown): value is WorkerRecord =>
 	isThinking(value["thinking"]);
 
 async function execWorker(
-	pi: ExtensionAPI,
 	options: Pick<RunnerOptions, "signal" | "progress" | "timeoutMs">,
 	worker: WorkerRecord,
 	run: { thinking: Thinking; prompt: string; report: string },
@@ -269,28 +272,35 @@ async function execWorker(
 		thinking: run.thinking,
 		prompt: run.prompt,
 	});
-	options.progress(`Running ${worker.id}`);
-	const exec = await pi.exec(piBin, args, {
+	const progress = options.progress;
+	progress?.(worker.id, { status: "running", activity: { tool: null, preview: "" } });
+	const exec = await runWorkerProcess({
+		bin: piBin,
+		args,
 		cwd: worker.cwd,
-		...(options.timeoutMs !== "none" && { timeout: options.timeoutMs ?? 30 * 60 * 1000 }),
-		maxBuffer: 4 * 1024 * 1024,
-		...(options.signal && { signal: options.signal }),
+		...(options.timeoutMs !== "none" && { timeoutMs: options.timeoutMs ?? 30 * 60 * 1000 }),
+		signal: options.signal,
+		...(progress && {
+			onActivity: (activity: WorkerActivity) => progress(worker.id, { status: "running", activity }),
+		}),
 	});
+	const diagnosticPath = run.report.replace(/\.txt$/, ".stderr.txt");
 	await Promise.all([
-		writeFile(run.report, exec.stdout, { mode: 0o600 }),
-		writeFile(run.report.replace(/\.txt$/, ".stderr.txt"), exec.stderr, { mode: 0o600 }),
+		writeFile(run.report, exec.report, { mode: 0o600 }),
+		writeFile(diagnosticPath, exec.diagnostics, { mode: 0o600 }),
 	]);
-	if (exec.code !== 0 || exec.truncated || exec.killed)
-		fail(`Worker ${worker.id} failed (${exec.code}); inspect ${run.report}`);
+	progress?.(worker.id, { status: exec.status });
+	if (exec.status !== "success")
+		fail(`Worker ${worker.id} failed (${exec.reason}); inspect ${run.report} and ${diagnosticPath}`);
 	return {
 		report: run.report,
 		transcript: await singleTranscript(worker.sessionDir),
 		sessionDir: worker.sessionDir,
-		summary: exec.stdout.slice(-6000),
+		summary: exec.report.slice(-6000),
 	};
 }
 
-async function launchWorker(pi: ExtensionAPI, request: WorkerRequest, options: RunnerOptions, id: string, cwd: string) {
+async function launchWorker(request: WorkerRequest, options: RunnerOptions, id: string, cwd: string) {
 	const sessionDir = join(options.dir, id);
 	await mkdir(sessionDir, { mode: 0o700 });
 	const worker: WorkerRecord = {
@@ -304,7 +314,7 @@ async function launchWorker(pi: ExtensionAPI, request: WorkerRequest, options: R
 		extension: options.extensions.get(request.model),
 	};
 	await atomicWrite(join(sessionDir, "worker.json"), JSON.stringify(worker, null, 2));
-	return execWorker(pi, options, worker, {
+	return execWorker(options, worker, {
 		thinking: worker.thinking,
 		prompt: await workerPrompt(request, options),
 		report: join(options.dir, `${id}.txt`),
@@ -321,7 +331,6 @@ function assertResumable(p: DelegateParams) {
 }
 
 async function resumeWorker(
-	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	workers: { active: BusyPaths; background: BackgroundWorkers },
 	p: DelegateParams & { resume: string },
@@ -340,7 +349,7 @@ async function resumeWorker(
 	const report = join(sessionDir, `resume-${randomUUID().slice(0, 8)}.txt`);
 	const run = (stop: AbortSignal) =>
 		workers.active.hold(sessionDir, () =>
-			execWorker(pi, { ...options, signal: stop }, worker, {
+			execWorker({ ...options, signal: stop }, worker, {
 				thinking: p.thinking ?? worker.thinking,
 				prompt: p.tasks.join("\n"),
 				report,
@@ -370,7 +379,7 @@ function createRunner(pi: ExtensionAPI, ctx: ExtensionContext, active: BusyPaths
 			id,
 			model: request.model,
 			...tree,
-			...(await active.hold(join(options.dir, id), () => launchWorker(pi, request, options, id, tree.path))),
+			...(await active.hold(join(options.dir, id), () => launchWorker(request, options, id, tree.path))),
 		});
 		return request.readOnly ? work() : active.hold(tree.path, work);
 	};
@@ -469,7 +478,7 @@ async function prepareBatch(
 	ctx: ExtensionContext,
 	p: DelegateParams,
 	signal: AbortSignal | undefined,
-	progress: (message: string) => void,
+	progress: RunnerOptions["progress"],
 ) {
 	if (!ctx.model) fail("Select a parent model first");
 	if (p.background && p.mode !== "single" && p.mode !== "swarm") fail("Background workers take mode single or swarm");
@@ -503,7 +512,7 @@ async function delegate(
 	workers: { active: BusyPaths; background: BackgroundWorkers },
 	p: DelegateParams,
 	signal: AbortSignal | undefined,
-	progress: (message: string) => void,
+	progress: RunnerOptions["progress"],
 ) {
 	const { dir, options, requests, judge } = await prepareBatch(pi, ctx, p, signal, progress);
 	if (p.background) {
@@ -546,16 +555,35 @@ export function registerDelegation(pi: ExtensionAPI, active: BusyPaths, backgrou
 		name: "pstack_delegate",
 		label: "Pstack Pi workers",
 		description:
-			"Run independent native Pi CLI sessions: single, swarm, arena or interrogate. Read-only by default; write workers use detached worktrees. Child sessions and reports are retained.",
+			"Run independent Pi workers: single, swarm, arena or interrogate. Foreground workers stream progress. Read-only by default; write workers use detached worktrees. Child sessions and reports are retained.",
 		parameters,
 		async execute(_id, p, signal, onUpdate, ctx) {
-			const progress = (message: string) => onUpdate?.(result(message));
+			const latest = new Map<string, WorkerProgress>();
+			const progress: RunnerOptions["progress"] =
+				onUpdate && !p.background
+					? (id, update) => {
+							latest.set(id, update);
+							const workers = Array.from(latest, ([id, state]) => ({ id, ...state }));
+							const lines = workers.map((worker) => {
+								if (worker.status !== "running") return `Worker ${worker.id}: ${worker.status}`;
+								const { tool, preview } = worker.activity;
+								return `Worker ${worker.id}: ${tool ?? "working"}${preview ? ` ${preview}` : ""}`;
+							});
+							onUpdate({ ...result(lines.join("\n")), details: { workers } });
+						}
+					: undefined;
 			const { resume } = p;
-			return result(
+			const output =
 				resume === undefined
 					? await delegate(pi, ctx, { active, background }, p, signal, progress)
-					: await resumeWorker(pi, ctx, { active, background }, { ...p, resume }, { signal, progress }),
-			);
+					: await resumeWorker(ctx, { active, background }, { ...p, resume }, { signal, progress });
+			return {
+				...result(output),
+				isError:
+					p.mode === "single" &&
+					"outputs" in output &&
+					output.outputs.some((entry) => entry.status === "rejected"),
+			};
 		},
 	});
 }

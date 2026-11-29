@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -24,6 +25,7 @@ interface Worker {
 	controller: AbortController;
 	fields: object;
 	state: "admitting" | "queued" | "running";
+	completion?: Promise<void>;
 	finished?: Promise<void>;
 }
 
@@ -72,18 +74,24 @@ async function enqueue(registry: Registry, dir: string, ids: readonly string[], 
 }
 
 async function runWorker<T>(registry: Registry, worker: Worker, run: () => Promise<T>) {
-	let output: T;
+	const completion = Promise.withResolvers<void>();
+	worker.completion = completion.promise;
 	try {
-		if (worker.controller.signal.aborted) fail(`Worker ${worker.id} was stopped before it started`);
-		worker.state = "running";
-		output = await run();
-	} catch (error) {
-		const state = worker.controller.signal.aborted ? "stopped" : "failed";
-		await finish(registry, worker, { state, error: errorMessage(error) });
-		throw error;
+		let output: T;
+		try {
+			if (worker.controller.signal.aborted) fail(`Worker ${worker.id} was stopped before it started`);
+			worker.state = "running";
+			output = await run();
+		} catch (error) {
+			const state = worker.controller.signal.aborted ? "stopped" : "failed";
+			await finish(registry, worker, { state, error: errorMessage(error) });
+			throw error;
+		}
+		await finish(registry, worker, { state: "done" });
+		return output;
+	} finally {
+		completion.resolve();
 	}
-	await finish(registry, worker, { state: "done" });
-	return output;
 }
 
 async function startBackground(registry: Registry, dir: string, jobs: readonly BackgroundJob[], concurrency: number) {
@@ -155,12 +163,19 @@ export function backgroundWorkers() {
 		},
 		async stopAll() {
 			registry.closed = true;
-			const queued: Promise<void>[] = [];
+			const stopping: Promise<void>[] = [];
 			for (const worker of registry.workers.values()) {
 				worker.controller.abort();
-				if (worker.state === "queued") queued.push(finish(registry, worker, { state: "stopped" }));
+				if (worker.state === "queued") stopping.push(finish(registry, worker, { state: "stopped" }));
+				else if (worker.completion) stopping.push(worker.completion);
 			}
-			await Promise.all(queued);
+			if (!stopping.length) return;
+			const deadline = new AbortController();
+			try {
+				await Promise.race([Promise.all(stopping), delay(3000, undefined, { signal: deadline.signal })]);
+			} finally {
+				deadline.abort();
+			}
 		},
 	};
 }

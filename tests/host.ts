@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,12 +13,29 @@ import type {
 	ExtensionToolContext,
 	RegisteredCommand,
 } from "@earendil-works/pi-coding-agent";
-import { afterAll } from "vitest";
-
+import { afterAll, vi } from "vitest";
 import type { RoleConfig } from "../src/lib/models.ts";
 import type { PoolResult } from "../src/lib/pool.ts";
 import type { State } from "../src/lib/state.ts";
+import type { runWorkerProcess } from "../src/worker-process.ts";
 import { assumeShape, double, spawned } from "./support.ts";
+
+const workerExec = new AsyncLocalStorage<ExtensionAPI["exec"]>();
+vi.mock("../src/worker-process.ts", () => ({
+	runWorkerProcess: (async (run) => {
+		const exec = workerExec.getStore();
+		assert(exec, "Expected a fake host for the worker");
+		const output = await exec(run.bin, run.args, {
+			cwd: run.cwd,
+			...(run.timeoutMs !== undefined && { timeout: run.timeoutMs }),
+			...(run.signal && { signal: run.signal }),
+		});
+		const fields = { report: output.stdout, diagnostics: output.stderr };
+		if (output.code !== 0 || output.truncated || output.killed)
+			return { status: "failed", reason: String(output.code), ...fields };
+		return { status: "success", ...fields };
+	}) satisfies typeof runWorkerProcess,
+}));
 
 // Vitest loads this module once per test file, so each file gets a sandbox and removes its own.
 export const sandbox = await mkdtemp(join(tmpdir(), "pi-pstack-test-"));
@@ -37,7 +55,7 @@ interface Tool {
 		signal: AbortSignal | undefined,
 		onUpdate: undefined,
 		ctx: ExtensionToolContext,
-	): Promise<{ content: { type: string; text?: string }[] }>;
+	): Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>;
 }
 export type ToolResponse = Awaited<ReturnType<Tool["execute"]>>;
 export type Run = Pick<ExecResult, "code" | "stdout" | "stderr"> & Partial<ExecResult>;
@@ -156,7 +174,8 @@ export function host(options: HostOptions = {}) {
 	const sessionId = randomUUID();
 	const record = recorder();
 	const ctx = fakeContext(record, sessionId, options);
-	extension(fakePi(record, options));
+	const pi = fakePi(record, options);
+	extension(pi);
 	const { commands, tools, events, entries, notifications } = record;
 	return {
 		...record,
@@ -172,7 +191,7 @@ export function host(options: HostOptions = {}) {
 		async call(name: string, args: unknown, signal?: AbortSignal) {
 			const tool = tools.get(name);
 			assert(tool, `No tool ${name}`);
-			return tool.execute("test", args, signal, undefined, ctx);
+			return workerExec.run(pi.exec, () => tool.execute("test", args, signal, undefined, ctx));
 		},
 		async cmd(name: string, args = "") {
 			const command = commands.get(name);

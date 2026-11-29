@@ -4,11 +4,13 @@ import { basename, join } from "node:path";
 
 import { onTestFinished, test } from "vitest";
 
-import { workerArgs, workerRoles } from "../src/delegate.ts";
 import { srcDir } from "../src/lib/catalog.ts";
 import { configFile, delegated, fulfilled, type Host, host, model, notARepository, sandbox, swarm } from "./host.ts";
 import { audited, git, repo } from "./repo.ts";
 import { flag, loadedExtensions, nth } from "./support.ts";
+
+// The fake host must register its worker-process mock before loading delegation.
+const { workerArgs, workerRoles } = await import("../src/delegate.ts");
 
 test("swarm preserves reports, errors, order and read-only tool restrictions", async () => {
 	const cwd = sandbox;
@@ -376,8 +378,11 @@ test("a worker whose first launch left no session cannot be resumed", async () =
 	const h = host({
 		execute: async (bin) => (bin === "git" ? notARepository : { code: 1, stdout: "", stderr: "crashed at startup" }),
 	});
-	const [failed] = delegated(await h.call("pstack_delegate", { mode: "single", tasks: ["x"] })).outputs;
+	const response = await h.call("pstack_delegate", { mode: "single", tasks: ["x"] });
+	assert.equal(response.isError, true);
+	const [failed] = delegated(response).outputs;
 	assert.equal(failed?.status, "rejected");
+	assert(!JSON.stringify(response).includes("crashed at startup"));
 	const [batch = ""] = await readdir(join(h.artifacts, "workers"));
 	const entries = await readdir(join(h.artifacts, "workers", batch));
 	const id = entries.find((f) => !f.includes(".")) ?? "";

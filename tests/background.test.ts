@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
-import { test } from "vitest";
+import { expect, test } from "vitest";
 
 import { backgroundWorkers, listWorkers } from "../src/background.ts";
 import { busyPaths } from "../src/worktrees.ts";
@@ -130,12 +130,53 @@ test("stopAll settles queued workers without running them", async () => {
 		1,
 	);
 	await started.promise;
-	await workers.stopAll();
-	assert.equal(workers.state("worker-second"), undefined);
-	assert.equal(JSON.parse(await readFile(join(dir, "worker-second.status.json"), "utf8")).state, "stopped");
-	release.resolve();
-	await batch.done;
+	const closing = workers.stopAll();
+	try {
+		await expect.poll(() => workers.state("worker-second")).toBeUndefined();
+		assert.equal(JSON.parse(await readFile(join(dir, "worker-second.status.json"), "utf8")).state, "stopped");
+	} finally {
+		release.resolve();
+		await closing;
+		await batch.done;
+	}
 	assert.equal(secondCalls, 0);
+});
+
+test("shutdown waits for a running worker to finish stopping and save its status", async () => {
+	const workers = backgroundWorkers();
+	const dir = host().artifacts;
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const id = "worker-stopping";
+	const batch = await workers.start(
+		dir,
+		[
+			{
+				id,
+				async run(signal) {
+					started.resolve();
+					await release.promise;
+					signal.throwIfAborted();
+				},
+			},
+		],
+		1,
+	);
+	await started.promise;
+	let closed = false;
+	const closing = workers.stopAll().then(() => {
+		closed = true;
+	});
+	try {
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		assert.equal(closed, false);
+	} finally {
+		release.resolve();
+		await closing;
+		await batch.done;
+	}
+	assert.equal(workers.state(id), undefined);
+	assert.equal(JSON.parse(await readFile(join(dir, `${id}.status.json`), "utf8")).state, "stopped");
 });
 
 test("shutdown during queue persistence stops the new workers", async () => {

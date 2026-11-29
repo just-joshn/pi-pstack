@@ -97,9 +97,11 @@ Pi can start other copies of itself to help. We call them **workers**.
 - **An arena** is many workers doing the same job. A judge picks the best answer.
 - **Interrogate** sends workers to try to break your idea, so you find the weak spots early.
 
-Workers that only read never change your files. Workers that write each get their own copy of your code, called a **worktree**, so they cannot mess up yours. Pi looks at their work before it uses any of it.
+Read-only workers start with read and search tools. Workers that write start in detached Git worktrees. Review their work before applying it to your checkout.
 
-A worker can also keep running in the background while you do other things. Pi can list, check on and stop its workers.
+Foreground workers show their latest tool and a short text preview while they run. Each worker saves a transcript, a bounded report, and private diagnostics. A failed single worker returns a tool error. Swarms return one result per task in task order.
+
+A foreground worker has a 30-minute run deadline. A background worker has no deadline, but Pi stops it when the parent session closes. Use `pstack_workers` to list or stop background workers. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue that worker after it exits.
 
 ## Picking models
 
