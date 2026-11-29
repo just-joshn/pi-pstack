@@ -1,0 +1,29 @@
+<modules>
+  <RootModule>M</RootModule>
+  <context>
+    <entry>
+      <UID>1</UID>
+      <ModuleNode>
+        <uniquename>&#77;</uniquename>
+        <comment/>
+        <OpDeclNodeRef><UID>3</UID></OpDeclNodeRef>
+        <OpDeclNodeRef><UID>2</UID></OpDeclNodeRef>
+        <UserDefinedOpKindRef><UID>4</UID></UserDefinedOpKindRef>
+        <UserDefinedOpKindRef><UID>missing</UID></UserDefinedOpKindRef>
+      </ModuleNode>
+    </entry>
+    <entry>
+      <UID>3</UID>
+      <OpDeclNode><uniquename>&#x79;</uniquename><kind>3</kind></OpDeclNode>
+    </entry>
+    <entry>
+      <UID>2</UID>
+      <OpDeclNode><uniquename>x</uniquename><kind>3</kind></OpDeclNode>
+    </entry>
+    <entry>
+      <UID>4</UID>
+      <OpDefNode><uniquename>StartSafe</uniquename><level>0</level></OpDefNode>
+    </entry>
+    <entry><UID>missing</UID></entry>
+  </context>
+</modules>

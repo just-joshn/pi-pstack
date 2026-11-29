@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.2 (Unreleased)
+
+ADDED:
+
+- Foreground Pi workers show live tool activity and short text previews. Workers still save separate reports and resumable sessions.
+
+CHANGED:
+
+- Test the package on Pi 1.7.0 as well as Pi 1.6.0 and 1.6.1.
+- Update the development toolchain to npm 12, Vitest 5, and Biome 2.6.
+- Run unit, integration, and end-to-end tests with coverage requirements for each source file. Statechart and Watch PR keep their standalone Node and Bun checks.
+
+FIXED:
+
+- `pstack_delegate` reports a failed single worker as a tool error even when Pi exits with code 0. Swarms keep both successes and failures in task order.
+- On shutdown, pstack waits briefly for workers to save their final state, including workers still entering the queue.
+- Workers keep reading active output after a launcher exits. A stopped worker gets time to flush its report.
+- Statechart reports conflicts with files that appear in the output folder during a check on Windows. It leaves those files alone.
+- The Slack watcher no longer saves the same cursor twice after admitting the final report.
+
 ## 0.5.1 (Unreleased)
 
 CHANGED:

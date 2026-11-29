@@ -1,5 +1,5 @@
 {
-	"sany": [{ "out": "../sany-state.out" }],
-	"tlc": [{ "out": "tlc-1.out", "exit": 12 }],
-	"chart": [{ "out": "../chart.out", "dot": "../graph.dot" }]
+  "sany": [{ "out": "../sany-state.out" }],
+  "tlc": [{ "out": "tlc-1.out", "exit": 12 }],
+  "chart": [{ "out": "../chart.out", "dot": "../graph.dot" }]
 }

@@ -1,43 +1,86 @@
-import { defineConfig } from "vitest/config";
+import { defineConfig } from 'vitest/config'
+import type { Reporter } from 'vitest/node'
+
+const minimumCoverage = 80
+const coverageThresholds = {
+  lines: minimumCoverage,
+  statements: minimumCoverage,
+  functions: minimumCoverage,
+  branches: minimumCoverage
+}
+const requiredProjects = ['unit', 'integration', 'e2e'] as const
+
+const completeRun: Reporter = {
+  onTestRunEnd(testModules, _unhandledErrors, reason) {
+    if (reason !== 'passed') return
+
+    for (const name of requiredProjects) {
+      const hasPassedTest = testModules.some(
+        (module) => module.project.name === name && !module.children.allTests('passed').next().done
+      )
+      if (!hasPassedTest) {
+        throw new Error(`Required test project has no passing tests: ${name}`)
+      }
+    }
+
+    for (const module of testModules) {
+      for (const test of module.children.allTests()) {
+        if (test.result().state !== 'passed' || test.options.fails) {
+          throw new Error(`Incomplete or expected-failure test: ${test.fullName}`)
+        }
+        if (test.diagnostic()?.retryCount) {
+          throw new Error(`Test required a retry: ${test.fullName}`)
+        }
+      }
+    }
+  }
+}
 
 export default defineConfig({
-	test: {
-		include: [
-			"tests/**/*.test.ts",
-			"src/skills/statechart/scripts/test/{parse,pipeline}.test.ts",
-			"src/skills/poteto-mode/scripts/watch-pr/*.test.ts",
-		],
-		// Keep the bundled suite runnable with Bun; reuse its assertions under root V8 coverage.
-		alias: { "bun:test": "vitest" },
-		environment: "node",
-		globals: false,
-		pool: "forks",
-		maxWorkers: "50%",
-		isolate: true,
-		clearMocks: true,
-		restoreMocks: true,
-		unstubEnvs: true,
-		unstubGlobals: true,
-		allowOnly: false,
-		passWithNoTests: false,
-		retry: 0,
-		testTimeout: 10_000,
-		hookTimeout: 10_000,
-		teardownTimeout: 10_000,
-		coverage: {
-			provider: "v8",
-			include: ["src/**/*.{ts,js,mjs}"],
-			exclude: ["src/**/test/**", "src/**/*.test.ts", "src/**/*.test-helper.ts", "src/**/*.compile.ts"],
-			reporter: ["text", "json-summary", "lcov"],
-			reportsDirectory: "./coverage",
-			clean: true,
-			reportOnFailure: true,
-			thresholds: {
-				lines: 85,
-				branches: 80,
-				functions: 90,
-				statements: 85,
-			},
-		},
-	},
-});
+  test: {
+    watch: false,
+    globals: false,
+    environment: 'node',
+    isolate: true,
+    clearMocks: false,
+    mockReset: true,
+    restoreMocks: true,
+    unstubEnvs: true,
+    unstubGlobals: true,
+    maxConcurrency: 1,
+    sequence: {
+      concurrent: false,
+      shuffle: { tests: true }
+    },
+    retry: 0,
+    allowOnly: false,
+    passWithNoTests: false,
+    dangerouslyIgnoreUnhandledErrors: false,
+    expect: {
+      requireAssertions: true
+    },
+    reporters: ['default', completeRun],
+    projects: requiredProjects.map((name) => ({
+      extends: true,
+      test: {
+        name,
+        include: [`test/${name}/**/*.{test,spec}.?(c|m)[jt]s?(x)`]
+      }
+    })),
+    coverage: {
+      enabled: true,
+      provider: 'v8',
+      include: ['src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
+      exclude: ['**/*.d.{ts,mts,cts}'],
+      reporter: ['text', 'html', 'json-summary', 'lcov'],
+      reportsDirectory: './coverage',
+      clean: true,
+      reportOnFailure: true,
+      thresholds: {
+        ...coverageThresholds,
+        perFile: coverageThresholds,
+        autoUpdate: false
+      }
+    }
+  }
+})

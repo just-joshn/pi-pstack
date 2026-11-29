@@ -17,7 +17,7 @@ pstack was first made by Lauren Tan for a different coding tool, called Cursor. 
 
 ## What you need
 
-- **Pi** 1.6.0 or 1.6.1
+- **Pi** 1.6.0, 1.6.1, or 1.7.0
 - **Node.js** 22.23.5 or later in the 22.x line, 24.22.3 or later in the 24.x line, or 26.13.1 or later in the 26.x line. We support Linux and macOS. CI also runs Windows checks, but Windows is not supported.
 - **Git**, if you want helpers to work on their own copy of your code
 - **The GitHub tool `gh`**, if you want Pi to work with pull requests
@@ -97,9 +97,11 @@ Pi can start other copies of itself to help. We call them **workers**.
 - **An arena** is many workers doing the same job. A judge picks the best answer.
 - **Interrogate** sends workers to try to break your idea, so you find the weak spots early.
 
-Workers that only read never change your files. Workers that write each get their own copy of your code, called a **worktree**, so they cannot mess up yours. Pi looks at their work before it uses any of it.
+Read-only workers start with read and search tools. Workers that write start in detached Git worktrees. Review their work before applying it to your checkout.
 
-A worker can also keep running in the background while you do other things. Pi can list, check on and stop its workers.
+Foreground workers show their latest tool and a short text preview while they run. Each worker saves a transcript, a bounded report, and private diagnostics. A failed single worker returns a tool error. Swarms return one result per task in task order.
+
+A foreground worker has a 30-minute run deadline. A background worker has no deadline, but Pi stops it when the parent session closes. Use `pstack_workers` to list or stop background workers. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue that worker after it exits.
 
 ## Picking models
 
@@ -131,7 +133,7 @@ Set `PSTACK_PI_BIN` to override the Pi executable. An absolute `.js`, `.mjs`, or
 
 ## Working on this package
 
-These steps are for people who change the package itself.
+Use npm 12.2.3 to work on this package.
 
 **Check everything still works:**
 
@@ -140,12 +142,12 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-- `npm run check` checks formatting, lint, and TypeScript. `npm test` runs the complete Vitest suite. Use `npm run test:unit` or `npm run test:integration` to run one group.
+- `npm run check` checks formatting, lint, and TypeScript. `npm test` runs the unit, integration, and end-to-end projects under `test/` and checks coverage per source file.
 - The catalog consistency test uses Python 3. Run `python3 scripts/generate.py --check` to check the generated catalog. Run it without `--check` to regenerate the files.
 - `npm run bench` measures catalog search and dependency-view construction.
 - `npm run verify` also runs coverage, audits dependencies, inspects the package, and runs the package smoke test. It stops at the first failed check.
 - `npm run test:package` checks the tarball for nested installs and local credential or Pi state files. It then installs the tarball in a temporary directory and loads the extension without making model calls. The default host is the pinned Pi version. Use `npm run test:package -- 1.6.0` to check Pi 1.6.0.
-- The bundled Statechart CLI tests run offline. Run `npm --prefix src/skills/statechart/scripts test`. Use `test:coverage` in place of `test` for the Node report that includes the CLI subprocesses.
+- Statechart tests run offline in the root suite. From `src/skills/statechart/scripts`, `npm test` and `npm run test:coverage` run standalone Node tests from the development checkout.
 - The root Vitest suite includes the bundled `watch-pr` tests. To check that the same tests also pass under the standalone runtime, use Bun 1.4.5. In `src/skills/poteto-mode/scripts`, run `bun install --frozen-lockfile --ignore-scripts`, `bun run typecheck`, and `bun run test`.
 
 ### Release on npm
@@ -160,7 +162,7 @@ Set up trusted publishing once after `stage-npm.yml` is on `main`:
 
 Stage and approve the first version within two days of adding the trusted publisher. If the version on `main` is unpublished, use **Run workflow** to stage it without another version bump.
 
-Merge the release pull request. A stable version increase on `main` runs the release checks, verifies one tarball on both supported Pi versions, and stages it on npm. Other pushes skip staging. Once CI passes, open **Staged Packages** on npmjs.com. Review the version and tag, click **Approve**, and complete 2FA. You do not need to run a local release command or create a tag.
+Merge the release pull request. A stable version increase on `main` runs the release checks, verifies one tarball on the supported Pi versions, and stages it on npm. Other pushes skip staging. Once CI passes, open **Staged Packages** on npmjs.com. Review the version and tag, click **Approve**, and complete 2FA. You do not need to run a local release command or create a tag.
 
 If a run fails before staging, use **Re-run jobs** on its GitHub Actions run. If the artifact expired, rerun all jobs to rebuild it. If the version is still on `main`, you can also open **Stage npm package** in **Actions** and click **Run workflow**. Select `main` and enter the exact version in its `package.json`. For an older release, select **backfill** to leave the `latest` tag unchanged. The workflow cannot recover missing source or assign a new version to existing source. If npm already has a staged entry for the version, review that entry instead of staging it again. If the entry has the wrong tag, reject it on npmjs.com before you rerun the workflow.
 
@@ -183,7 +185,8 @@ If any candidate fails provenance or changelog verification, the sync writes not
 | `src/automations/benny/` | Benny.                                                        |
 | `src/jobs/`              | The parts that run Benny without you watching.                |
 | `src/reference/`         | Notes on what matches the original and what does not.         |
-| `tests/`                 | The tests.                                                    |
+| `test/`                  | Vitest suites and standalone Statechart checks.               |
+| `tests/`                 | Test fixtures and the release writer shell check.             |
 
 The skills, plans, agents, guide and Benny are copied from the original pstack, word for word. Only the sentences that named a Cursor feature were changed, to name the Pi feature that does the same thing. Please keep it that way.
 
