@@ -5,9 +5,10 @@ import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { backgroundWorkers, listWorkers } from '../../src/background.ts'
+import * as support from '../../src/support.ts'
 import { busyPaths } from '../../src/worktrees.ts'
 import { host, noRepository, readResult } from './host.ts'
 import { flag } from './support.ts'
@@ -173,28 +174,175 @@ test('shutdown waits for a running worker to finish stopping and save its status
   expect(JSON.parse(await readFile(join(dir, `${id}.status.json`), 'utf8')).state).toBe('stopped')
 })
 
-test('shutdown during queue persistence stops the new workers', async () => {
+test('a stopped queue slot cannot affect a replacement with the same ID', async () => {
   const workers = backgroundWorkers()
   const dir = host().artifacts
+  const firstStarted = Promise.withResolvers<void>()
+  const firstRelease = Promise.withResolvers<void>()
+  const replacementStarted = Promise.withResolvers<void>()
+  const replacementRelease = Promise.withResolvers<void>()
+  let staleCalls = 0
+  const old = await workers.start(
+    dir,
+    [
+      {
+        id: 'first',
+        async run() {
+          firstStarted.resolve()
+          await firstRelease.promise
+        }
+      },
+      {
+        id: 'reused',
+        async run() {
+          staleCalls++
+        }
+      }
+    ],
+    1
+  )
+  await firstStarted.promise
+  await workers.stop('reused')
+  const replacement = await workers.start(
+    dir,
+    [
+      {
+        id: 'reused',
+        async run() {
+          replacementStarted.resolve()
+          await replacementRelease.promise
+        }
+      }
+    ],
+    1
+  )
+  try {
+    await replacementStarted.promise
+    firstRelease.resolve()
+    await old.done
+    expect(staleCalls).toBe(0)
+    expect(workers.state('reused')).toBe('running')
+    expect(JSON.parse(await readFile(join(dir, 'reused.status.json'), 'utf8')).state).toBe('queued')
+  } finally {
+    firstRelease.resolve()
+    replacementRelease.resolve()
+    await Promise.all([old.done, replacement.done])
+  }
+})
+
+test('shutdown waits for admission to persist stopped status', async () => {
+  const workers = backgroundWorkers()
+  const dir = host().artifacts
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const write = support.atomicWrite
+  vi.spyOn(support, 'atomicWrite').mockImplementation(async (path, data) => {
+    if (path.endsWith('worker-held.status.json')) {
+      entered.resolve()
+      await release.promise
+    }
+    return write(path, data)
+  })
   let calls = 0
   const starting = workers.start(
     dir,
     [
       {
-        id: 'worker-late',
-        run: async () => {
+        id: 'worker-held',
+        async run() {
           calls++
         }
       }
     ],
     1
   )
-  await workers.stopAll()
-  const batch = await starting
-  await batch.done
-  expect(workers.state('worker-late')).toBe(undefined)
-  expect(JSON.parse(await readFile(join(dir, 'worker-late.status.json'), 'utf8')).state).toBe('stopped')
-  expect(calls).toBe(0)
+  await entered.promise
+  let closed = false
+  const closing = workers.stopAll().then(() => {
+    closed = true
+  })
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(closed).toBe(false)
+    release.resolve()
+    await closing
+    expect(workers.state('worker-held')).toBeUndefined()
+    expect(JSON.parse(await readFile(join(dir, 'worker-held.status.json'), 'utf8')).state).toBe('stopped')
+    expect(calls).toBe(0)
+  } finally {
+    release.resolve()
+    await closing
+    await (await starting).done
+    vi.restoreAllMocks()
+  }
+})
+
+test('shutdown waits for other workers when a terminal write fails', async () => {
+  const workers = backgroundWorkers()
+  const dir = host().artifacts
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const batch = await workers.start(
+    dir,
+    [
+      {
+        id: 'running',
+        async run() {
+          started.resolve()
+          await release.promise
+        }
+      },
+      {
+        id: 'queued',
+        async run() {
+          throw new Error('should not run')
+        }
+      }
+    ],
+    1
+  )
+  await started.promise
+  const write = support.atomicWrite
+  vi.spyOn(support, 'atomicWrite').mockImplementation(async (path, data) => {
+    if (path.endsWith('queued.status.json')) throw new Error('terminal write failed')
+    return write(path, data)
+  })
+  let closed = false
+  const closing = workers.stopAll().then(
+    () => {
+      closed = true
+      return undefined
+    },
+    (error: unknown) => {
+      closed = true
+      return error
+    }
+  )
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(closed).toBe(false)
+  } finally {
+    release.resolve()
+    await batch.done
+    vi.restoreAllMocks()
+  }
+  expect(await closing).toMatchObject({ message: 'terminal write failed' })
+})
+
+test('rejects duplicate worker IDs before starting any work', async () => {
+  const workers = backgroundWorkers()
+  const run = vi.fn(async () => undefined)
+  await expect(
+    workers.start(
+      host().artifacts,
+      [
+        { id: 'same', run },
+        { id: 'same', run }
+      ],
+      1
+    )
+  ).rejects.toThrow(/same ID/)
+  expect(run).not.toHaveBeenCalled()
 })
 
 test('stopping a queued foreground worker preserves its status fields', async () => {
