@@ -155,8 +155,7 @@ function harness(fake: string, logPath: string) {
     err: (text: string) => err.push(text),
     announce: async (message: Record<string, unknown>) => {
       announced.push(message)
-    },
-    signals: false
+    }
   }
   return { out, err, announced, deps }
 }
@@ -320,20 +319,17 @@ test('a run passes the job model, thinking level, and extra tools to Pi', async 
   expect(spawned.args[spawned.args.indexOf('--thinking') + 1]).toBe('high')
 })
 
-test('a stop message during a run records a stopped receipt', async () => {
+test('an abort after admission records a stopped receipt', async () => {
   const dir = await tempDir('pstack-entry-stop-')
   const { fake, logPath } = await fakePiAt(dir)
   const jobFile = join(dir, 'job.json')
   await writeJson(jobFile, customJob(dir))
   const { out, deps } = harness(fake, logPath)
+  const controller = new AbortController()
   const announce = async (message: Record<string, unknown>) => {
-    if (message.type !== 'admitted') return
-    process.emit('message', { noise: true })
-    process.emit('message', { type: 'stop' })
-    process.emit('message', { type: 'stop' })
+    if (message.type === 'admitted') controller.abort()
   }
-  const code = await runJob({ jobFile, eventFile: undefined }, { ...deps, announce, signals: true })
-  process.channel?.ref()
+  const code = await runJob({ jobFile, eventFile: undefined }, { ...deps, announce, signal: controller.signal })
 
   expect(code).toBe(1)
   const printed: { runDir: string } = JSON.parse(out.join(''))
@@ -354,8 +350,7 @@ test('a run whose log files cannot be opened reports a launch failure', async ()
       err: (text: string) => {
         err.push(text)
       },
-      announce: noop,
-      signals: false
+      announce: noop
     }
   )
 
@@ -734,8 +729,7 @@ test('a run with the process defaults writes its own stdout line', async () => {
     {
       announce: async (message) => {
         announced.push(message)
-      },
-      signals: false
+      }
     }
   )
   expect(code).toBe(0)
@@ -758,7 +752,7 @@ test('a run reports Pi exiting before it read the prompt', async () => {
   expect(receipt).toMatchObject({ status: 'exited', error: 'Pi exited before receiving the job prompt' })
 })
 
-test('a stop message while Pi runs terminates it and records a stopped receipt', async () => {
+test('an abort while Pi runs terminates it and records a stopped receipt', async () => {
   const dir = await tempDir('pstack-entry-stoplive-')
   const logPath = join(dir, 'log.json')
   const slow = join(dir, 'slow-pi.cjs')
@@ -771,11 +765,11 @@ setInterval(() => undefined, 1000)
   const jobFile = join(dir, 'job.json')
   await writeJson(jobFile, customJob(dir))
   const { out, deps } = harness(slow, logPath)
-  const running = runJob({ jobFile, eventFile: undefined }, { ...deps, signals: true })
+  const controller = new AbortController()
+  const running = runJob({ jobFile, eventFile: undefined }, { ...deps, signal: controller.signal })
   await waitForFile(logPath)
-  process.emit('message', { type: 'stop' })
+  controller.abort()
   const code = await running
-  process.channel?.ref()
 
   expect(code).toBe(1)
   const printed: { runDir: string } = JSON.parse(out.join(''))

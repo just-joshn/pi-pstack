@@ -15,7 +15,10 @@ CHANGED:
 FIXED:
 
 - `pstack_delegate` reports a failed single worker as a tool error even when Pi exits with code 0. Swarms keep both successes and failures in task order.
-- On shutdown, pstack waits briefly for running workers to stop and save their final state.
+- On shutdown, pstack waits briefly for workers to save their final state, including workers still entering the queue.
+- Workers keep reading active output after a launcher exits. A stopped worker gets time to flush its report.
+- Statechart reports conflicts with files that appear in the output folder during a check on Windows. It leaves those files alone.
+- The Slack watcher no longer saves the same cursor twice after admitting the final report.
 
 ## 0.5.1 (Unreleased)
 

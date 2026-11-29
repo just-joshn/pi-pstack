@@ -270,6 +270,28 @@ test('a final report does not cause a duplicate cursor write', async () => {
   expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '2.0']))
 })
 
+test('a failed dispatch leaves the last fully admitted report as the durable cursor', async () => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['C1', '1.0'])))
+  const seen: string[] = []
+  const io: WatchIo = {
+    history: async () => [{ ts: '3.0' }, { ts: '2.0' }],
+    dispatch: async (job, trigger) => {
+      seen.push(`${job}:${trigger.message_ts}`)
+      if (job === 'b.json' && trigger.message_ts === '3.0') throw Error('dispatch failed')
+    },
+    now: () => nowMs
+  }
+  const jobs = [
+    { path: 'a.json', channel: 'C1' },
+    { path: 'b.json', channel: 'C1' }
+  ]
+  await expect(pollOnce(jobs, state, io)).rejects.toThrow('dispatch failed')
+  expect(seen).toStrictEqual(['a.json:2.0', 'b.json:2.0', 'a.json:3.0', 'b.json:3.0'])
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '2.0']))
+})
+
 test('the cursor moves past messages that are not reports', async () => {
   const dir = await folder()
   const state = join(dir, 'watch-state.json')

@@ -33,20 +33,14 @@ export interface JobRunDeps {
   readonly announce?: Announce | undefined
   readonly out?: ((text: string) => void) | undefined
   readonly err?: ((text: string) => void) | undefined
-  /** Attach SIGINT, SIGTERM, and IPC stop handling. Tests that run in-process turn this off. */
-  readonly signals?: boolean | undefined
-}
-interface ChildSlot {
-  child: ChildProcess | undefined
-  forceStop: NodeJS.Timeout | undefined
+  readonly signal?: AbortSignal | undefined
 }
 interface Runtime {
   readonly env: NodeJS.ProcessEnv
   readonly out: (text: string) => void
   readonly err: (text: string) => void
   readonly announce: Announce | undefined
-  readonly stopping: AbortController
-  readonly slot: ChildSlot
+  readonly signal: AbortSignal
 }
 interface Session extends Runtime {
   readonly job: Job
@@ -70,46 +64,14 @@ const errorCode = (error: unknown) => (isRecord(error) && typeof error.code === 
 const notStarted = (error: string) => ({ status: 'not-started', code: 1, error })
 const unableToStart = (reason: string) => notStarted(`Unable to start Pi (${reason}); check PSTACK_PI_BIN`)
 
-function processAnnounce(): Announce | undefined {
-  if (!process.send || !process.connected) return undefined
-  return (message) =>
-    new Promise((done) => {
-      process.send?.(message, () => done(undefined))
-    })
-}
-
 function runtimeFor(deps: JobRunDeps): Runtime {
   return {
     env: deps.env ?? process.env,
     out: deps.out ?? ((text: string) => void process.stdout.write(text)),
     err: deps.err ?? ((text: string) => void process.stderr.write(text)),
-    announce: 'announce' in deps ? deps.announce : processAnnounce(),
-    stopping: new AbortController(),
-    slot: { child: undefined, forceStop: undefined }
+    announce: deps.announce,
+    signal: deps.signal ?? new AbortController().signal
   }
-}
-
-function requestStop(runtime: Runtime) {
-  const { stopping, slot } = runtime
-  if (stopping.signal.aborted) return
-  stopping.abort()
-  const running = slot.child
-  if (running && running.exitCode === null && running.signalCode === null) {
-    running.kill('SIGTERM')
-    slot.forceStop = setTimeout(() => running.kill('SIGKILL'), stopGraceMs).unref()
-  }
-}
-
-// On Windows, sending SIGTERM kills the runner instead of letting it write a receipt.
-function attachSignals(runtime: Runtime) {
-  const stop = () => requestStop(runtime)
-  process.on('SIGINT', stop)
-  process.on('SIGTERM', stop)
-  if (!process.connected) return
-  process.on('message', (message: unknown) => {
-    if (isRecord(message) && message.type === 'stop') stop()
-  })
-  process.channel?.unref()
 }
 
 function acknowledge(runtime: Runtime, message: Record<string, unknown>): Promise<void> {
@@ -187,7 +149,7 @@ async function openSession(request: JobRun, runtime: Runtime): Promise<Opened> {
   await mkdir(dir, { recursive: true, mode: privateDirectoryMode })
   const { prompt, key, eventId } = planRun(jobPath, job, event)
   const runDir = join(dir, key)
-  if (runtime.stopping.signal.aborted) throw Error('Stopped before the run was claimed')
+  if (runtime.signal.aborted) throw Error('Stopped before the run was claimed')
   const existing = await claim(runtime, runDir, dir)
   if (existing) return { kind: 'existing', outcome: existing }
   const cwd = benny ? join(runDir, 'checkout') : repository
@@ -230,10 +192,10 @@ async function openSession(request: JobRun, runtime: Runtime): Promise<Opened> {
 
 async function checkout(session: Session, branch: string) {
   const ref = `refs/pstack/runs/${session.key}`
-  await fetchBranch(session.repository, branch, ref, session.stopping.signal)
+  await fetchBranch(session.repository, branch, ref, session.signal)
   try {
     const addWorktree = ['-C', session.repository, 'worktree', 'add', '--quiet', '--detach', session.cwd, ref]
-    await git('git', addWorktree, { signal: session.stopping.signal, killSignal: 'SIGKILL' })
+    await git('git', addWorktree, { signal: session.signal, killSignal: 'SIGKILL' })
   } finally {
     await deleteRef(session.repository, ref)
   }
@@ -257,7 +219,7 @@ async function sharedSkillFilesOrFailure(session: Session) {
       session.piBin,
       session.piEnv,
       skillsTimeoutMs,
-      session.stopping.signal
+      session.signal
     )
     return unresolved.length
       ? notStarted(`pstack skills not in the checkout's project scope: ${unresolved.join(', ')}`)
@@ -291,17 +253,24 @@ const stopped = (): Outcome => ({ status: 'stopped', code: 1, error: 'Stopped be
 async function runPi(session: Session): Promise<Outcome> {
   let out: FileHandle | undefined
   let err: FileHandle | undefined
+  let child: ChildProcess | undefined
+  let forceStop: NodeJS.Timeout | undefined
+  const stop = () => {
+    const running = child
+    if (!running || running.exitCode !== null || running.signalCode !== null) return
+    running.kill('SIGTERM')
+    forceStop = setTimeout(() => running.kill('SIGKILL'), stopGraceMs).unref()
+  }
   try {
     out = await open(session.log, 'wx', privateFileMode)
     err = await open(session.errorLog, 'wx', privateFileMode)
-    if (session.stopping.signal.aborted) return stopped()
-    const child = spawn(...piCommand(session.piBin, session.args), {
+    if (session.signal.aborted) return stopped()
+    child = spawn(...piCommand(session.piBin, session.args), {
       cwd: session.cwd,
       env: session.piEnv,
       stdio: ['pipe', out.fd, err.fd]
     })
-    const { slot } = session
-    slot.child = child
+    session.signal.addEventListener('abort', stop, { once: true })
     const stdin = child.stdin
     if (!stdin) throw Error('Pi started without a prompt stream')
     const exited = once(child, 'exit')
@@ -313,13 +282,14 @@ async function runPi(session: Session): Promise<Outcome> {
     await exited
     const code = child.exitCode ?? 1
     const promptSent = code !== 0 || (await sent)
-    if (session.stopping.signal.aborted) return { status: 'stopped', code: code || 1 }
+    if (session.signal.aborted) return { status: 'stopped', code: code || 1 }
     if (!promptSent) return { status: 'exited', code: 1, error: 'Pi exited before receiving the job prompt' }
     return { status: 'exited', code }
   } catch (error) {
-    return launchFailure(session.slot.child?.pid !== undefined, errorCode(error), session.runDir)
+    return launchFailure(child?.pid !== undefined, errorCode(error), session.runDir)
   } finally {
-    clearTimeout(session.slot.forceStop)
+    session.signal.removeEventListener('abort', stop)
+    clearTimeout(forceStop)
     await Promise.all([out?.close(), err?.close()])
   }
 }
@@ -327,7 +297,7 @@ async function runPi(session: Session): Promise<Outcome> {
 async function execute(session: Session): Promise<Outcome> {
   const prepared = await prepareBennyRun(session)
   // A stop during preparation wins over whatever preparation reported.
-  return session.stopping.signal.aborted ? stopped() : (prepared ?? (await runPi(session)))
+  return session.signal.aborted ? stopped() : (prepared ?? (await runPi(session)))
 }
 
 async function saveReceipt(session: Session, outcome: Outcome) {
@@ -346,7 +316,6 @@ async function saveReceipt(session: Session, outcome: Outcome) {
 
 export async function runJob(request: JobRun, deps: JobRunDeps = {}): Promise<number> {
   const runtime = runtimeFor(deps)
-  if (deps.signals !== false) attachSignals(runtime)
   const opened = await openSession(request, runtime)
   if (opened.kind === 'existing') return opened.outcome.code
   const { session } = opened

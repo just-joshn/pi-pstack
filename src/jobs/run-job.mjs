@@ -1,5 +1,8 @@
 /// <reference types="node" />
+import { isRecord } from '../lib/validation.ts'
 import { runJob } from './run-job.ts'
+
+/** @import { Announce, JobRun } from './run-job.ts' */
 
 const usage = 'Usage: node src/jobs/run-job.mjs --run <reviewed enabled job.json> [signed-event.json]'
 
@@ -15,4 +18,30 @@ export function parseArgs(argv) {
   return { jobFile, eventFile }
 }
 
-if (import.meta.main) process.exitCode = await runJob(parseArgs(process.argv.slice(2)))
+/** @param {JobRun} request */
+export async function main(request) {
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  /** @param {unknown} message */
+  const onMessage = (message) => {
+    if (isRecord(message) && message.type === 'stop') stop()
+  }
+  /** @type {Announce | undefined} */
+  const announce =
+    process.send && process.connected
+      ? (message) => new Promise((done) => process.send?.(message, () => done()))
+      : undefined
+  process.on('SIGINT', stop)
+  process.on('SIGTERM', stop)
+  process.on('message', onMessage)
+  process.channel?.unref()
+  try {
+    return await runJob(request, { signal: controller.signal, announce })
+  } finally {
+    process.off('SIGINT', stop)
+    process.off('SIGTERM', stop)
+    process.off('message', onMessage)
+  }
+}
+
+if (import.meta.main) process.exitCode = await main(parseArgs(process.argv.slice(2)))

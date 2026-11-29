@@ -84,31 +84,6 @@ async function readState(path: string): Promise<State> {
   }
 }
 
-async function pollChannel(
-  channel: string,
-  jobs: readonly Watched[],
-  cursor: string,
-  io: WatchIo,
-  advance: (cursor: string) => Promise<void>
-) {
-  const started: { job: string; ts: string }[] = []
-  const history = await io.history(channel, cursor)
-  const reports = history.filter((m) => isReport(m) && oldestFirst({ ts: cursor }, m) < 0).toSorted(oldestFirst)
-  const watched = jobs.filter((job) => job.channel === channel)
-  for (const message of reports) {
-    const trigger = slackTrigger(channel, message.ts)
-    for (const job of watched) {
-      // Dispatch before advancing the cursor so a failed dispatch can be retried.
-      await io.dispatch(job.path, trigger)
-      started.push({ job: job.path, ts: message.ts })
-    }
-    await advance(message.ts)
-  }
-  const newest = history.toSorted(oldestFirst).at(-1)
-  if (newest && oldestFirst({ ts: cursor }, newest) < 0) await advance(newest.ts)
-  return started
-}
-
 export async function pollOnce(jobs: readonly Watched[], statePath: string, io: WatchIo) {
   const state = await readState(statePath)
   const save = () => atomicWrite(statePath, `${JSON.stringify({ channels: state }, null, 2)}\n`)
@@ -119,11 +94,25 @@ export async function pollOnce(jobs: readonly Watched[], statePath: string, io: 
   const started: { job: string; ts: string }[] = []
   for (const channel of known) {
     // Poll channels serially to limit requests to Slack.
-    const advance = async (cursor: string) => {
-      state[channel] = cursor
+    const oldest = state[channel] ?? ''
+    const history = await io.history(channel, oldest)
+    const sorted = history.filter((m) => oldestFirst({ ts: oldest }, m) < 0).toSorted(oldestFirst)
+    const watched = jobs.filter((job) => job.channel === channel)
+    for (const message of sorted) {
+      if (!isReport(message)) continue
+      const trigger = slackTrigger(channel, message.ts)
+      for (const job of watched) {
+        await io.dispatch(job.path, trigger)
+        started.push({ job: job.path, ts: message.ts })
+      }
+      state[channel] = message.ts
       await save()
     }
-    started.push(...(await pollChannel(channel, jobs, state[channel] ?? '', io, advance)))
+    const newest = sorted.at(-1)
+    if (newest && oldestFirst({ ts: state[channel] ?? oldest }, newest) < 0) {
+      state[channel] = newest.ts
+      await save()
+    }
   }
   return started
 }

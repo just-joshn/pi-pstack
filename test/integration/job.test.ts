@@ -8,11 +8,12 @@ import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { sharedSkills } from '../../src/jobs/job-check.ts'
 import { planRun, readJob } from '../../src/jobs/job-input.ts'
 import { runJob } from '../../src/jobs/run-job.ts'
+import { main as runCli } from '../../src/jobs/run-job.mjs'
 import { startRun } from '../../src/jobs/slack-watch.ts'
 import { srcDir } from '../../src/lib/catalog.ts'
 import { mcpExtensions } from '../../src/lib/mcp-access.ts'
@@ -469,6 +470,36 @@ test('rejected callable runs do not retain process listeners', async () => {
   }
 })
 
+test('the CLI disposes handlers after rejection and stop', async () => {
+  const { job } = await fixture('custom')
+  const events = ['SIGINT', 'SIGTERM', 'message'] as const
+  const before = new Map(events.map((event) => [event, process.listeners(event)]))
+  const beforeMessages = process.listeners('message')
+  try {
+    await expect(runCli({ jobFile: join(dirname(job), 'missing.json'), eventFile: undefined })).rejects.toThrow()
+    const running = runCli({ jobFile: job, eventFile: undefined })
+    const message = process.listeners('message').find((listener) => !beforeMessages.includes(listener))
+    message?.({ noise: true }, undefined)
+    message?.({ type: 'stop' }, undefined)
+    await expect(running).rejects.toThrow(/Stopped before the run was claimed/u)
+    for (const event of events) expect(process.listeners(event)).toEqual(before.get(event))
+  } finally {
+    process.channel?.ref()
+  }
+})
+
+test('the CLI admits a completed run and disposes its handlers', async () => {
+  const { job, fake } = await fixture('custom')
+  vi.stubEnv('PSTACK_PI_BIN', fake)
+  const before = process.listeners('message')
+  try {
+    expect(await runCli({ jobFile: job, eventFile: undefined })).toBe(0)
+    expect(process.listeners('message')).toEqual(before)
+  } finally {
+    process.channel?.ref()
+  }
+})
+
 test('a stopped runner terminates its Pi and records the run as stopped', jobTimeout, async () => {
   const { job, enabled, runs } = await fixture('custom')
   await writeFile(job, JSON.stringify({ ...enabled, tools: ['read'] }))
@@ -480,6 +511,22 @@ test('a stopped runner terminates its Pi and records the run as stopped', jobTim
   const stopped = await running.stop()
   expect(stopped.elapsed, 'the runner gives up on the child after a grace period').toBeLessThan(stopGiveUpMs)
   expect(stopped.signal, 'the runner wrote its receipt and exited itself').toBe(null)
+  expect(stopped.code).not.toBe(0)
+  expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+  const [run = ''] = await readdir(runs)
+  expect(receipt(await readFile(join(runs, run, 'result.json'), 'utf8')).status).toBe('stopped')
+})
+
+test('an IPC stop terminates a live Pi and records a stopped receipt', jobTimeout, async () => {
+  const { job, enabled, runs } = await fixture('custom')
+  await writeFile(job, JSON.stringify({ ...enabled, tools: ['read'] }))
+  const slow = join(dirname(job), 'slow-pi.cjs')
+  await writeFile(slow, 'console.log(process.pid); setTimeout(() => {}, 20_000);')
+  const running = startStoppable(job, slow, undefined, true)
+  const pid = await runLog(runs)
+  expect(pid).toBeGreaterThan(0)
+  const stopped = await running.stop()
+  expect(stopped.signal).toBe(null)
   expect(stopped.code).not.toBe(0)
   expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
   const [run = ''] = await readdir(runs)
