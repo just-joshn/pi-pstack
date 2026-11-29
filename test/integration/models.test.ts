@@ -206,6 +206,22 @@ test('an Anthropic override owns the same catalog as the built-in provider', asy
   expect(loadedBy(nth(workers, 0))).toStrictEqual([provider])
 })
 
+test('ambiguous extension models are unavailable without dropping built-ins or launching workers', async () => {
+  const candidates = ['/extensions/first.ts', '/extensions/second.ts']
+  const h = host({
+    extensionProviders: ['anthropic'],
+    loadedExtensions: candidates,
+    execute: async (_, args) =>
+      listsModels(args) ? modelTable('anthropic/claude', 'google/gemini') : probeReport('anthropic/claude')
+  })
+  await h.cmd('setup-pstack', 'show')
+  expect(h.shown().available).toStrictEqual(['google/gemini', 'openai/gpt'])
+  await expect(() => h.call('pstack_delegate', swarm)).rejects.toThrow(
+    /Unavailable in the current worker scope: anthropic\/claude/
+  )
+  expect(h.executions.every(([, args]) => listsModels(args) || probesModels(args))).toBeTruthy()
+})
+
 test('a worker loads only the extension that registers its model provider', async () => {
   const provider = '/extensions/provider.ts'
   const others = ['/extensions/before.ts', '/extensions/after.ts']
