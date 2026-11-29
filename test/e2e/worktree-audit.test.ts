@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { delimiter, join, normalize, resolve } from 'node:path'
 
-import { expect, test } from 'vitest'
+import { beforeAll, expect, test } from 'vitest'
 
 import { srcDir } from '../../src/lib/catalog.ts'
 import { sandbox } from '../integration/host.ts'
@@ -14,7 +14,9 @@ const auditTimeoutMs = 10_000
 const firstStatusColumn = 2
 const statusColumnCount = 3
 
-test('the packaged worktree audit reports detached worktrees with spaces in their paths', async () => {
+let fixture: { bash: string; bin: string; cwd: string; path: string }
+
+beforeAll(async () => {
   const cwd = await repo()
   const path = join(await realpath(sandbox), 'two words (detached)')
   await git(cwd, 'worktree', 'add', '--detach', path, 'HEAD')
@@ -24,6 +26,11 @@ test('the packaged worktree audit reports detached worktrees with spaces in thei
   )
   const bash =
     process.platform === 'win32' ? resolve((await git(cwd, '--exec-path')).trim(), '../../../bin/bash.exe') : 'bash'
+  fixture = { bash, bin, cwd, path }
+})
+
+test('the packaged worktree audit reports detached worktrees with spaces in their paths', async ({ signal }) => {
+  const { bash, bin, cwd, path } = fixture
   const result = await spawned(
     bash,
     [join(srcDir, 'skills/poteto-mode/scripts/worktree-audit.sh'), '--base', 'HEAD', cwd],
@@ -33,6 +40,7 @@ test('the packaged worktree audit reports detached worktrees with spaces in thei
         [pathVariable]: [bin, process.env.PATH ?? ''].join(delimiter),
         [codingAgentDirVariable]: sandbox
       },
+      signal,
       timeout: auditTimeoutMs
     }
   )
