@@ -37,7 +37,7 @@ describe('cleanUp', () => {
     const work = tempDir('work')
     const kill = vi.fn(async () => undefined)
     await cleanUp(GROUP_PID, [stage, work], 'exited\n', kill)
-    expect(kill).toHaveBeenCalledWith(GROUP_PID)
+    expect(kill.mock.calls).toStrictEqual(process.platform === 'win32' ? [] : [[GROUP_PID]])
     expect(fs.existsSync(stage)).toBe(false)
     expect(fs.existsSync(work)).toBe(false)
   })
@@ -77,7 +77,7 @@ describe('janitorMain', () => {
     stdin.write('exited\n')
     stdin.end()
     await expect(running).resolves.toBeUndefined()
-    expect(kill).toHaveBeenCalledWith(JANITOR_PID)
+    expect(kill.mock.calls).toStrictEqual(process.platform === 'win32' ? [] : [[JANITOR_PID]])
     expect(fs.existsSync(stage)).toBe(false)
   })
 

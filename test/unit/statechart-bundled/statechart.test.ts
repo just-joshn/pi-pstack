@@ -104,6 +104,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const made of dirs.splice(0)) fs.rmSync(made, { recursive: true, force: true })
 })
 
@@ -259,7 +260,41 @@ describe('statechartMain output', () => {
     expect(code).toBe(2)
     expect(io.stderr.text()).toContain(`${path.join(out, 'late.txt')} appeared while the check ran`)
     expect(fs.readdirSync(out)).toStrictEqual(['late.txt'])
+    expect(fs.readFileSync(path.join(out, 'late.txt'), 'utf8')).toBe('mine')
   })
+})
+
+describe('statechartMain publication and cancellation', () => {
+  for (const occupied of [true, false]) {
+    test(`preserves ${occupied ? 'a late occupant' : 'an unrelated permission error'} on EPERM`, async () => {
+      const out = path.join(dir, 'out')
+      const rename = fs.renameSync.bind(fs)
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (to === out) throw Object.assign(new Error('EPERM: permission denied'), { code: 'EPERM' })
+        return rename(from, to)
+      })
+      scriptWorker((worker, stage) => {
+        fs.mkdirSync(path.join(stage, 'done'))
+        fs.writeFileSync(path.join(stage, 'done', 'report.md'), '# M\n')
+        if (occupied) {
+          fs.mkdirSync(out)
+          fs.writeFileSync(path.join(out, 'late.txt'), 'mine')
+        }
+        worker.exit(0, null)
+      })
+      const { code, io } = await run([spec, '--out', out])
+      expect(code).toBe(2)
+      expect(io.stdout.text()).toBe('')
+      expect(io.stderr.text()).toBe(
+        occupied
+          ? `${path.join(out, 'late.txt')} appeared while the check ran, so the command wrote nothing. Pass --out with a new folder.\n`
+          : 'EPERM: permission denied\n'
+      )
+      expect(fs.existsSync(out)).toBe(occupied)
+      expect(occupied ? fs.readdirSync(out) : []).toStrictEqual(occupied ? ['late.txt'] : [])
+      expect(occupied ? fs.readFileSync(path.join(out, 'late.txt'), 'utf8') : '').toBe(occupied ? 'mine' : '')
+    })
+  }
 
   test('stops on SIGINT and cleans up the worker', async () => {
     scriptWorker(() => undefined)

@@ -92,6 +92,18 @@ describe('statechart CLI cleanup when the worker fails', () => {
   }
 })
 
+test('importing the CLI does not register process signal handlers', () => {
+  const script = `const before = ['SIGINT', 'SIGTERM'].map(name => process.listenerCount(name));
+await import(${JSON.stringify(pathToFileURL(ENTRY).href)});
+const after = ['SIGINT', 'SIGTERM'].map(name => process.listenerCount(name));
+if (JSON.stringify(before) !== JSON.stringify(after)) process.exit(1);`
+  const { status, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    timeout: 30_000
+  })
+  expect(status, stderr).toBe(0)
+})
+
 describe('statechart CLI usage errors', () => {
   test('exits 2 with usage when no spec is given', () => {
     const { status, stdout, stderr } = run(dir)
