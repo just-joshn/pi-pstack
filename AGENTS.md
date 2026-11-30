@@ -32,6 +32,7 @@ For code changes, always read coding style and testing. Load every other applica
 - G-05 MUST NOT weaken types, validation, security controls, tests, or CI to pass checks. Validate at trust boundaries.
 - G-06 MUST keep Pi responsive, bound resource usage, propagate cancellation, and protect secrets. Pi project trust is not a sandbox.
 - G-07 MUST test changed behavior, including failures. Benchmark performance-sensitive changes against a representative baseline. Never claim unverified results.
+- G-08 MUST check the published version and any open release PRs before opening a PR with user-facing package changes. Include the version and changelog updates, or link the release PR that will ship the changes.
 
 ## Execution sequence
 

@@ -1,11 +1,21 @@
 # Changelog
 
-## 0.5.2 (Unreleased)
+## 0.5.3 (Unreleased)
 
 ADDED:
 
-- Foreground Pi workers show live activity together and display usage for each result. Expand a result to read its Markdown report. Workers still save separate reports and resumable sessions.
+- Expand a foreground `pstack_delegate` result to read its Markdown report and see turns, tokens, cost, and context usage. Each worker's result updates as soon as it finishes.
 - Press `Ctrl+C` once during foreground delegation to stop its workers without quitting Pi.
+
+FIXED:
+
+- `/setup-pstack` includes Anthropic models supplied by an OAuth provider override and keeps that extension for workers.
+
+## 0.5.2 (2026-11-29)
+
+ADDED:
+
+- Foreground Pi workers show live tool activity and short text previews. Workers still save separate reports and resumable sessions.
 
 CHANGED:
 
@@ -15,7 +25,6 @@ CHANGED:
 
 FIXED:
 
-- `/setup-pstack` includes Anthropic models supplied by an OAuth provider override and keeps that extension for workers.
 - `pstack_delegate` reports a failed single worker as a tool error even when Pi exits with code 0. Swarms keep both successes and failures in task order.
 - On shutdown, pstack waits briefly for workers to save their final state, including workers still entering the queue.
 - Workers keep reading active output after a launcher exits. A stopped worker gets time to flush its report.
