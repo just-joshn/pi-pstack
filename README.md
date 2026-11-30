@@ -99,7 +99,20 @@ Pi can start other copies of itself to help. We call them **workers**.
 
 Read-only workers start with read and search tools. Workers that write start in detached Git worktrees. Review their work before applying it to your checkout.
 
-Foreground workers show their latest tool and a short text preview while they run. Each worker saves a transcript, a bounded report, and private diagnostics. A failed single worker returns a tool error. Swarms return one result per task in task order.
+### Subagent features
+
+Foreground workers in `pstack_delegate` follow [Pi's subagent example](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/examples/extensions/subagent).
+
+- **Isolated context**: Each subagent runs in a separate `pi` process
+- **Streaming output**: See tool calls and progress as they happen
+- **Parallel streaming**: All parallel tasks stream updates simultaneously
+- **Markdown rendering**: Final output rendered with proper formatting (expanded view)
+- **Usage display**: Shows turns, tokens, cost, and context usage inside each subagent result
+- **Abort support**: Ctrl+C propagates to kill subagent processes
+
+Use Pi's expand binding, `Ctrl+O` by default, to read the Markdown report. Usage counts the current invocation. Context usage is the token count from the latest assistant turn that reported it. Child usage does not count toward the parent's footer totals. One `Ctrl+C` cancels active and queued foreground work without quitting Pi. `Escape` still cancels.
+
+Each worker saves a transcript, a bounded report, and private diagnostics. A failed single worker returns a tool error. Swarms return one result per task in task order.
 
 A foreground worker has a 30-minute run deadline. A background worker has no deadline, but Pi stops it when the parent session closes. Use `pstack_workers` to list or stop background workers. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue that worker after it exits.
 

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
-import { expect, test } from 'vitest'
+import { beforeAll, expect, test } from 'vitest'
 
 import { checkJob, projectSkills, sharedSkills } from '../../src/jobs/job-check.ts'
 import { srcDir } from '../../src/lib/catalog.ts'
@@ -54,8 +54,13 @@ const packFiles = (await readdir(join(srcDir, 'automations', 'benny'), { recursi
   )
 const complete = ['.pi/settings.json', '.pi/benny/configuration.yaml', ...packFiles]
 
+let positiveTarget: Awaited<ReturnType<typeof target>>
+beforeAll(async () => {
+  positiveTarget = await target(complete)
+})
+
 test('a committed pack whose checkout gets the shared skills from project scope passes', async () => {
-  const { clone, fake, job } = await target(complete)
+  const { clone, fake, job } = positiveTarget
   const report = await checkJob(job, fake)
   expect(report).toStrictEqual({ ok: true, branch: 'origin/main', uncommitted: [], unresolved: [] })
   const trees = await git(clone, 'worktree', 'list', '--porcelain')

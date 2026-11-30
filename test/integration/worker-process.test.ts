@@ -191,3 +191,109 @@ test('reports startup failure and deadline', async () => {
   expect(result.status).toBe('stopped')
   expect(stopped(result).reason).toBe('timeout')
 })
+
+const assistantTurns = 2
+
+const assistant = (text: string, usage?: object, stopReason = 'stop') =>
+  event({
+    type: 'message_end',
+    message: { role: 'assistant', stopReason, content: [{ type: 'text', text }], ...(usage && { usage }) }
+  })
+
+test('sums each turn’s native usage and reports the latest context size', async () => {
+  const stream =
+    assistant('first', {
+      input: 100,
+      output: 10,
+      cacheRead: 5,
+      cacheWrite: 2,
+      totalTokens: 117,
+      cost: { input: 0.004, output: 0.006, cacheRead: 0, cacheWrite: 0, total: 0.01 }
+    }) +
+    assistant('second', {
+      input: 50,
+      output: 20,
+      cacheRead: 7,
+      cacheWrite: 0,
+      totalTokens: 70,
+      cost: { total: 0.02 }
+    }) +
+    settled
+  const result = await run(`process.stdout.write(${JSON.stringify(stream)});`)
+  expect(result.status).toBe('success')
+  expect(result.usage).toStrictEqual({
+    turns: 2,
+    input: 150,
+    output: 30,
+    cacheRead: 12,
+    cacheWrite: 2,
+    cost: 0.03,
+    missingCost: false,
+    contextTokens: 70
+  })
+})
+
+test('reports a zero cost the provider sent and keeps unknown usage unknown', async () => {
+  const reported = { input: 3, totalTokens: 3, cost: { total: 0 } }
+  const zero = await run(`process.stdout.write(${JSON.stringify(assistant('free', reported) + settled)});`)
+  expect(zero.usage.cost).toBe(reported.cost.total)
+  expect(zero.usage.contextTokens).toBe(reported.totalTokens)
+
+  const absent = await run(`process.stdout.write(${JSON.stringify(assistant('no usage') + settled)});`)
+  expect(absent.status).toBe('success')
+  expect(absent.usage).toStrictEqual({
+    missingCost: true,
+    turns: 1,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: null,
+    contextTokens: null
+  })
+})
+
+test('ignores invalid usage without changing the exit status', async () => {
+  const invalid = { input: 'many', output: -5, cacheRead: null, totalTokens: 'lots', cost: { total: 'free' } }
+  const result = await run(`process.stdout.write(${JSON.stringify(assistant('odd', invalid) + settled)});`)
+  expect(result.status).toBe('success')
+  expect(result.report).toBe('odd')
+  expect(result.usage).toStrictEqual({
+    missingCost: true,
+    turns: 1,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: null,
+    contextTokens: null
+  })
+})
+
+test('keeps the usage a failed worker already spent', async () => {
+  const working = { input: 40, output: 5, totalTokens: 45, cost: { total: 0.5 } }
+  const gaveUp = { input: 10, output: 1, totalTokens: 11, cost: { total: 0.25 } }
+  const stream = assistant('working', working) + assistant('gave up', gaveUp, 'error') + settled
+  const result = await run(`process.stdout.write(${JSON.stringify(stream)});`)
+  expect(result.status).toBe('failed')
+  expect(result.usage.turns).toBe(assistantTurns)
+  expect(result.usage.input).toBe(working.input + gaveUp.input)
+  expect(result.usage.cost).toBe(working.cost.total + gaveUp.cost.total)
+  expect(result.usage.contextTokens).toBe(gaveUp.totalTokens)
+})
+
+test('counts each attempt as a turn', async () => {
+  const failedAttempt = { input: 100, totalTokens: 100 }
+  const recovered = { input: 20, totalTokens: 120 }
+  const stream =
+    assistant('failed attempt', failedAttempt, 'error') +
+    event({ type: 'agent_end', willRetry: true }) +
+    event({ type: 'agent_start' }) +
+    assistant('recovered', recovered) +
+    settled
+  const result = await run(`process.stdout.write(${JSON.stringify(stream)});`)
+  expect(result.status).toBe('success')
+  expect(result.usage.turns).toBe(assistantTurns)
+  expect(result.usage.input).toBe(failedAttempt.input + recovered.input)
+  expect(result.usage.contextTokens).toBe(recovered.totalTokens)
+})

@@ -5,6 +5,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 
 import { piCommand } from './jobs/pi-command.ts'
+import { addUsage, emptyUsage, type WorkerUsage } from './lib/usage.ts'
 import { isRecord } from './lib/validation.ts'
 
 export interface WorkerActivity {
@@ -17,6 +18,7 @@ type WorkerTermination = { status: 'stopped'; reason: 'cancelled' | 'timeout' } 
 export type WorkerRunOutcome = ({ status: 'success' } | WorkerTermination) & {
   report: string
   diagnostics: string
+  usage: WorkerUsage
 }
 
 interface WorkerProcessOptions {
@@ -54,6 +56,7 @@ class WorkerStream {
   readonly onAbort: () => void
   report = ''
   diagnostics = ''
+  usage = emptyUsage()
   finalReason: string | undefined = undefined
   runState: 'running' | 'settled' | 'aborted' = 'running'
   termination: WorkerTermination | undefined = undefined
@@ -140,6 +143,7 @@ class WorkerStream {
   }
 
   recordFinalMessage(message: Record<string, unknown>) {
+    this.usage = addUsage(this.usage, message)
     this.finalReason = typeof message.stopReason === 'string' ? message.stopReason : undefined
     const content = Array.isArray(message.content) ? message.content : []
     const text = content
@@ -232,13 +236,14 @@ class WorkerStream {
 
     const outcome = this.termination ?? (reason ? { status: 'failed', reason } : { status: 'success' })
     const diagnostics = (this.diagnostics + this.stderr.end()).slice(-DIAGNOSTIC_LIMIT)
-    this.resolve({ ...outcome, report: this.report, diagnostics })
+    this.resolve({ ...outcome, report: this.report, diagnostics, usage: this.usage })
   }
 }
 
 /** Runs one Pi JSON stream. The child and all stream state belong to this invocation. */
 export async function runWorkerProcess(options: WorkerProcessOptions): Promise<WorkerRunOutcome> {
-  if (options.signal?.aborted) return { status: 'stopped', reason: 'cancelled', report: '', diagnostics: '' }
+  if (options.signal?.aborted)
+    return { status: 'stopped', reason: 'cancelled', report: '', diagnostics: '', usage: emptyUsage() }
 
   return new Promise((resolve) => {
     let child: ChildProcess
@@ -249,7 +254,7 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
         detached: process.platform !== 'win32'
       })
     } catch {
-      resolve({ status: 'failed', report: '', diagnostics: '', reason: 'could not start worker' })
+      resolve({ status: 'failed', report: '', diagnostics: '', reason: 'could not start worker', usage: emptyUsage() })
       return
     }
     const stream = new WorkerStream(options, resolve, child)

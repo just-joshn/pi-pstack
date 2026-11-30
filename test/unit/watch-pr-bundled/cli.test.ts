@@ -250,15 +250,21 @@ describe('CLI deadline', () => {
         if (process.platform === 'win32') copyFileSync(process.execPath, join(directory, 'gh.exe'))
         else symlinkSync(process.execPath, join(directory, 'gh'))
         writeFileSync(join(directory, 'package.json'), '{"type":"commonjs"}')
-        writeFileSync(
-          join(directory, 'pr'),
-          'process.on("SIGTERM", () => {}); require("node:fs").writeFileSync("pid", String(process.pid)); setTimeout(() => {}, 30_000);'
-        )
+        writeFileSync(join(directory, 'pr'), 'process.on("SIGTERM", () => {}); setTimeout(() => {}, 30_000);')
         const args = ['--owner', 'owner', '--repo', 'repo', '--pr', '1', '--timeout', '1.5', ...flags]
         const cliModuleUrl = new URL('../../../src/skills/poteto-mode/scripts/watch-pr/cli.ts', import.meta.url).href
         writeFileSync(
           join(directory, 'runner.mjs'),
-          `import { main } from ${JSON.stringify(cliModuleUrl)}\nprocess.exitCode = await main(${JSON.stringify(args)})\n`
+          `import { ChildProcess } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { main } from ${JSON.stringify(cliModuleUrl)}
+const emit = ChildProcess.prototype.emit
+ChildProcess.prototype.emit = function (event, ...args) {
+  if (event === 'spawn') writeFileSync('pid', String(this.pid))
+  return emit.call(this, event, ...args)
+}
+process.exitCode = await main(${JSON.stringify(args)})
+`
         )
         const child = spawnSync(process.execPath, [join(directory, 'runner.mjs')], {
           cwd: directory,
