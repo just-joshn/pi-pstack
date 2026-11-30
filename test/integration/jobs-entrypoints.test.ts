@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -544,7 +544,7 @@ test('awaitAdmission rejects when the runner never claims the run', async () => 
   await expect(awaitAdmission(runnerChild(), admissionWaitMs)).rejects.toThrow(/timed out/u)
 })
 
-test('writeTriggerEvent signs a trigger the job reader accepts', async () => {
+test('writeTriggerEvent signs a trigger the job reader accepts', async ({ signal }) => {
   const dir = await tempDir('pstack-entry-trigger-')
   const jobFile = join(dir, 'benny.json')
   await writeJson(jobFile, bennyJob(dir))
@@ -556,7 +556,17 @@ test('writeTriggerEvent signs a trigger the job reader accepts', async () => {
   await expect(readEvent(await readJob(jobFile), event, 'other-secret')).rejects.toThrow(/signature rejected/u)
   vi.stubEnv('PSTACK_EVENT_SECRET', secret)
   vi.stubEnv('PSTACK_PI_BIN', join(dir, 'missing-pi.cjs'))
-  await expect(startRun(secret)(jobFile, trigger)).resolves.toBeUndefined()
+  const dispatch = startRun(secret, (file, args, options) => {
+    const child = spawn(file, args, { ...options, signal })
+    if (child.pid === undefined) return child
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+    onTestFinished(() => {
+      child.ref()
+      return exited
+    })
+    return child
+  })
+  await expect(dispatch(jobFile, trigger)).resolves.toBeUndefined()
 })
 
 test('claimState allows one watcher per state file at a time', async () => {
