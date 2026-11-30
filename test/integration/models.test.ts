@@ -1,8 +1,8 @@
 import { fixture } from './fixture.ts'
 import { mkdir, readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 
 import {
   crossJudge,
@@ -26,6 +26,8 @@ import {
   type Run,
   swarm
 } from './host.ts'
+import modelProbe from '../../src/model-probe.ts'
+import { testContext, testPi, testRegistry } from './pi-fixture.ts'
 import { flag, nth } from './support.ts'
 
 const savedConfig = async () => fixture('RoleConfig', JSON.parse(await readFile(configFile, 'utf8')))
@@ -45,19 +47,57 @@ function modelTable(...models: string[]): Run {
     .join('\n')
   return { code: 0, stderr: '', stdout }
 }
+function probeReport(...models: string[]): Run {
+  return {
+    code: 0,
+    stderr: '',
+    stdout: `${JSON.stringify({ type: 'entry_appended', entry: { type: 'custom', customType: 'pstack-worker-models', data: models } })}\n`
+  }
+}
 const listsModels = (args: readonly string[]) => args.includes('--list-models')
+const probesModels = (args: readonly string[]) => args.some((arg) => basename(arg) === 'model-probe.ts')
 const loadedBy = (args: readonly string[]) => args.filter((_, i) => args[i - 1] === '-e')
 const unlisted: Record<string, HostOptions> = {
   'no loaded extension registers a command': { loadedExtensions: [] },
-  'Pi lists the provider without the extension': {
-    execute: async () => modelTable('anthropic/claude')
+  'a command-bearing extension does not register the listed provider': {
+    execute: async (_, args) => (listsModels(args) ? modelTable('anthropic/claude') : probeReport())
   },
   'the extension lists only a longer model id': {
     execute: async (_, args) =>
-      args.includes('-e') ? modelTable('anthropic/claude extra') : modelTable('google/gemini')
+      listsModels(args) ? modelTable('google/gemini') : probeReport('anthropic/claude extra')
   },
   "the extension's listing fails": {
-    execute: async (_, args) => (args.includes('-e') ? { ...modelTable('anthropic/claude'), code: 1 } : modelTable())
+    execute: async (_, args) => (listsModels(args) ? modelTable() : { ...probeReport('anthropic/claude'), code: 1 })
+  },
+  'the probe report is missing': {
+    execute: async (_, args) => (listsModels(args) ? modelTable() : { code: 0, stderr: '', stdout: '' })
+  },
+  'the probe report is malformed': {
+    execute: async (_, args) => (listsModels(args) ? modelTable() : { code: 0, stderr: '', stdout: '{' })
+  },
+  'the probe report has invalid data': {
+    execute: async (_, args) =>
+      listsModels(args)
+        ? modelTable()
+        : {
+            ...probeReport(),
+            stdout: JSON.stringify({
+              type: 'entry_appended',
+              entry: { type: 'custom', customType: 'pstack-worker-models', data: ['anthropic/claude', 2] }
+            })
+          }
+  },
+  'the probe output is truncated': {
+    execute: async (_, args) =>
+      listsModels(args) ? modelTable() : { ...probeReport('anthropic/claude'), truncated: true }
+  },
+  'the probe is killed': {
+    execute: async (_, args) =>
+      listsModels(args) ? modelTable() : { ...probeReport('anthropic/claude'), killed: true }
+  },
+  'the probe emits duplicate reports': {
+    execute: async (_, args) =>
+      listsModels(args) ? modelTable() : { ...probeReport(), stdout: probeReport('anthropic/claude').stdout.repeat(2) }
   }
 }
 const unknownScope: Record<string, Run> = {
@@ -126,32 +166,92 @@ test('setup lists each worker model once, in sorted order', async () => {
   expect(h.shown().available).toStrictEqual(['anthropic/claude', 'openai/gpt'])
 })
 
-test('a worker loads only the extension that lists its model', async () => {
+test('the probe reports available models only for registered providers', async () => {
+  const api = testPi()
+  const on = vi.spyOn(api, 'on').mockImplementation(() => vi.fn())
+  const append = vi.spyOn(api, 'appendEntry').mockImplementation(() => undefined)
+  const registry = testRegistry()
+  registry.getRegisteredProviderIds = () => ['anthropic']
+  registry.getAvailable = () => [model('anthropic', 'claude'), model('google', 'gemini')]
+  modelProbe(api)
+  expect(on.mock.calls[0]?.[0]).toBe('session_start')
+  const callback = on.mock.calls[0]?.[1]
+  if (!callback) throw new Error('Probe did not register a session_start handler')
+  await Reflect.apply(callback, undefined, [{ type: 'session_start' }, testContext({ modelRegistry: registry })])
+  expect(append).toHaveBeenCalledWith('pstack-worker-models', ['anthropic/claude'])
+})
+
+test('an Anthropic override owns the same catalog as the built-in provider', async () => {
+  const provider = '/extensions/oauth.ts'
+  const unrelated = '/extensions/unrelated.ts'
+  const workers: string[][] = []
+  const h = host({
+    extensionProviders: ['anthropic'],
+    loadedExtensions: [provider, unrelated],
+    execute: async (bin, args) => {
+      if (bin === 'git') return noRepository
+      if (listsModels(args)) return modelTable('anthropic/claude', 'google/gemini')
+      if (probesModels(args)) {
+        const models = loadedBy(args).includes(provider) ? ['anthropic/claude'] : []
+        return probeReport(...models)
+      }
+      workers.push(args)
+      return { code: 0, stdout: 'worker report', stderr: '' }
+    }
+  })
+  await h.cmd('setup-pstack', 'show')
+  expect(h.shown().available).toContain('anthropic/claude')
+  const result = delegated(await h.call('pstack_delegate', swarm))
+  expect(fulfilled(result.outputs).model).toBe('anthropic/claude')
+  expect(loadedBy(nth(workers, 0))).toStrictEqual([provider])
+})
+
+test('ambiguous extension models are unavailable without dropping built-ins or launching workers', async () => {
+  const candidates = ['/extensions/first.ts', '/extensions/second.ts']
+  const h = host({
+    extensionProviders: ['anthropic'],
+    loadedExtensions: candidates,
+    execute: async (_, args) =>
+      listsModels(args) ? modelTable('anthropic/claude', 'google/gemini') : probeReport('anthropic/claude')
+  })
+  await h.cmd('setup-pstack', 'show')
+  expect(h.shown().available).toStrictEqual(['google/gemini', 'openai/gpt'])
+  await expect(() => h.call('pstack_delegate', swarm)).rejects.toThrow(
+    /Unavailable in the current worker scope: anthropic\/claude/
+  )
+  expect(h.executions.every(([, args]) => listsModels(args) || probesModels(args))).toBeTruthy()
+})
+
+test('a worker loads only the extension that registers its model provider', async () => {
   const provider = '/extensions/provider.ts'
   const others = ['/extensions/before.ts', '/extensions/after.ts']
   const workers: string[][] = []
+  const probes: string[][] = []
   const h = host({
     extensionProviders: ['anthropic'],
     loadedExtensions: [...others.slice(0, 1), provider, ...others.slice(1)],
     execute: async (bin, args) => {
       if (bin === 'git') return noRepository
-      if (!listsModels(args)) {
-        workers.push(args)
-        return { code: 0, stdout: 'worker report', stderr: '' }
+      if (listsModels(args)) return modelTable('openai/gpt')
+      if (probesModels(args)) {
+        probes.push(args)
+        if (loadedBy(args)[0] === provider) return probeReport('anthropic/claude', 'google/gemini')
+        return probeReport('anthropic/other')
       }
-      expect(args.includes('--no-extensions') && !args.includes('--print')).toBeTruthy()
-      const [extension, ...more] = loadedBy(args)
-      expect(more, 'a listing loads at most one extension').toStrictEqual([])
-      if (extension === provider) return modelTable('anthropic/claude', 'google/gemini')
-      if (extension !== undefined && others.includes(extension)) return modelTable('anthropic/other')
-      expect(extension, 'only loaded extensions are listed').toBe(undefined)
-      return modelTable('openai/gpt')
+      workers.push(args)
+      return { code: 0, stdout: 'worker report', stderr: '' }
     }
   })
   await h.cmd('setup-pstack', 'show')
   const shown = h.shown()
   expect(shown.available).toStrictEqual(['anthropic/claude', 'google/gemini', 'openai/gpt'])
   expect(shown.warning).toBe(undefined)
+  expect(probes.map((args) => loadedBy(args)[0])).toStrictEqual([others[0], provider, others[1]])
+  expect(
+    probes.every(
+      (args) => args.includes('--no-extensions') && args.includes('--no-session') && loadedBy(args).length === 2
+    )
+  ).toBeTruthy()
 
   const provided = delegated(await h.call('pstack_delegate', swarm))
   expect(fulfilled(provided.outputs).model).toBe('anthropic/claude')
@@ -179,7 +279,7 @@ for (const [reason, options] of Object.entries(unlisted))
     await expect(() => h.call('pstack_delegate', swarm)).rejects.toThrow(
       /Unavailable in the current worker scope: anthropic\/claude/
     )
-    expect(h.executions.every(([, args]) => listsModels(args))).toBeTruthy()
+    expect(h.executions.every(([, args]) => listsModels(args) || probesModels(args))).toBeTruthy()
   })
 
 for (const [failure, listing] of Object.entries(unknownScope))
@@ -187,12 +287,12 @@ for (const [failure, listing] of Object.entries(unknownScope))
     const h = host({
       extensionProviders: ['anthropic'],
       loadedExtensions: ['/extensions/provider.ts'],
-      execute: async (_, args) => (args.includes('-e') ? modelTable('anthropic/claude', 'google/gemini') : listing)
+      execute: async (_, args) => (listsModels(args) ? listing : probeReport('anthropic/claude', 'google/gemini'))
     })
     h.ctx.model = model('google', 'gemini')
     await expect(() => h.cmd('setup-pstack', 'show')).rejects.toThrow(/could not list worker models/i)
     await expect(() => h.call('pstack_delegate', swarm)).rejects.toThrow(/could not list worker models/i)
-    expect(h.executions.every(([, args]) => listsModels(args))).toBeTruthy()
+    expect(h.executions.every(([, args]) => listsModels(args) || probesModels(args))).toBeTruthy()
   })
 
 test('a model id with spaces and slashes keeps its extension', async () => {
@@ -203,7 +303,8 @@ test('a model id with spaces and slashes keeps its extension', async () => {
     loadedExtensions: ['/extensions/provider.ts'],
     execute: async (bin, args) => {
       if (bin === 'git') return noRepository
-      if (listsModels(args)) return args.includes('-e') ? modelTable('local ai/org/big model') : modelTable()
+      if (listsModels(args)) return modelTable()
+      if (probesModels(args)) return probeReport('local ai/org/big model')
       workers.push(args)
       return { code: 0, stdout: 'worker report', stderr: '' }
     }

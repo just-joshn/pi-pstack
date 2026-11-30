@@ -15,6 +15,7 @@ CHANGED:
 
 FIXED:
 
+- `/setup-pstack` includes Anthropic models supplied by an OAuth provider override and keeps that extension for workers.
 - `pstack_delegate` reports a failed single worker as a tool error even when Pi exits with code 0. Swarms keep both successes and failures in task order.
 - On shutdown, pstack waits briefly for workers to save their final state, including workers still entering the queue.
 - Workers keep reading active output after a launcher exits. A stopped worker gets time to flush its report.

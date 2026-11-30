@@ -1,7 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import type { ExecOptions, ExecResult, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 
 import { sendWorkflow } from './catalog-ui.ts'
 import {
@@ -18,8 +19,11 @@ import {
   roles,
   validateConfig
 } from './lib/models.ts'
-import { parseJson } from './lib/validation.ts'
+import { isRecord, parseJson } from './lib/validation.ts'
+import { modelName, WORKER_MODEL_ENTRY } from './model-probe.ts'
 import { agentDir, atomicWrite, fail, hasErrorCode, type Notify, piBin, text } from './support.ts'
+
+export { modelName } from './model-probe.ts'
 
 const modelConfigPath = () => join(agentDir(), 'pstack-models.json')
 /** A panel seat list is bounded by the delegate tool's model array limit. */
@@ -45,29 +49,41 @@ export const workerIsolation = [
 ]
 const modelsInScope = (ctx: ExtensionContext) =>
   ctx.scopedModels.length ? ctx.scopedModels.map((m) => m.model) : ctx.modelRegistry.getAvailable()
-export const modelName = (m: { provider: string; id: string }) => `${m.provider}/${m.id}`
+const modelProbePath = fileURLToPath(new URL('./model-probe.ts', import.meta.url))
+const MODEL_PROBE_MAX_BYTES = 1_048_576
+const MODEL_PROBE_TIMEOUT_MS = 30_000
+const probeSucceeded = (run: ExecResult) => run.code === 0 && !run.killed && !run.truncated
 
-async function listedModels(pi: ExtensionAPI, cwd: string, signal?: AbortSignal, extension?: string) {
-  const run = await pi.exec(piBin, [...workerIsolation, ...(extension ? ['-e', extension] : []), '--list-models'], {
-    cwd,
-    timeout: 30_000,
-    ...(signal && { signal })
-  })
-  if (run.code !== 0 || run.killed) return undefined
-  // Pi pads each row to the header's columns; ids can contain spaces, so split by position.
-  const [header = '', ...rows] = run.stdout.split('\n')
-  const [model, context] = [header.indexOf('model'), header.indexOf('context')]
-  return rows
-    .map((row) => ({ provider: row.slice(0, model).trim(), id: row.slice(model, context).trim() }))
-    .filter((listed) => listed.provider && listed.id)
-    .map((listed) => ({ provider: listed.provider, model: modelName(listed) }))
+function readModelProbe(stdout: string) {
+  let models: string[] | undefined
+  try {
+    for (const line of stdout.split('\n')) {
+      if (!line) continue
+      const event: unknown = JSON.parse(line)
+      if (!isRecord(event)) continue
+      const { type, entry } = event
+      if (type !== 'entry_appended' || !isRecord(entry)) continue
+      const { type: entryType, customType, data } = entry
+      if (entryType !== 'custom' || customType !== WORKER_MODEL_ENTRY) continue
+      if (models || !Array.isArray(data) || !data.every((id: unknown) => typeof id === 'string')) return undefined
+      models = data
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return undefined
+  }
+  return models
 }
 
-/**
- * Maps each in-scope model of an extension-registered provider to the loaded extension a worker
- * needs for it. Pi does not report which extension registered a provider, so every extension that
- * registers a command is listed alone and compared with the listing without extensions.
- */
+async function registeredModels(pi: ExtensionAPI, extension: string, options: ExecOptions) {
+  const run = await pi.exec(
+    piBin,
+    [...workerIsolation, '-e', extension, '-e', modelProbePath, '--mode', 'json', '--no-session', '--no-context-files'],
+    options
+  )
+  return probeSucceeded(run) ? readModelProbe(run.stdout) : undefined
+}
+
 export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, signal?: AbortSignal) {
   const registered = new Set(ctx.modelRegistry.getRegisteredProviderIds())
   const wanted = new Set(
@@ -84,19 +100,22 @@ export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, 
     )
   ]
   if (!wanted.size || !loaded.length) return new Map<string, string>()
-  const [builtIn, ...listings] = await Promise.all(
-    [undefined, ...loaded].map((extension) => listedModels(pi, ctx.cwd, signal, extension))
-  )
+  const options = {
+    cwd: ctx.cwd,
+    timeout: MODEL_PROBE_TIMEOUT_MS,
+    maxBuffer: MODEL_PROBE_MAX_BYTES,
+    ...(signal && { signal })
+  }
+  const [baseline, ...listings] = await Promise.all([
+    pi.exec(piBin, [...workerIsolation, '--list-models'], options),
+    ...loaded.map((extension) => registeredModels(pi, extension, options))
+  ])
   if (signal?.aborted) fail('Cancelled')
-  if (!builtIn) fail(`Could not list worker models: ${piBin} --list-models failed`)
-  const builtInProviders = new Set(builtIn.map((listed) => listed.provider))
-  return new Map(
-    loaded.flatMap((extension, i) =>
-      (listings[i] ?? [])
-        .filter((listed) => wanted.has(listed.model) && !builtInProviders.has(listed.provider))
-        .map((listed) => [listed.model, extension] as const)
-    )
+  if (!probeSucceeded(baseline)) fail(`Could not list worker models: ${piBin} --list-models failed`)
+  const reports = loaded.flatMap((extension, i) =>
+    [...new Set(listings[i] ?? [])].filter((listed) => wanted.has(listed)).map((listed) => [listed, extension] as const)
   )
+  return new Map([...Map.groupBy(reports, ([listed]) => listed).values()].filter((group) => group.length === 1).flat())
 }
 
 export function availableWorkerModels(ctx: ExtensionContext, extensions: ReadonlyMap<string, string>) {
