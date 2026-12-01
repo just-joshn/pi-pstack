@@ -143,6 +143,7 @@ function removalPrompt(ignored: string[]) {
 }
 
 async function removeWorktree(
+  pi: ExtensionAPI,
   git: Git,
   ctx: ExtensionContext,
   name: string,
@@ -182,6 +183,14 @@ async function removeWorktree(
   ) {
     fail('Worktree or target ref changed after approval')
   }
+  pi.appendEntry('pstack.authorization', {
+    action: 'remove-worktree',
+    path,
+    head,
+    target,
+    base,
+    ignored: ignored.length
+  })
   await git.run(['worktree', 'remove', path])
   return { removed: path }
 }
@@ -202,7 +211,7 @@ export function registerWorktrees(pi: ExtensionAPI, active: BusyPaths) {
       const git = gitIn(pi, ctx.cwd, signal)
       if (p.action === 'create') return result(await createWorktree(git, ctx, p.name ?? '', p.base))
       if (p.action === 'audit') return result(await audit(git, p.base ?? 'HEAD', active))
-      return result(await removeWorktree(git, ctx, p.name ?? '', p.base, active))
+      return result(await removeWorktree(pi, git, ctx, p.name ?? '', p.base, active))
     }
   })
 }

@@ -60,44 +60,46 @@ function registerModeCommands(pi: ExtensionAPI, session: Session, notify: Notify
   })
 }
 
+async function pauseRun(ctx: ExtensionContext, session: Session, notify: Notify, pauseWorkers: () => Promise<boolean>) {
+  const { plan, wake } = session.state()
+  session.commit(ctx, {
+    ...(plan?.phase === 'active' && { plan: { ...plan, phase: 'paused' } }),
+    wake: stopped(wake, 'Operator paused the workflow')
+  })
+  if (!ctx.isIdle()) ctx.abort()
+  const workersSettled = await pauseWorkers()
+  const path = join(artifacts(ctx), 'resume.json')
+  await atomicWrite(
+    path,
+    JSON.stringify(
+      {
+        ...summary(session.state()),
+        cwd: ctx.cwd,
+        session: ctx.sessionManager.getSessionFile(),
+        workersSettled
+      },
+      null,
+      2
+    )
+  )
+  const warning = workersSettled ? '' : ' Some workers have not confirmed cancellation.'
+  notify(ctx, `Paused. Resume note: ${path}.${warning}`)
+}
+
 function registerWakeCommands(
   pi: ExtensionAPI,
   session: Session,
   notify: Notify,
   pauseWorkers: () => Promise<boolean>
 ) {
-  const pause = async (ctx: ExtensionContext) => {
-    const { plan, wake } = session.state()
-    session.commit(ctx, {
-      ...(plan?.phase === 'active' && { plan: { ...plan, phase: 'paused' } }),
-      wake: stopped(wake, 'Operator paused the workflow')
-    })
-    if (!ctx.isIdle()) ctx.abort()
-    const workersSettled = await pauseWorkers()
-    const path = join(artifacts(ctx), 'resume.json')
-    await atomicWrite(
-      path,
-      JSON.stringify(
-        {
-          ...summary(session.state()),
-          cwd: ctx.cwd,
-          session: ctx.sessionManager.getSessionFile(),
-          workersSettled
-        },
-        null,
-        2
-      )
-    )
-    const warning = workersSettled ? '' : ' Some workers have not confirmed cancellation.'
-    notify(ctx, `Paused. Resume note: ${path}.${warning}`)
-  }
   pi.registerCommand('loop', {
     description: 'Start a bounded interactive wake loop: <seconds> <max> <predicate>, or stop',
     handler: async (args: string, ctx: ExtensionContext) => {
       const input = args.trim()
       const { plan, wake } = session.state()
       if (input === 'stop') {
-        if (plan?.route === 'autopilot-full' || plan?.route === 'autopilot-stack') return pause(ctx)
+        if (plan?.route === 'autopilot-full' || plan?.route === 'autopilot-stack')
+          return pauseRun(ctx, session, notify, pauseWorkers)
         return session.stopWake(ctx, 'Operator stopped the loop')
       }
       if (!input) return notify(ctx, text(wake))
@@ -106,12 +108,20 @@ function registerWakeCommands(
         fail('Wake loops require an open interactive Pi session or its authorized RPC root.')
       const [seconds, max, ...words] = input.split(/\s+/)
       const next = wakeConfig(Number(seconds), Number(max), words.join(' '))
-      if (await ctx.ui.confirm('Start bounded autonomous wake loop?', text(next))) session.startWake(ctx, next)
+      if (await ctx.ui.confirm('Start bounded autonomous wake loop?', text(next))) {
+        pi.appendEntry('pstack.authorization', {
+          action: 'start-loop',
+          seconds: next.seconds,
+          max: next.max,
+          predicate: next.predicate
+        })
+        session.startWake(ctx, next)
+      }
     }
   })
   pi.registerCommand('pstack-pause', {
     description: 'Pause wakes and preserve a session resume note',
-    handler: async (_args, ctx) => pause(ctx)
+    handler: async (_args, ctx) => pauseRun(ctx, session, notify, pauseWorkers)
   })
 }
 
@@ -127,6 +137,12 @@ async function runPlanAction(
     if (plan?.phase !== 'paused') fail('No paused run to resume')
     if (!ctx.hasUI || !(await ctx.ui.confirm(`Resume ${plan.route}?`, plan.goal))) fail('Resume not authorized')
     if (session.state().plan !== plan) fail('The paused run changed before confirmation')
+    pi.appendEntry('pstack.authorization', {
+      action: 'resume-run',
+      route: plan.route,
+      runId: plan.runId,
+      goal: plan.goal
+    })
     session.commit(ctx, { plan: { ...plan, phase: 'active' } })
     return { state: summary(session.state()) }
   }

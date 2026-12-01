@@ -16,7 +16,7 @@ ADDED:
 - Allow write workers to use named project MCP servers after explicit operator approval without trusting the worker worktree.
 - Read Origin PR state and watch Origin checks through the Origin CLI while keeping Origin merges in the separately approved Shipping playbook.
 - Add `/loop`, branch-local `/poteto-mode --on` and `--off` flags, and `/poteto-mode new task` to reset plan and wake state.
-- Add native `pstack_watch_pr` progress streaming and durable verdicts, plus `pstack_delegate` call rendering and persistent audit cards for `pstack.decision`, `pstack.verdict`, and `pstack.authorization`.
+- Add native `pstack_watch_pr` progress streaming and durable verdicts, plus `pstack_delegate` call rendering, scoped `pstack.authorization` entries across all operator-confirmed gates (`start-run`, `resume-run`, `start-loop`, `mcp-worker`, `remove-worktree`, and `ship`), and persistent audit cards for `pstack.decision`, `pstack.verdict`, and `pstack.authorization`.
 - Port the pinned pstack 0.15.50 Lean 4.34.1 Statechart proof-chart backend alongside TLA+, with a scoped Node loader so the Statechart CLI runs from an npm install without an extra transpiler.
 - Add `src/reference/FLOWCHART-CONFORMANCE.md` and `scripts/audit-upstream.py` to compare shipped resources against pinned pstack 0.15.50 and Team Kit 1.2.0.
 

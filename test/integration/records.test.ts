@@ -134,6 +134,8 @@ function entryRenderer(name: string) {
 
 const TEST_HEAD_LENGTH = 12
 const TEST_PR_NUMBER = 42
+const TEST_LOOP_SECONDS = 60
+const TEST_LOOP_MAX = 5
 
 test('the verdict audit card formats valid entries, strips escapes, and ignores invalid data', () => {
   const render = entryRenderer('pstack.verdict')
@@ -163,6 +165,19 @@ test('the authorization audit card formats valid entries, strips escapes, and ig
   expect(stripTerminalSequences(render({ action: 'mcp-worker', servers: [{ name: 'local-db' }] }) ?? '')).toContain(
     'authorization | mcp-worker | local-db'
   )
+  expect(
+    stripTerminalSequences(render({ action: 'resume-run', route: 'feature', goal: 'finish check' }) ?? '')
+  ).toContain('authorization | resume-run | feature | finish check')
+  expect(
+    stripTerminalSequences(
+      render({ action: 'remove-worktree', path: '/tmp/wt', head: 'b'.repeat(TEST_HEAD_LENGTH) }) ?? ''
+    )
+  ).toContain('authorization | remove-worktree | /tmp/wt | bbbbbbbb')
+  expect(
+    stripTerminalSequences(
+      render({ action: 'start-loop', seconds: TEST_LOOP_SECONDS, max: TEST_LOOP_MAX, predicate: 'CI green' }) ?? ''
+    )
+  ).toContain('authorization | start-loop | 60s x5 | CI green')
   expect(stripTerminalSequences(render({ action: 'custom-gate' }) ?? '')).toContain('authorization | custom-gate')
   for (const data of [null, {}, { action: '   ' }, { action: 1 }]) {
     expect(render(data)).toBeUndefined()

@@ -170,7 +170,15 @@ test('mode, run, todos and loop checkpoints restore only the selected branch', a
   await h.cmd('poteto-mode', '--off')
   await h.cmd('loop', '5 1 green')
   const entryTypes = new Set(h.entries.map(({ customType }) => customType))
-  expect(entryTypes).toEqual(new Set(['pstack.mode', 'pstack.run', 'pstack.todos', 'pstack.loop']))
+  expect(entryTypes).toEqual(
+    new Set(['pstack.mode', 'pstack.run', 'pstack.todos', 'pstack.loop', 'pstack.authorization'])
+  )
+  expect(h.entries.find((entry) => entry.customType === 'pstack.authorization')?.data).toStrictEqual({
+    action: 'start-loop',
+    seconds: 5,
+    max: 1,
+    predicate: 'green'
+  })
   h.entries.splice(fork)
   await h.emit('session_tree')
   const shown = fixture('Summary', readResult(await h.call('pstack_plan', { action: 'show' })))
@@ -341,8 +349,15 @@ test('pause survives reopening and work resumes only after scoped confirmation',
   const change = { action: 'update', task: 1, status: 'active' }
   await expect(h.call('pstack_plan', change)).rejects.toThrow(/paused/)
   await expect(h.call('pstack_plan', { action: 'resume' })).rejects.toThrow(/not authorized/)
+  expect(h.entries.filter((entry) => entry.customType === 'pstack.authorization')).toStrictEqual([])
   h.ctx.ui.confirm = async () => true
   await h.call('pstack_plan', { action: 'resume' })
+  expect(h.entries.find((entry) => entry.customType === 'pstack.authorization')?.data).toStrictEqual({
+    action: 'resume-run',
+    route: 'feature',
+    runId: run,
+    goal: 'keep the same run'
+  })
   await h.call('pstack_plan', change)
   expect(h.state().plan).toMatchObject({
     runId: run,

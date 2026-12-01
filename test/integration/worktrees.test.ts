@@ -141,6 +141,10 @@ test('real Git detached worktree audit and approved RPC removal; dirty tree is p
   )
   await unlink(dirty)
   expect(removed(await h.call('pstack_worktree', { action: 'remove', name: 'fixture', base: 'HEAD' }))).toBe(made.path)
+  expect(h.entries.at(-1)).toMatchObject({
+    customType: 'pstack.authorization',
+    data: { action: 'remove-worktree', path: made.path, head: made.base, ignored: 0 }
+  })
 })
 
 test('worktree removal stops if the target ref changes during approval', async () => {
@@ -220,10 +224,15 @@ test('worktree removal inventories ignored directory contents and rechecks after
     return true
   }
   await expect(remove).rejects.toThrow(/changed after approval/)
+  expect(h.entries.filter((entry) => entry.customType === 'pstack.authorization')).toStrictEqual([])
   expect(await readFile(secret, 'utf8')).toBe('SECRET')
   await unlink(late)
   approve = () => true
   expect(removed(await remove())).toBe(tree.path)
+  expect(h.entries.at(-1)).toMatchObject({
+    customType: 'pstack.authorization',
+    data: { action: 'remove-worktree', path: tree.path, head: tree.base, ignored: 2 }
+  })
   await expect(() => readFile(secret)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 

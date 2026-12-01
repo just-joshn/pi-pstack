@@ -75,7 +75,7 @@ function auditCard(line: string, theme: Parameters<Parameters<ExtensionAPI['regi
 
 function authorizationDetail(data: Record<string, unknown>) {
   const { action } = data
-  if (action === 'start-run' && typeof data.route === 'string')
+  if ((action === 'start-run' || action === 'resume-run') && typeof data.route === 'string')
     return [data.route, typeof data.goal === 'string' ? data.goal : ''].filter(Boolean).join(' | ')
   if (action === 'ship' && typeof data.base === 'string' && Array.isArray(data.targets)) {
     const prs = data.targets
@@ -88,6 +88,14 @@ function authorizationDetail(data: Record<string, unknown>) {
       .filter((s): s is Record<string, unknown> => isRecord(s) && typeof s.name === 'string')
       .map((s) => s.name)
     return names.join(', ')
+  }
+  if (action === 'remove-worktree' && typeof data.path === 'string')
+    return [data.path, typeof data.head === 'string' ? data.head.slice(0, SHORT_SHA_LENGTH) : '']
+      .filter(Boolean)
+      .join(' | ')
+  if (action === 'start-loop' && typeof data.seconds === 'number') {
+    const cadence = typeof data.max === 'number' ? `${data.seconds}s x${data.max}` : `${data.seconds}s`
+    return [cadence, typeof data.predicate === 'string' ? data.predicate : ''].filter(Boolean).join(' | ')
   }
   return ''
 }
