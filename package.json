@@ -1,7 +1,7 @@
 {
   "name": "pi-pstack-workflow-kit",
-  "version": "0.5.3",
-  "description": "Map-driven pstack and Team Kit workflows for Pi",
+  "version": "0.6.0",
+  "description": "Native pstack and Team Kit workflows for Pi",
   "homepage": "https://github.com/just-joshn/pi-pstack#readme",
   "bugs": {
     "url": "https://github.com/just-joshn/pi-pstack/issues"
@@ -41,7 +41,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "bench": "node benchmarks/catalog.ts",
+    "bench": "node benchmarks/playbooks.ts",
     "audit": "npm audit --audit-level=high",
     "pack:check": "npm pack --dry-run --ignore-scripts",
     "test:package": "node scripts/smoke-package.ts",

@@ -1,6 +1,37 @@
 # Changelog
 
-## 0.5.3 (Unreleased)
+## 0.6.0 (Unreleased)
+
+BREAKING CHANGES:
+
+- Remove the navigation catalog (`pstack_catalog`) and retired slash commands (`/pstack-map`, `/pstack-run`, `/pstack-status`, `/pstack-goal`, `/pstack-clear`, `/pstack-loop`, and duplicate skill aliases). Pi discovers bundled skills through `/skill:<name>`. Poteto mode selects the playbook, and `pstack_plan` tracks its steps.
+- Move model configuration to `pstack/models.json` under the Pi agent directory. Legacy `pstack-models.json` files are read and migrated without deleting the old file.
+- Remove `pstack_delegate` from Benny jobs when local isolation cannot rule out Slack access, and strip inherited Slack credentials and native MCP access from Benny delegates.
+
+ADDED:
+
+- Persist run state and todos separately from mode and wake state (`pstack.mode`, `pstack.run`, `pstack.todos`, `pstack.loop`, `pstack.worker`, `pstack.verdict`, and `pstack.authorization`). An approved Autopilot-full root can reopen under an independent Pi RPC host, and an operator hold survives a restart.
+- Guard local Pi worker process groups on Linux and macOS. When the parent dies, the guard stops its worker group and writes a receipt. A second guard refuses to start a concurrent writer for the same worker.
+- Run read-only single and swarm delegates on a configured remote host at a pinned Git SHA. A failed remote request never falls back to local execution.
+- Allow write workers to use named project MCP servers after explicit operator approval without trusting the worker worktree.
+- Read Origin PR state and watch Origin checks through the Origin CLI while keeping Origin merges in the separately approved Shipping playbook.
+- Add `/loop`, branch-local `/poteto-mode --on` and `--off` flags, and `/poteto-mode new task` to reset plan and wake state.
+- Add native `pstack_watch_pr` progress streaming and durable verdicts, plus `pstack_delegate` call rendering and persistent audit cards for `pstack.decision`, `pstack.verdict`, and `pstack.authorization`.
+- Port the pinned pstack 0.15.50 Lean 4.34.1 Statechart proof-chart backend alongside TLA+, with a scoped Node loader so the Statechart CLI runs from an npm install without an extra transpiler.
+- Add `src/reference/FLOWCHART-CONFORMANCE.md` and `scripts/audit-upstream.py` to compare shipped resources against pinned pstack 0.15.50 and Team Kit 1.2.0.
+
+CHANGED:
+
+- `/pstack-pause` cancels active workers and PR watches before saving its resume note and hold state.
+- `pstack_ship` pins exact approved PR heads and trunk base and checks where each merge landed.
+- Workers pick supported thinking levels within the configured ceiling and can verify an exact Git revision in a read-only detached worktree when `base` is set.
+- Update bundled skills, playbooks, and guide pages to use native Pi `/skill:<name>` invocations and current command names.
+
+FIXED:
+
+- Record `pstack.worker` entries for foreground delegations as well as background batches, and point todo-widget overflow text to `pstack_plan show` instead of the removed `/pstack-status` command.
+
+## 0.5.3 (2026-11-29)
 
 ADDED:
 
