@@ -1,11 +1,11 @@
 ---
 name: setup-pstack
-description: Configure which models pstack uses per role and at what reasoning budget. Detects your available models and writes pstack-models.json, which overrides the skill defaults for every worker. Use for /setup-pstack, "configure pstack models", "pstack budget", or changing pstack's model choices.
+description: Configure which models pstack uses per role and at what reasoning budget. Detects your available models and writes pstack/models.json, which overrides the skill defaults for every worker. Use for /setup-pstack, "configure pstack models", "pstack budget", or changing pstack's model choices.
 ---
 
 # Setup pstack
 
-Write `pstack-models.json` in Pi's agent directory (`~/.pi/agent/`, or `$PI_CODING_AGENT_DIR`), the file `pstack_delegate` reads to set pstack's model per role. The operator can also type `/setup-pstack`, which asks the same questions in Pi's selection dialogs and writes the same file.
+Write `pstack/models.json` in Pi's agent directory (`~/.pi/agent/`, or `$PI_CODING_AGENT_DIR`), the file `pstack_delegate` reads to set pstack's model per role. The operator can also type `/setup-pstack`, which asks the same questions in Pi's selection dialogs and writes the same file.
 
 ## Steps
 
@@ -15,7 +15,7 @@ Enumerate the models a worker can run on. `pi --list-models` prints each `provid
 
 ### 2. Load current state
 
-The default role-to-model mapping is the file shape shown in step 5 below. If `pstack-models.json` already exists, read it and treat its `budget` and its role values as the current choices. Otherwise start from those defaults. A role that is not in step 5, such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`, is from a retired role. Drop it, because `pstack_delegate` refuses a file with a role it does not know.
+The default role-to-model mapping is the file shape shown in step 5 below. If `pstack/models.json` already exists, read it and treat its `budget` and its role values as the current choices. Otherwise start from those defaults. A role that is not in step 5, such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`, is from a retired role. Drop it, because `pstack_delegate` refuses a file with a role it does not know.
 
 Older versions of this package wrote `inherit-parent` for every role and left `arena cross-judge pool` empty. So a file whose every role is exactly that is an old default, not a set of choices. Each role takes its step 5 default. Tell the user which entries you replaced.
 
@@ -45,7 +45,7 @@ Every real model written must be in the detected set. `inherit-parent` and `auto
 
 ### 5. Write the rule
 
-Write `pstack-models.json` in Pi's agent directory with `"defaults": 3`, a `budget` with the chosen label, and one entry per role, using the same labels poteto-mode uses. Overwrite the whole file so re-runs stay idempotent. Shape, with each model under the provider that serves it:
+Write `pstack/models.json` in Pi's agent directory with `"defaults": 3`, a `budget` with the chosen label, and one entry per role, using the same labels poteto-mode uses. Overwrite the whole file so re-runs stay idempotent. Shape, with each model under the provider that serves it:
 
 ```
 {
@@ -73,8 +73,8 @@ Tell the user the file was written and that the next worker any session starts u
 
 ### 7. Offer a verification skill (optional)
 
-Check whether the project has a way to drive the real app for proof (a `verify-*` skill, or an existing harness). If not, offer once: "want a project-local verification skill, so agents can drive the app the way a user does and prove changes work? I can generate one with /create-verification-skill." On yes, follow the **create-verification-skill** skill (`../create-verification-skill/SKILL.md`, which this package installs). On no, move on without pushing.
+Check whether the project has a way to drive the real app for proof (a `verify-*` skill, or an existing harness). If not, offer once: "want a project-local verification skill, so agents can drive the app the way a user does and prove changes work? I can generate one with /skill:create-verification-skill." On yes, follow the **create-verification-skill** skill (`../create-verification-skill/SKILL.md`, which this package installs). On no, move on without pushing.
 
 ### 8. Offer a formal verification skill (optional)
 
-Check whether the project already has a formal verification skill (a project skill that runs a model checker, a proof, or another verifier against the code). If not, offer once: "want a formal verification skill, so agents can prove a key property of your code holds in every case in scope, not only the cases tests reach? I can generate one with /create-formal-verification-skill." On yes, follow the **create-formal-verification-skill** skill (`../create-formal-verification-skill/SKILL.md`, which this package installs). On no, move on without pushing.
+Check whether the project already has a formal verification skill (a project skill that runs a model checker, a proof, or another verifier against the code). If not, offer once: "want a formal verification skill, so agents can prove a key property of your code holds in every case in scope, not only the cases tests reach? I can generate one with /skill:create-formal-verification-skill." On yes, follow the **create-formal-verification-skill** skill (`../create-formal-verification-skill/SKILL.md`, which this package installs). On no, move on without pushing.
