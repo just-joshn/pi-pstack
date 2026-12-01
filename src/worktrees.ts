@@ -70,7 +70,7 @@ const validName = (name: string) => /^[a-z0-9][a-z0-9-]{0,48}$/.test(name)
 /** Concurrent git status probes while auditing worktrees. */
 const AUDIT_CONCURRENCY = 4
 
-async function commit(git: Git, ref: string) {
+export async function resolveWorktreeCommit(git: Git, ref: string) {
   if (ref.startsWith('-')) fail('Invalid base ref')
   return (await git.run(['rev-parse', '--verify', `${ref}^{commit}`])).trim()
 }
@@ -94,7 +94,7 @@ async function ignoredPaths(git: Git, tree: string) {
 
 export async function createWorktree(git: Git, ctx: ExtensionContext, name: string, ref = 'HEAD') {
   if (!validName(name)) fail('Invalid worktree name')
-  const base = await commit(git, ref)
+  const base = await resolveWorktreeCommit(git, ref)
   const requested = join(artifacts(ctx), 'worktrees', name)
   await mkdir(dirname(requested), { recursive: true, mode: 0o700 })
   const path = join(await realpath(dirname(requested)), name)
@@ -104,7 +104,7 @@ export async function createWorktree(git: Git, ctx: ExtensionContext, name: stri
 
 async function audit(git: Git, ref: string, active: BusyPaths) {
   const trees = await list(git)
-  const base = await commit(git, ref)
+  const base = await resolveWorktreeCommit(git, ref)
   return pool(trees, AUDIT_CONCURRENCY, async (tree) => {
     const inspectable = !tree.bare && !tree.prunable
     const dirty = inspectable ? !!(await status(git, tree.path)) : null
@@ -164,7 +164,7 @@ async function removeWorktree(
     return { head: tree.head, ignored: await ignoredPaths(git, path) }
   }
   const target = await targetBranch(git, ref)
-  const base = await commit(git, target)
+  const base = await resolveWorktreeCommit(git, target)
   const { head, ignored } = await inspect()
   await git.run(['merge-base', '--is-ancestor', head, base])
   const { title, loss } = removalPrompt(ignored)
@@ -177,7 +177,7 @@ async function removeWorktree(
   if (
     after.head !== head ||
     after.ignored.join('\0') !== ignored.join('\0') ||
-    (await commit(git, target)) !== base ||
+    (await resolveWorktreeCommit(git, target)) !== base ||
     active.has(path)
   ) {
     fail('Worktree or target ref changed after approval')

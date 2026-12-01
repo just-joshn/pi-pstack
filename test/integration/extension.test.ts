@@ -2,17 +2,30 @@ import { readFile } from 'node:fs/promises'
 
 import { expect, test } from 'vitest'
 
-import { slashSkills } from '../../src/lib/catalog.ts'
 import { host } from './host.ts'
 import { fixture } from './fixture.ts'
 
-const SLASH_SKILL_COUNT = 53
-
-test('mock host registers all 53 slash skills and 10 native tools', () => {
+test('only workflow commands and orchestration tools are registered by the extension', () => {
   const h = host()
-  expect(slashSkills.length).toBe(SLASH_SKILL_COUNT)
-  for (const skill of slashSkills) expect(h.commands.has(skill.label.slice(1)), skill.id).toBeTruthy()
-  expect(h.tools.size).toBe(10)
+  expect([...h.commands.keys()].sort()).toEqual([
+    'loop',
+    'poteto-mode',
+    'pstack-automation',
+    'pstack-pause',
+    'setup-pstack'
+  ])
+  expect([...h.tools.keys()].sort()).toEqual([
+    'pstack_delegate',
+    'pstack_history',
+    'pstack_log',
+    'pstack_plan',
+    'pstack_pr',
+    'pstack_ship',
+    'pstack_wake',
+    'pstack_watch_pr',
+    'pstack_workers',
+    'pstack_worktree'
+  ])
   expect(h.events.has('before_agent_start')).toBeTruthy()
   expect(h.events.has('session_shutdown')).toBeTruthy()
 })

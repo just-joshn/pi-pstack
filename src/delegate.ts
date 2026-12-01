@@ -1,16 +1,21 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 
+import { getSupportedThinkingLevels, type ModelThinkingLevel } from '@earendil-works/pi-ai'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { isKeyRelease, matchesKey } from '@earendil-works/pi-tui'
-import { type Static, Type } from 'typebox'
 
-import type { BackgroundWorkers } from './background.ts'
+import { activeWorkerBatches, type BackgroundWorkers, workerBatchEntry } from './background.ts'
 import { gitIn } from './git.ts'
-import { srcDir } from './lib/catalog.ts'
-import { mcpExtensions, mcpTools } from './lib/mcp-access.ts'
+import { authorizeProjectMcp, writeMcpGrant } from './jobs/mcp-authorize.ts'
+import { type AuthorizedRemote, authorizeRemote, runRemoteWorker } from './jobs/remote-transport.ts'
+import { type DelegateParams, parameters, type Thinking, thinkingLevels } from './lib/delegate-parameters.ts'
+import { srcDir } from './lib/resources.ts'
+import { isBennyRun } from './lib/jobs.ts'
+import { isServerName, type McpGrant, mcpExtensions, mcpGrantArgs, mcpTools } from './lib/mcp-access.ts'
 import {
+  aliases,
   type Budget,
   crossJudge,
   effort,
@@ -24,15 +29,19 @@ import {
 import type { PoolResult } from './lib/pool.ts'
 import { blindTranscript, readPaths } from './lib/transcript.ts'
 import { errorMessage, isRecord, parseJson } from './lib/validation.ts'
-import { availableWorkerModels, modelName, readConfig, workerExtensions, workerIsolation } from './models.ts'
+import {
+  availableWorkerModels,
+  modelName,
+  modelsInScope,
+  readConfig,
+  workerExtensions,
+  workerIsolation
+} from './models.ts'
 import { type ParentDiff, saveParentDiff } from './parent-diff.ts'
-import { artifacts, atomicWrite, fail, piBin, result, stringEnum } from './support.ts'
+import { artifacts, atomicWrite, fail, piBin, result } from './support.ts'
 import { runWorkerProcess, type WorkerActivity } from './worker-process.ts'
-import { renderWorkerResult, WorkerLog, type RenderTheme, type WorkerDetails } from './worker-view.ts'
-import { type BusyPaths, createWorktree } from './worktrees.ts'
-
-const modes = ['single', 'swarm', 'arena', 'interrogate'] as const
-type Mode = (typeof modes)[number]
+import { renderWorkerCall, renderWorkerResult, WorkerLog, type RenderTheme, type WorkerDetails } from './worker-view.ts'
+import { type BusyPaths, createWorktree, resolveWorktreeCommit } from './worktrees.ts'
 
 interface WorkerRole {
   alwaysReadOnly: boolean
@@ -54,54 +63,18 @@ export const workerRoles = new Map<string, WorkerRole>([
   ],
   ['general-purpose', { alwaysReadOnly: false, modelRole: 'judgment and prose' }]
 ])
-const panelModelRoles: Partial<Record<Mode, Role>> = {
+const panelModelRoles: Partial<Record<DelegateParams['mode'], Role>> = {
   arena: 'arena runners',
   interrogate: 'interrogate reviewers',
   swarm: 'swarm workers'
 }
 
-const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
-type Thinking = (typeof thinkingLevels)[number]
-const parameters = Type.Object({
-  mode: stringEnum(modes),
-  tasks: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 8 }),
-  role: Type.Optional(Type.String()),
-  modelRole: Type.Optional(Type.String()),
-  model: Type.Optional(
-    Type.String({
-      description:
-        'Exact provider/model ID, or auto or inherit-parent, for single and swarm workers. Panels use their configured seats.'
-    })
-  ),
-  models: Type.Optional(
-    Type.Array(Type.String({ minLength: 1 }), {
-      minItems: 1,
-      maxItems: 8,
-      description:
-        'Exact provider/model IDs or aliases: one per seat for arena and interrogate, in place of the configured panel, or one per task for swarm, such as a model race.'
-    })
-  ),
-  thinking: Type.Optional(stringEnum(thinkingLevels)),
-  background: Type.Optional(
-    Type.Boolean({
-      description:
-        "Return at once with each worker's id and sessionDir and let it run, with no time limit, until it exits. Check it with pstack_workers. Single and swarm only."
-    })
-  ),
-  resume: Type.Optional(
-    Type.String({
-      description:
-        "A prior worker's sessionDir. Continues that worker's session in its checkout with the task as the next message. Mode single only."
-    })
-  ),
-  readOnly: Type.Optional(Type.Boolean()),
-  rubric: Type.Optional(Type.String()),
-  base: Type.Optional(Type.String()),
-  concurrency: Type.Optional(Type.Integer({ minimum: 1, maximum: 8 }))
-})
-type DelegateParams = Static<typeof parameters>
-
-function resolveWorkers(p: DelegateParams, config: RoleConfig, parent: string, available: ReadonlySet<string>) {
+function resolveWorkers(
+  p: DelegateParams,
+  config: RoleConfig,
+  parent: { model: string; thinking: ModelThinkingLevel },
+  available: ReadonlySet<string>
+) {
   const role = p.role ?? (p.mode === 'single' ? 'poteto-agent' : 'general-purpose')
   const worker = workerRoles.get(role)
   if (!worker) fail('Unknown worker role')
@@ -117,14 +90,22 @@ function resolveWorkers(p: DelegateParams, config: RoleConfig, parent: string, a
     fail('Panel seats use their configured models and levels; omit model and thinking')
   if (panel && choices.length < 2) fail('A panel needs at least two seats')
   const tasks = panel ? choices.flatMap(() => p.tasks) : p.tasks
-  const models = workerModels(p, { panel, choices, count: tasks.length }, config, modelRole).map((m) =>
-    modelFor(m, parent)
+  const selections = workerModels(p, { panel, choices, count: tasks.length }, config, modelRole)
+  const workers = tasks.flatMap((task, i) =>
+    selections.slice(i, i + 1).map((selection) => {
+      const model = modelFor(selection, parent.model)
+      const inherited = parent.thinking === 'max' ? 'xhigh' : parent.thinking
+      const thinking = p.thinking ?? (aliases.includes(selection) ? inherited : effort(modelRole, config.budget, model))
+      return { task, model, thinking }
+    })
   )
-  assertReachable(available, models)
-  const judge = p.mode === 'arena' ? crossJudge(config, parent, available) : undefined
-  const workers = tasks.flatMap((task, i) => models.slice(i, i + 1).map((model) => ({ task, model })))
+  assertReachable(
+    available,
+    workers.map(({ model }) => model)
+  )
+  const judge = p.mode === 'arena' ? crossJudge(config, parent.model, available) : undefined
   const shell = readOnly && worker.shell === true
-  return { role, modelRole, readOnly, shell, workers, judge, thinking: p.thinking }
+  return { role, modelRole, readOnly, shell, workers, judge }
 }
 
 function workerModels(
@@ -158,24 +139,28 @@ export function workerArgs(options: {
   readOnly: boolean
   shell?: boolean | undefined
   extension?: string | undefined
+  mcpGrant?: string | undefined
   sessionDir: string
   sessionId: string
   prompt: string
 }) {
+  const benny = isBennyRun()
+  const mcp = !options.readOnly && !benny
   return [
     '--mode',
     'json',
-    ...(options.readOnly
-      ? workerIsolation
-      : [
+    ...(mcp
+      ? [
           ...workerIsolation.filter((f) => f !== '--no-mcp'),
-          ...mcpExtensions.flatMap((extension) => ['-e', extension])
-        ]),
-    ...(options.extension ? ['-e', options.extension] : []),
+          ...mcpExtensions.flatMap((extension) => ['-e', extension]),
+          ...(options.mcpGrant ? mcpGrantArgs(options.mcpGrant) : [])
+        ]
+      : workerIsolation),
+    ...(options.extension && !benny ? ['-e', options.extension] : []),
     '--tools',
     options.readOnly
       ? `${readTools}${options.shell ? ',bash' : ''}`
-      : [readTools, 'bash,edit,write', ...mcpTools].join(','),
+      : [readTools, 'bash,edit,write', ...(mcp ? mcpTools : [])].join(','),
     '--session-dir',
     options.sessionDir,
     '--session-id',
@@ -199,14 +184,19 @@ interface WorkerRequest {
   thinking?: Thinking | undefined
   id?: string
   shell?: boolean | undefined
+  mcp?: McpGrant | undefined
 }
+
+type CheckoutBase = { ok: true; commit: string } | { ok: false; failure: unknown }
 
 interface RunnerOptions {
   dir: string
   budget: Budget
   extensions: ReadonlyMap<string, string>
   workerRubric: string | undefined
-  base: string | undefined
+  base: CheckoutBase | undefined
+  detachReadOnly: boolean
+  remote?: AuthorizedRemote | undefined
   timeoutMs?: number | 'none'
   diff: ParentDiff | undefined
   signal: AbortSignal | undefined
@@ -227,12 +217,16 @@ async function workerPrompt(request: WorkerRequest, options: RunnerOptions) {
   const kickoffPath = join(srcDir, 'skills', 'poteto-mode', 'worker.md')
   const contract = workerRoles.get(request.role)?.contract
   return [
-    `Read ${kickoffPath} before anything else.`,
+    options.remote
+      ? 'Read the worker.md text below before anything else.'
+      : `Read ${kickoffPath} before anything else.`,
     await readFile(kickoffPath, 'utf8'),
     contract
       ? (await readFile(join(srcDir, 'agents', contract), 'utf8')).replace(/^---\n[\s\S]*?\n---\n/, '')
       : 'Independent scoped worker.',
     request.role === 'poteto-agent' && (await readFile(join(srcDir, 'skills', 'poteto-mode', 'SKILL.md'), 'utf8')),
+    options.remote &&
+      `Remote worker: your checkout is ${options.remote.target.repo} at ${options.remote.sha}, read-only. Parent filesystem paths are not accessible here.`,
     `Assigned task: ${request.task}`,
     options.workerRubric && `Finish predicate / rubric: ${options.workerRubric}`,
     ...diffNotes(options.diff)
@@ -247,49 +241,100 @@ async function singleTranscript(sessionDir: string) {
   return session !== undefined && !others.length ? join(sessionDir, session) : null
 }
 
+interface WorkerCheckout {
+  path: string
+  base: string | null
+  detached: boolean
+}
 interface WorkerRecord {
   id: string
   sessionDir: string
   cwd: string
   model: string
+  role?: string
+  base?: string | null
+  branch?: string | null
+  detached?: boolean
   readOnly: boolean
   shell?: boolean | undefined
   thinking: Thinking
   extension?: string | undefined
+  mcpServers?: string[]
+  remote?: { target: string; repo: string; sha: string }
 }
 const isThinking = (value: unknown): value is Thinking => thinkingLevels.some((level) => level === value)
 const isWorkerRecord = (value: unknown): value is WorkerRecord =>
   isRecord(value) &&
   ['id', 'sessionDir', 'cwd', 'model'].every((key) => typeof value[key] === 'string') &&
   typeof value.readOnly === 'boolean' &&
+  (value.base === undefined || value.base === null || typeof value.base === 'string') &&
+  (value.detached === undefined || typeof value.detached === 'boolean') &&
+  (value.mcpServers === undefined || (Array.isArray(value.mcpServers) && value.mcpServers.every(isServerName))) &&
   isThinking(value.thinking)
 
-async function execWorker(
-  options: Pick<RunnerOptions, 'signal' | 'log' | 'timeoutMs'>,
+function supportedThinking(ctx: ExtensionContext, model: string, requested: Thinking): Thinking {
+  const resolved = modelsInScope(ctx).find((candidate) => modelName(candidate) === model)
+  if (!resolved) fail(`Worker model ${model} is no longer available`)
+  const allowed = getSupportedThinkingLevels(resolved)
+  const level = thinkingLevels.findLast(
+    (candidate, i) => i <= thinkingLevels.indexOf(requested) && allowed.includes(candidate)
+  )
+  return level ?? fail(`Worker model ${model} has no supported thinking level at or below ${requested}`)
+}
+
+type WorkerKickoff = { thinking: Thinking; prompt: string; report: string; mcpGrant?: string | undefined }
+
+function launchLocalWorker(
+  options: Pick<RunnerOptions, 'signal' | 'timeoutMs'>,
   worker: WorkerRecord,
-  run: { thinking: Thinking; prompt: string; report: string }
+  run: WorkerKickoff,
+  onActivity: ((activity: WorkerActivity) => void) | undefined
 ) {
   const args = workerArgs({
     model: worker.model,
     readOnly: worker.readOnly,
     shell: worker.shell,
     extension: worker.extension,
+    mcpGrant: run.mcpGrant,
     sessionDir: worker.sessionDir,
     sessionId: worker.id,
     thinking: run.thinking,
     prompt: run.prompt
   })
-  const log = options.log
-  log?.update(worker.id, worker.model, { status: 'running', activity: { tool: null, preview: '' } })
-  const exec = await runWorkerProcess({
+  return runWorkerProcess({
     bin: piBin,
     args,
     cwd: worker.cwd,
+    lease: { dir: dirname(worker.sessionDir), id: worker.id },
+    expectedModel: worker.model,
     ...(options.timeoutMs !== 'none' && { timeoutMs: options.timeoutMs ?? WORKER_TIMEOUT_MS }),
     signal: options.signal,
-    ...(log && {
-      onActivity: (activity: WorkerActivity) => log.update(worker.id, worker.model, { status: 'running', activity })
-    })
+    onActivity
+  })
+}
+
+async function execWorker(
+  options: Pick<RunnerOptions, 'signal' | 'log' | 'timeoutMs' | 'remote'>,
+  worker: WorkerRecord,
+  run: WorkerKickoff
+) {
+  const log = options.log
+  log?.update(worker.id, worker.model, { status: 'running', activity: { tool: null, preview: '' } })
+  const activity =
+    log && ((value: WorkerActivity) => log.update(worker.id, worker.model, { status: 'running', activity: value }))
+  const execution = options.remote
+    ? runRemoteWorker(options.remote, {
+        id: worker.id,
+        model: worker.model,
+        thinking: run.thinking,
+        prompt: run.prompt,
+        sessionDir: worker.sessionDir,
+        signal: options.signal,
+        onActivity: activity
+      })
+    : launchLocalWorker(options, worker, run, activity)
+  const exec = await execution.finally(async () => {
+    if (run.mcpGrant) await rm(run.mcpGrant, { force: true })
   })
   const diagnosticPath = run.report.replace(/\.txt$/, '.stderr.txt')
   await Promise.all([
@@ -310,32 +355,61 @@ async function execWorker(
     report: run.report,
     transcript: await singleTranscript(worker.sessionDir),
     sessionDir: worker.sessionDir,
-    summary: exec.report.slice(-REPORT_SUMMARY_LIMIT)
+    summary: exec.report.slice(-REPORT_SUMMARY_LIMIT),
+    ...('evidence' in exec && { remote: exec.evidence })
   }
 }
 
-async function launchWorker(request: WorkerRequest, options: RunnerOptions, id: string, cwd: string) {
+async function launchWorker(
+  ctx: ExtensionContext,
+  request: WorkerRequest,
+  options: RunnerOptions,
+  id: string,
+  tree: WorkerCheckout
+) {
   const sessionDir = join(options.dir, id)
   await mkdir(sessionDir, { mode: 0o700 })
   const worker: WorkerRecord = {
     id,
     sessionDir,
-    cwd,
+    cwd: tree.path,
     model: request.model,
+    role: request.role,
+    base: tree.base,
+    ...(tree.detached && { branch: null, detached: true }),
     readOnly: request.readOnly,
     shell: request.shell,
-    thinking: request.thinking ?? effort(request.modelRole, options.budget, request.model),
-    extension: options.extensions.get(request.model)
+    thinking: supportedThinking(
+      ctx,
+      request.model,
+      request.thinking ?? effort(request.modelRole, options.budget, request.model)
+    ),
+    extension: options.extensions.get(request.model),
+    ...(request.mcp && { mcpServers: Object.keys(request.mcp) }),
+    ...(options.remote && {
+      remote: { target: options.remote.target.name, repo: options.remote.target.repo, sha: options.remote.sha }
+    })
   }
   await atomicWrite(join(sessionDir, 'worker.json'), JSON.stringify(worker, null, 2))
   return execWorker(options, worker, {
     thinking: worker.thinking,
     prompt: await workerPrompt(request, options),
-    report: join(options.dir, `${id}.txt`)
+    report: join(options.dir, `${id}.txt`),
+    mcpGrant: request.mcp && (await writeMcpGrant(sessionDir, request.mcp))
   })
 }
 
-const launchOptions = ['readOnly', 'role', 'modelRole', 'models', 'base', 'rubric', 'concurrency'] as const
+const launchOptions = [
+  'readOnly',
+  'mcpServers',
+  'role',
+  'modelRole',
+  'models',
+  'base',
+  'remote',
+  'rubric',
+  'concurrency'
+] as const
 function assertResumable(p: DelegateParams) {
   if (p.mode !== 'single' || p.tasks.length !== 1 || p.model)
     fail('Resume takes mode single, one follow-up task, and no model')
@@ -345,6 +419,7 @@ function assertResumable(p: DelegateParams) {
 }
 
 async function resumeWorker(
+  pi: ExtensionAPI,
   ctx: ExtensionContext,
   workers: { active: BusyPaths; background: BackgroundWorkers },
   p: DelegateParams & { resume: string },
@@ -356,17 +431,24 @@ async function resumeWorker(
   if (!sessionDir.startsWith(workersDir + sep)) fail(`Resume a worker session under ${workersDir}`)
   const worker: unknown = parseJson(await readFile(join(sessionDir, 'worker.json'), 'utf8'), 'worker record')
   if (!isWorkerRecord(worker) || worker.sessionDir !== sessionDir) fail('Invalid worker record')
+  if (worker.remote) fail(`Worker ${worker.id} ran remotely and cannot be resumed; start a new remote worker`)
   const sessions = (await readdir(sessionDir, { recursive: true })).filter((f) => f.endsWith('.jsonl'))
   if (!sessions.length) fail(`Worker ${worker.id} has no session to resume; start a new worker`)
   if (workers.background.state(worker.id) || workers.active.has(worker.sessionDir))
     fail(`Worker ${worker.id} is still running; resume it after it exits`)
+  await workers.background.writerSettled(worker.id, sessionDir, options.signal)
+  // The earlier approval covered the earlier process; resuming asks again about the entries as they are now.
+  const mcp = worker.mcpServers?.length
+    ? await authorizeProjectMcp(pi, ctx, worker.mcpServers, options.signal)
+    : undefined
   const report = join(sessionDir, `resume-${randomUUID().slice(0, ID_SUFFIX_LENGTH)}.txt`)
   const run = (stop: AbortSignal) =>
-    workers.active.hold(sessionDir, () =>
+    workers.active.hold(sessionDir, async () =>
       execWorker({ ...options, signal: stop }, worker, {
-        thinking: p.thinking ?? worker.thinking,
+        thinking: supportedThinking(ctx, worker.model, p.thinking ?? worker.thinking),
         prompt: p.tasks.join('\n'),
-        report
+        report,
+        mcpGrant: mcp && (await writeMcpGrant(sessionDir, mcp))
       })
     )
   const outcome = await trackedRun(
@@ -374,10 +456,10 @@ async function resumeWorker(
     dirname(sessionDir),
     worker,
     { ...options, fields: { report } },
-    (stop) => (worker.readOnly ? run(stop) : workers.active.hold(worker.cwd, () => run(stop)))
+    (stop) => (worker.readOnly && !worker.detached ? run(stop) : workers.active.hold(worker.cwd, () => run(stop)))
   )
   if (outcome.status === 'rejected') return { error: outcome.reason }
-  const value = { id: worker.id, model: worker.model, path: worker.cwd, base: null, ...outcome.value }
+  const value = { id: worker.id, model: worker.model, path: worker.cwd, base: worker.base ?? null, ...outcome.value }
   return { outputs: [{ status: 'fulfilled', value }], dir: dirname(sessionDir) }
 }
 
@@ -387,16 +469,21 @@ function createRunner(pi: ExtensionAPI, ctx: ExtensionContext, active: BusyPaths
   return async (request: WorkerRequest) => {
     if (options.signal?.aborted) fail('Cancelled')
     const id = request.id ?? workerId(request.index)
-    const tree = request.readOnly
-      ? { path: ctx.cwd, base: null }
-      : await createWorktree(gitIn(pi, ctx.cwd, options.signal), ctx, id, options.base)
+    const detached = !options.remote && (!request.readOnly || options.detachReadOnly)
+    if (detached && options.base?.ok === false) throw options.base.failure
+    const base = options.base?.ok ? options.base.commit : undefined
+    const checkout = detached
+      ? await createWorktree(gitIn(pi, ctx.cwd, options.signal), ctx, id, base)
+      : { path: options.remote ? join(options.dir, id) : ctx.cwd, base: options.remote?.sha ?? null }
     const work = async () => ({
       id,
       model: request.model,
-      ...tree,
-      ...(await active.hold(join(options.dir, id), () => launchWorker(request, options, id, tree.path)))
+      ...checkout,
+      ...(await active.hold(join(options.dir, id), () =>
+        launchWorker(ctx, request, options, id, { ...checkout, detached })
+      ))
     })
-    return request.readOnly ? work() : active.hold(tree.path, work)
+    return detached ? active.hold(checkout.path, work) : work()
   }
 }
 
@@ -502,26 +589,51 @@ async function prepareBatch(
 ) {
   if (!ctx.model) fail('Select a parent model first')
   if (p.background && p.mode !== 'single' && p.mode !== 'swarm') fail('Background workers take mode single or swarm')
-  const extensions = await workerExtensions(pi, ctx, signal)
+  if (p.remote !== undefined && p.mcpServers) fail('Remote delegates cannot receive project MCP grants')
+  const remote =
+    p.remote === undefined
+      ? undefined
+      : await authorizeRemote(gitIn(pi, ctx.cwd, signal), {
+          remote: p.remote,
+          mode: p.mode,
+          readOnly: p.readOnly,
+          base: p.base
+        })
+  const extensions = remote ? new Map<string, string>() : await workerExtensions(pi, ctx, signal)
   const listed = availableWorkerModels(ctx, extensions)
   const config = await readConfig(listed)
-  const resolved = resolveWorkers(p, config, modelName(ctx.model), new Set(listed))
+  const parent = { model: modelName(ctx.model), thinking: pi.getThinkingLevel() }
+  const resolved = resolveWorkers(p, config, parent, new Set(listed))
+  if (remote && resolved.shell) fail('Remote read-only workers cannot use bash. Run the CI watcher locally.')
+  if (p.mcpServers && resolved.readOnly) fail('Project MCP servers need write workers; set readOnly false')
+  const ref = remote ? undefined : (p.base ?? (resolved.readOnly ? undefined : 'HEAD'))
+  const base =
+    ref === undefined
+      ? undefined
+      : await resolveWorktreeCommit(gitIn(pi, ctx.cwd, signal), ref).then(
+          (commit): CheckoutBase => ({ ok: true, commit }),
+          (failure: unknown): CheckoutBase => ({ ok: false, failure })
+        )
+  signal?.throwIfAborted()
+  const mcp = p.mcpServers && (await authorizeProjectMcp(pi, ctx, p.mcpServers, signal))
   const dir = join(artifacts(ctx), 'workers', randomUUID())
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const options: RunnerOptions = {
     dir,
     signal,
-    diff: await saveParentDiff(pi, ctx.cwd, dir, signal),
+    diff: remote ? undefined : await saveParentDiff(pi, ctx.cwd, dir, signal),
     budget: config.budget,
     extensions,
-    base: p.base,
+    base,
+    remote,
+    detachReadOnly: p.base !== undefined,
     workerRubric: p.mode === 'arena' ? undefined : p.rubric,
     log
   }
-  const { role, modelRole, readOnly, shell, thinking } = resolved
-  const requests = resolved.workers.map(({ task, model }, index) => {
+  const { role, modelRole, readOnly, shell } = resolved
+  const requests = resolved.workers.map(({ task, model, thinking }, index) => {
     const id = workerId(index)
-    return { task, index, model, readOnly, shell, role, modelRole, thinking, id }
+    return { task, index, model, readOnly, shell, role, modelRole, thinking, id, mcp }
   })
   log?.plan(requests.map(({ id, model }) => ({ id, model })))
   return { dir, options, requests, judge: resolved.judge }
@@ -536,6 +648,8 @@ async function delegate(
   log: WorkerLog | undefined
 ) {
   const { dir, options, requests, judge } = await prepareBatch(pi, ctx, p, signal, log)
+  const base = options.remote?.sha ?? (options.base?.ok ? options.base.commit : null)
+  const handles = requests.map(({ id, model, role }) => ({ id, model, role, base, sessionDir: join(dir, id) }))
   if (p.background) {
     const jobs = requests.map((request) => ({
       id: request.id,
@@ -546,10 +660,25 @@ async function delegate(
           timeoutMs: 'none'
         })(request)
     }))
-    const { ids: started } = await workers.background.start(dir, jobs, p.concurrency ?? DEFAULT_CONCURRENCY)
-    const ids = started.map((id) => ({ id, sessionDir: join(dir, id) }))
-    return { background: ids, dir, next: 'Check them with pstack_workers action list.' }
+    const batch = await workers.background.start(dir, jobs, p.concurrency ?? DEFAULT_CONCURRENCY)
+    pi.appendEntry(workerBatchEntry, { dir, workers: handles })
+    if (ctx.mode === 'tui' || ctx.mode === 'rpc') {
+      void batch.done.then((outcomes) => {
+        if (!batch.canNotify() || !activeWorkerBatches(ctx).has(dir)) return
+        const rows = batch.ids.map((id, i) => `${id}: ${outcomes[i]?.status === 'fulfilled' ? 'done' : 'failed'}`)
+        pi.sendMessage(
+          {
+            customType: 'pstack.workers-settled',
+            content: `Background worker batch settled. Inspect pstack_workers and actual evidence before proceeding.\n${rows.join('\n')}`,
+            display: true
+          },
+          { triggerTurn: true, deliverAs: 'followUp' }
+        )
+      })
+    }
+    return { background: handles, dir, next: 'Check them with pstack_workers action list.' }
   }
+  pi.appendEntry(workerBatchEntry, { dir, workers: handles })
   const runner = (stop: AbortSignal) => createRunner(pi, ctx, workers.active, { ...options, signal: stop })
   const run: RunWorker = async (request) => {
     const outcome = await trackedRun(
@@ -575,7 +704,9 @@ async function delegate(
     outputs,
     judgment,
     dir,
-    warning: 'Local workers only. Review actual artifacts and rerun acceptance checks; report text is not proof.'
+    warning: options.remote
+      ? 'Remote workers: inspect remote.verified and remote.limitation. The checkout receipt does not prove machine isolation.'
+      : 'Local workers only. Review actual artifacts and rerun acceptance checks; report text is not proof.'
   }
 }
 
@@ -584,9 +715,10 @@ export function registerDelegation(pi: ExtensionAPI, active: BusyPaths, backgrou
     name: 'pstack_delegate',
     label: 'Pstack Pi workers',
     description:
-      'Run independent Pi workers: single, swarm, arena or interrogate. Foreground workers stream progress. Read-only by default; write workers use detached worktrees. Child sessions and reports are retained.',
+      'Run independent Pi workers: single, swarm, arena or interrogate. Foreground workers stream progress. Read-only by default; write workers use detached worktrees. Child sessions and reports are retained. A named remote target can run read-only single or swarm delegates.',
     parameters,
     async execute(_id, p, signal, onUpdate, ctx) {
+      if (isBennyRun()) fail('Benny must do this work in the coordinator because delegate isolation is not established')
       const log = p.background ? undefined : new WorkerLog(onUpdate)
       const stopOnCtrlC = p.background || !ctx.hasUI || ctx.mode !== 'tui' ? undefined : interruptKey(ctx)
       try {
@@ -594,7 +726,7 @@ export function registerDelegation(pi: ExtensionAPI, active: BusyPaths, backgrou
         const output =
           resume === undefined
             ? await delegate(pi, ctx, { active, background }, p, signal, log)
-            : await resumeWorker(ctx, { active, background }, { ...p, resume }, { signal, log })
+            : await resumeWorker(pi, ctx, { active, background }, { ...p, resume }, { signal, log })
         if ('error' in output && output.error !== undefined)
           return { ...result(output.error), details: log?.details() ?? { workers: [] }, isError: true }
         return {
@@ -609,6 +741,9 @@ export function registerDelegation(pi: ExtensionAPI, active: BusyPaths, backgrou
       } finally {
         stopOnCtrlC?.()
       }
+    },
+    renderCall(args, theme: RenderTheme) {
+      return renderWorkerCall(args, theme)
     },
     renderResult(result, options, theme: RenderTheme, context) {
       const [first] = result.content

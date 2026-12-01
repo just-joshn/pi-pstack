@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 import type {
   ExecOptions,
   ExecResult,
@@ -16,6 +17,7 @@ import type {
 import type { Component } from '@earendil-works/pi-tui'
 import { afterAll, vi } from 'vitest'
 import type { PoolResult } from '../../src/lib/pool.ts'
+import { restore } from '../../src/lib/state.ts'
 import { emptyUsage, type WorkerUsage } from '../../src/lib/usage.ts'
 import type { RenderTheme } from '../../src/worker-view.ts'
 import type { runWorkerProcess } from '../../src/worker-process.ts'
@@ -83,6 +85,7 @@ export type Run = Pick<ExecResult, 'code' | 'stdout' | 'stderr'> & Partial<ExecR
 export interface HostOptions {
   confirm?: boolean | ((title: string, message: string) => boolean | Promise<boolean>)
   mode?: Context['mode']
+  thinking?: ModelThinkingLevel
   cwd?: string
   realGit?: boolean
   execute?: (bin: string, args: string[], options?: ExecOptions) => Run | Promise<Run>
@@ -108,7 +111,7 @@ function recorder() {
   return {
     commands: new Map<string, Command>(),
     tools: new Map<string, Tool>(),
-    events: new Map<string, Handler>(),
+    events: new Map<string, Handler[]>(),
     entries,
     messages,
     notifications,
@@ -119,10 +122,14 @@ function recorder() {
 }
 type Recorder = ReturnType<typeof recorder>
 
-function fakePi(record: Recorder, { realGit = false, execute, loadedExtensions = [] }: HostOptions): ExtensionAPI {
+function fakePi(
+  record: Recorder,
+  { realGit = false, execute, loadedExtensions = [], thinking = 'off' }: HostOptions
+): ExtensionAPI {
   const { commands, tools, events, entries, messages, executions } = record
   const sent = (content: unknown) => messages.push(typeof content === 'string' ? content : JSON.stringify(content))
   return testPi({
+    getThinkingLevel: () => thinking,
     registerCommand: (name, options) => {
       assert(!commands.has(name))
       commands.set(name, options)
@@ -132,8 +139,14 @@ function fakePi(record: Recorder, { realGit = false, execute, loadedExtensions =
       tools.set(tool.name, tool)
     },
     on: (name: string, handler: Handler) => {
-      events.set(name, handler)
-      return () => events.delete(name)
+      const handlers = events.get(name) ?? []
+      handlers.push(handler)
+      events.set(name, handlers)
+      return () =>
+        events.set(
+          name,
+          handlers.filter((current) => current !== handler)
+        )
     },
     getCommands: () => [
       { name: 'skill:how', source: 'skill', sourceInfo: source(join(sandbox, 'SKILL.md')) },
@@ -224,12 +237,17 @@ export function host(options: HostOptions = {}) {
     ...record,
     ctx,
     artifacts: join(sandbox, 'pstack', 'sessions', sessionId),
-    state: () => fixture('State', entries.at(-1)?.data),
+    state: () => restore(entries),
     shown: () => fixture('Setup', JSON.parse(notifications.at(-1) ?? 'null')),
     emit(name: string, event: object = {}): unknown {
-      const handler = events.get(name)
+      const [handler, ...others] = events.get(name) ?? []
       assert(handler, `No handler for ${name}`)
-      return Reflect.apply(handler, undefined, [event, ctx])
+      const run = (next: Handler): unknown => Reflect.apply(next, undefined, [event, ctx])
+      if (!others.length) return run(handler)
+      return (async () => {
+        await run(handler)
+        for (const next of others) await run(next)
+      })()
     },
     async call(
       name: string,

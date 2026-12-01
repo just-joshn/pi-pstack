@@ -59,8 +59,51 @@ function longRunningWorkers() {
     release.get(id)?.()
   }
   const waiting = (id: string) => release.has(id)
-  return { call, list, finish, waiting, timeouts, artifacts: h.artifacts }
+  return { h, call, list, finish, waiting, timeouts, artifacts: h.artifacts }
 }
+
+test('pausing the session settles running delegates before saving the resume note', async () => {
+  const { h, call, list, waiting, finish, artifacts } = longRunningWorkers()
+  h.ctx.ui.setWidget = vi.fn()
+  await h.emit('session_start')
+  const start = () => call(startedShape, 'pstack_delegate', { mode: 'single', tasks: ['observe'], background: true })
+  const first = (await start()).background[0]
+  assert(first)
+  await vi.waitFor(() => expect(waiting(first.id)).toBe(true))
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-workers', [`${first.id} running`])
+  await h.cmd('pstack-pause')
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-workers', undefined)
+  expect(await list()).toEqual([expect.objectContaining({ id: first.id, state: 'stopped' })])
+  const note = JSON.parse(await readFile(join(artifacts, 'resume.json'), 'utf8'))
+  expect(note).toMatchObject({ workersSettled: true })
+  expect(h.messages).toStrictEqual([])
+  const later = (await start()).background[0]
+  assert(later)
+  const cancel = new AbortController()
+  const wait = (signal?: AbortSignal) => h.call('pstack_workers', { action: 'wait', id: later.id }, signal)
+  const cancelled = wait(cancel.signal)
+  cancel.abort(Error('cancelled only the wait'))
+  await expect(cancelled).rejects.toThrow('cancelled only the wait')
+  const settled = wait()
+  await finish(later.id)
+  expect(readResult(await settled)).toMatchObject({ id: later.id, state: 'done', report: expect.any(String) })
+  expect(h.messages).toEqual([expect.stringContaining(later.id)])
+  await expect(h.call('pstack_workers', { action: 'wait', id: 'missing' })).rejects.toThrow(/No recorded worker/)
+})
+
+test('tree navigation cancels background workers from the discarded branch without waking the new branch', async () => {
+  const { h, call, list, waiting } = longRunningWorkers()
+  const started = await call(startedShape, 'pstack_delegate', { mode: 'single', tasks: ['observe'], background: true })
+  const worker = started.background[0]
+  assert(worker)
+  await vi.waitFor(() => expect(waiting(worker.id)).toBe(true))
+  await h.emit('session_tree')
+  expect(await list()).toEqual([expect.objectContaining({ id: worker.id, state: 'running' })])
+  h.ctx.sessionManager.getBranch = () => []
+  await h.emit('session_tree')
+  expect(await list()).toEqual([expect.objectContaining({ id: worker.id, state: 'stopped' })])
+  expect(h.messages).toStrictEqual([])
+})
 
 test('a completed foreground batch releases its parent abort listener', async () => {
   const agents = backgroundWorkers()

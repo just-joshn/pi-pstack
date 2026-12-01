@@ -4,7 +4,7 @@ import { join, relative, sep } from 'node:path'
 import { beforeAll, expect, test } from 'vitest'
 
 import { checkJob, projectSkills, sharedSkills } from '../../src/jobs/job-check.ts'
-import { srcDir } from '../../src/lib/catalog.ts'
+import { srcDir } from '../../src/lib/resources.ts'
 import { sandbox } from './host.ts'
 import { spawned } from './support.ts'
 

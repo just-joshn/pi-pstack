@@ -1,23 +1,28 @@
-import { fixture } from './fixture.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import type { BuildSystemPromptOptions } from '@earendil-works/pi-coding-agent'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
-import { fileContext, routes, srcDir } from '../../src/lib/catalog.ts'
-import { isRecord } from '../../src/lib/validation.ts'
-import { host, planned, readResult, type ToolResponse } from './host.ts'
+import { potetoFileContext, srcDir } from '../../src/lib/resources.ts'
+import { ROOT_WAKE_SECONDS } from '../../src/lib/state.ts'
+import { fixture } from './fixture.ts'
+import { type Host, host, planned, readResult, type ToolResponse } from './host.ts'
 import { nth } from './support.ts'
 
 const woke = (response: ToolResponse) => fixture('Wake', readResult(response))
-const ROUTE_NOTICES = 3
 const WAKE_INTERVAL_MS = 5000
+const HOUR_MS = 3_600_000
 const SHA_LENGTH = 40
-function systemPrompt(started: unknown) {
-  const prompt = isRecord(started) ? started['systemPrompt'] : undefined
-  assert(typeof prompt === 'string')
-  return prompt
+async function promptSection(h: Host, trigger: object = {}) {
+  const base = h.ctx.getSystemPromptOptions()
+  const systemPromptOptions: BuildSystemPromptOptions = {
+    ...base,
+    sections: { ...base.sections, 'other-extension': 'Retain this section' }
+  }
+  const replacement = await h.emit('before_agent_start', { ...trigger, systemPrompt: 'base', systemPromptOptions })
+  return { replacement, sections: systemPromptOptions.sections }
 }
 async function finishedPlan() {
   const h = host()
@@ -30,38 +35,50 @@ async function finishedPlan() {
 test('/poteto-mode with a goal runs the router once without saving the mode', async () => {
   const h = host()
   await h.cmd('poteto-mode', ' fix the flaky smoke test ')
-  const prompt = nth(h.messages, 0)
-  expect(prompt).toMatch(/^Execute the Pi-native workflow poteto-mode /)
-  expect(prompt).toMatch(/\nOperator request:\nfix the flaky smoke test$/)
+  const task = nth(h.messages, 0)
+  expect(task).toBe('fix the flaky smoke test')
+  const { sections } = await promptSection(h, {
+    messageType: 'custom',
+    message: { customType: 'pstack.poteto-task', content: task }
+  })
+  expect(sections?.['pstack']).toMatch(/One-task poteto-mode/)
+  expect(sections?.['pstack']).toMatch(/## Non-negotiables/)
+  expect((await promptSection(h)).sections?.['pstack']).toBeUndefined()
   expect(h.entries.length).toBe(0)
 })
 
-test('/poteto-mode off turns a saved mode back off and sends nothing', async () => {
+test('/poteto-mode preserves workflow instructions when queued behind an active turn', async () => {
   const h = host()
-  await h.cmd('poteto-mode', 'on')
+  h.ctx.isIdle = () => false
+  await h.cmd('poteto-mode', 'review the tests')
+  expect(h.messages).toEqual([expect.stringMatching(/One-task poteto-mode[\s\S]*Operator request:\nreview the tests$/)])
+  expect(h.entries).toStrictEqual([])
+})
+
+test('/poteto-mode accepts --on and --off without sending a model turn', async () => {
+  const h = host()
+  await h.cmd('poteto-mode', '--on')
   expect(h.state().mode).toBe(true)
-  await h.cmd('poteto-mode', 'off')
+  await h.cmd('poteto-mode', '--off')
   expect(h.state().mode).toBe(false)
-  expect(h.messages.length).toBe(0)
+  expect(h.messages).toStrictEqual([])
 })
 
-test('/poteto-mode without a goal asks for one and sends nothing when the prompt is dismissed', async () => {
+test('/poteto-mode new task starts fresh without dropping persistent mode', async () => {
   const h = host()
-  const prompts: string[] = []
-  let answer: string | undefined = 'ship the fix; done when CI is green'
-  h.ctx.ui.input = async (title) => {
-    prompts.push(title)
-    return answer
-  }
-  await h.cmd('poteto-mode')
-  answer = undefined
-  await h.cmd('poteto-mode')
-  expect(prompts).toStrictEqual(Array(2).fill('Goal and observable completion predicate'))
-  expect(h.messages.length).toBe(1)
-  expect(nth(h.messages, 0)).toMatch(/\nOperator request:\nship the fix; done when CI is green$/)
+  await h.cmd('poteto-mode', '--on')
+  await h.call('pstack_plan', { action: 'start', route: 'bug-fix', goal: 'old task' })
+  await h.cmd('poteto-mode', 'new task trace the parser')
+  expect(h.state()).toMatchObject({ mode: true, plan: null, wake: null })
+  expect(h.messages.at(-1)).toBe('trace the parser')
 })
 
-test('/poteto-mode without a goal explains its usage where there is no UI', async () => {
+test('/poteto-mode with missing or unknown arguments reports usage without asking for a prompt', async () => {
+  const tui = host()
+  await tui.cmd('poteto-mode', '--other')
+  await tui.cmd('poteto-mode', 'new task')
+  expect(tui.notifications).toEqual(['Use /poteto-mode <task>, --on, or --off.', 'Use /poteto-mode new task <task>.'])
+  expect(tui.messages).toEqual([])
   const h = host({ mode: 'print' })
   let prompted = false
   h.ctx.ui.input = async () => {
@@ -69,55 +86,34 @@ test('/poteto-mode without a goal explains its usage where there is no UI', asyn
     return undefined
   }
   await h.cmd('poteto-mode')
-  expect(h.messages).toStrictEqual(['Use /poteto-mode on or /poteto-mode <goal>.'])
+  expect(h.messages).toStrictEqual(['Use /poteto-mode <task>, --on, or --off.'])
   expect(prompted).toBe(false)
 })
 
-test('/pstack-run lists the routes instead of starting an unknown route or an empty goal', async () => {
+test('the todo tool rejects an unknown route and reports the goal of a valid one', async () => {
   const h = host()
-  await h.cmd('pstack-run')
-  await h.cmd('pstack-run', 'bug-fix')
-  await h.cmd('pstack-run', 'no-such-route repair the pool')
-  expect(h.notifications).toStrictEqual(Array(ROUTE_NOTICES).fill(`Choose a route and goal:\n${routes.join(', ')}`))
-  expect(h.entries.length).toBe(0)
-  expect(h.messages.length).toBe(0)
-})
-
-test('/pstack-status shows the goal, the plan and the loop', async () => {
-  const h = host()
-  await h.cmd('pstack-goal', 'ship 0.2')
-  await h.cmd('pstack-run', 'bug-fix repair the pool')
-  await h.cmd('pstack-status')
-  const status = fixture('Summary', JSON.parse(nth(h.notifications, 0)))
-  expect(status.goal).toBe('ship 0.2')
-  expect(status.plan?.route).toBe('bug-fix')
-  expect(status.plan?.goal).toBe('repair the pool')
+  await expect(
+    h.call('pstack_plan', { action: 'start', route: 'no-such-route', goal: 'repair the pool' })
+  ).rejects.toThrow(/known playbook/)
+  expect(h.entries).toEqual([])
+  await h.call('pstack_plan', { action: 'start', route: 'bug-fix', goal: 'repair the pool' })
+  const status = fixture('Summary', readResult(await h.call('pstack_plan', { action: 'show' })))
+  expect(status.plan).toMatchObject({ route: 'bug-fix', goal: 'repair the pool' })
   expect(status.wake).toBe(null)
   expect(status.complete).toBe(false)
 })
 
-test('/pstack-goal shows, replaces and clears the branch goal', async () => {
-  const h = host()
-  await h.cmd('pstack-goal')
-  await h.cmd('pstack-goal', ' ship 0.2 ')
-  await h.cmd('pstack-goal')
-  await h.cmd('pstack-goal', 'clear')
-  await h.cmd('pstack-goal')
-  expect(h.notifications).toStrictEqual(['No goal', 'ship 0.2', 'No goal'])
-  expect(h.state().goal).toBe('')
-})
-
-test('/pstack-loop without arguments shows the loop, and stop halts it', async () => {
+test('/loop without arguments shows the loop, and stop halts it', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   onTestFinished(() => {
     vi.useRealTimers()
   })
   const h = host({ confirm: true })
   const shownLoop = () => fixture('Wake | null', JSON.parse(h.notifications.at(-1) ?? ''))
-  await h.cmd('pstack-loop')
+  await h.cmd('loop')
   expect(shownLoop()).toBe(null)
-  await h.cmd('pstack-loop', '5 2 green')
-  await h.cmd('pstack-loop')
+  await h.cmd('loop', '5 2 green')
+  await h.cmd('loop')
   expect(shownLoop()).toStrictEqual({
     seconds: 5,
     max: 2,
@@ -125,11 +121,73 @@ test('/pstack-loop without arguments shows the loop, and stop halts it', async (
     count: 0,
     running: true
   })
-  await h.cmd('pstack-loop', 'stop')
-  await h.cmd('pstack-loop')
+  await h.cmd('loop', 'stop')
+  await h.cmd('loop')
   expect(shownLoop()?.running).toBe(false)
   vi.advanceTimersByTime(WAKE_INTERVAL_MS)
   expect(h.messages.length).toBe(0)
+})
+
+test('/loop stops an authorized wake that became due while Pi was busy', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const h = host({ confirm: true })
+  h.ctx.isIdle = () => false
+  await h.cmd('loop', '5 2 green')
+  vi.advanceTimersByTime(WAKE_INTERVAL_MS)
+  expect(h.messages).toStrictEqual([])
+  const pending = { entries: [], outcome: 'completed', context: { canContinue: true } }
+  const continuation = h.emit('agent_before_settle', pending)
+  expect(continuation).toMatchObject({
+    continue: true,
+    entries: expect.arrayContaining([
+      {
+        type: 'custom_message',
+        customType: 'pstack.wakeup',
+        display: false,
+        content: expect.stringContaining('Wake 1/2')
+      }
+    ])
+  })
+  expect(h.emit('agent_before_settle', pending)).toBeUndefined()
+
+  await h.cmd('loop', '5 2 green')
+  vi.advanceTimersByTime(WAKE_INTERVAL_MS)
+  await h.cmd('loop', 'stop')
+  expect(h.emit('agent_before_settle', pending)).toBeUndefined()
+  expect(h.messages).toStrictEqual([])
+  expect(woke(await h.call('pstack_wake', { action: 'show' })).running).toBe(false)
+})
+
+test('mode, run, todos and loop checkpoints restore only the selected branch', async () => {
+  const h = host({ confirm: true })
+  await h.cmd('poteto-mode', '--on')
+  await h.call('pstack_plan', { action: 'start', route: 'feature', goal: 'verify both branches' })
+  const fork = h.entries.length
+  await h.call('pstack_plan', { action: 'update', task: 1, status: 'done', evidence: 'branch A only' })
+  await h.cmd('poteto-mode', '--off')
+  await h.cmd('loop', '5 1 green')
+  const entryTypes = new Set(h.entries.map(({ customType }) => customType))
+  expect(entryTypes).toEqual(new Set(['pstack.mode', 'pstack.run', 'pstack.todos', 'pstack.loop']))
+  h.entries.splice(fork)
+  await h.emit('session_tree')
+  const shown = fixture('Summary', readResult(await h.call('pstack_plan', { action: 'show' })))
+  expect(shown.mode).toBe(true)
+  expect(shown.plan?.tasks[0]).toMatchObject({ status: 'pending', evidence: '' })
+  expect(shown.wake).toBe(null)
+})
+
+test('the native todo widget reflects plan updates and clears on a fresh task', async () => {
+  const h = host()
+  h.ctx.ui.setWidget = vi.fn()
+  await h.call('pstack_plan', { action: 'custom', goal: 'verify', steps: ['check'] })
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', ['[ ] 1. check'])
+  await h.call('pstack_plan', { action: 'update', task: 1, status: 'done', evidence: 'verified' })
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', ['[x] 1. check'])
+  await h.cmd('poteto-mode', 'new task check model setup')
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', undefined)
 })
 
 test('a plan update names both a task and a known status', async () => {
@@ -151,14 +209,15 @@ test('the plan tool starts nothing without a goal', async () => {
 
 test('command activation, explicit plan, native tool update and restore', async () => {
   const h = host()
-  await h.cmd('poteto-mode', 'on')
+  await h.cmd('poteto-mode', '--on')
   expect(h.state().mode).toBe(true)
-  const prompt = systemPrompt(await h.emit('before_agent_start', { systemPrompt: 'base' }))
+  const prompt = (await promptSection(h)).sections?.['pstack']
+  assert(prompt)
   expect(prompt.includes(`Persistent poteto-mode. File: ${join(srcDir, 'skills/poteto-mode/SKILL.md')}\n`)).toBeTruthy()
   expect(prompt.includes(`other relative paths resolve from ${join(srcDir, 'skills/poteto-mode')}.`)).toBeTruthy()
   expect(prompt.includes('## Subagents')).toBeTruthy()
-  await h.cmd('pstack-run', 'bug-fix repair')
-  expect(h.messages.at(-1)?.includes('### Bug fix')).toBeTruthy()
+  const started = await h.call('pstack_plan', { action: 'start', route: 'bug-fix', goal: 'repair' })
+  expect(started.content[0]?.text).toContain('### Bug fix')
   expect(h.state().plan?.route).toBe('bug-fix')
   await h.call('pstack_plan', {
     action: 'update',
@@ -170,28 +229,30 @@ test('command activation, explicit plan, native tool update and restore', async 
   await expect(() => h.call('pstack_plan', { action: 'finish', evidence: 'not enough' })).rejects.toThrow()
   h.emit('session_tree')
   expect(h.state().plan?.tasks[0]?.evidence).toBe('red test')
-  await h.cmd('pstack-clear')
+  await h.cmd('poteto-mode', 'new task inspect the parser')
   expect(h.state().plan).toBe(null)
 })
 
 test('timer does not start without confirmation, is cancelled on shutdown and denied headless', async () => {
   const h = host()
-  await h.cmd('pstack-loop', '5 2 done')
+  await h.cmd('loop', '5 2 done')
   expect(h.entries.length).toBe(0)
   const yes = host({ confirm: true })
-  await yes.cmd('pstack-loop', '5 2 done')
+  await yes.cmd('loop', '5 2 done')
   expect(yes.state().wake?.running).toBe(true)
-  await yes.cmd('pstack-loop', 'stop')
+  await yes.cmd('loop', 'stop')
   expect(yes.state().wake?.running).toBe(false)
   yes.emit('session_shutdown')
   const headless = host({ mode: 'print' })
-  await expect(() => headless.cmd('pstack-loop', '5 2 done')).rejects.toThrow()
+  await expect(() => headless.cmd('loop', '5 2 done')).rejects.toThrow()
 })
 
 for (const mode of ['print', 'json'] as const)
   test(`${mode} mode rejects merges and worktree removal before executing shell`, async () => {
     const h = host({ mode, confirm: true })
-    await h.cmd('pstack-run', 'shipping Merge reviewed PR')
+    await expect(() =>
+      h.call('pstack_plan', { action: 'start', route: 'shipping', goal: 'Merge reviewed PR' })
+    ).rejects.toThrow(/operator approval/)
     await expect(() =>
       h.call('pstack_ship', {
         proofs: [{ number: 1, head: 'a'.repeat(SHA_LENGTH), evidence: 'proof', independent: true }]
@@ -209,11 +270,11 @@ test('a restored or completed wake loop cannot enqueue another turn', async () =
     vi.useRealTimers()
   })
   const h = host({ confirm: true })
-  await h.cmd('pstack-loop', '5 1 green')
-  h.emit('session_tree')
+  await h.cmd('loop', '5 1 green')
+  await h.emit('session_tree')
   vi.advanceTimersByTime(WAKE_INTERVAL_MS)
   expect(h.messages.length).toBe(0)
-  await h.cmd('pstack-loop', '5 1 green')
+  await h.cmd('loop', '5 1 green')
   vi.advanceTimersByTime(WAKE_INTERVAL_MS)
   expect(h.messages.length).toBe(1)
   expect(h.messages[0] ?? '').toMatch(/Wake 1\/1/)
@@ -241,15 +302,18 @@ test('the plan tool accepts custom steps only through the custom action', async 
 test('a finished plan records its evidence and leaves the system prompt alone', async () => {
   const { h, done } = await finishedPlan()
   expect(done.plan?.finishedEvidence).toBe('green')
-  expect(await h.emit('before_agent_start', { systemPrompt: 'base' })).toBe(undefined)
+  expect((await promptSection(h)).sections?.['pstack']).toBeUndefined()
 })
 
-test('Team Kit rules are appended to the system prompt only while poteto-mode is on', async () => {
+test('Team Kit rules appear in their own system-prompt section only while poteto-mode is on', async () => {
   const h = host()
-  expect(await h.emit('before_agent_start', { systemPrompt: 'base' })).toBe(undefined)
-  await h.cmd('poteto-mode', 'on')
-  const prompt = systemPrompt(await h.emit('before_agent_start', { systemPrompt: 'base' }))
-  expect(prompt.startsWith('base\n\n')).toBeTruthy()
+  expect((await promptSection(h)).sections?.['pstack']).toBeUndefined()
+  await h.cmd('poteto-mode', '--on')
+  const { replacement, sections } = await promptSection(h)
+  expect(replacement).toBeUndefined()
+  assert(sections)
+  expect(sections['other-extension']).toBe('Retain this section')
+  const prompt = sections['pstack']
   expect(prompt).toMatch(/# No inline imports/)
   expect(prompt).toMatch(/# Exhaustive TypeScript switches/)
   const [imports, switches, router] = await Promise.all(
@@ -261,16 +325,34 @@ test('Team Kit rules are appended to the system prompt only while poteto-mode is
   )
   expect(prompt).toBe(
     [
-      'base',
       ['Team Kit rules:', imports, switches].join('\n\n'),
-      `Persistent poteto-mode. ${fileContext(join(srcDir, 'skills/poteto-mode/SKILL.md'))}\n\n${router}`
+      `Persistent poteto-mode. ${potetoFileContext(join(srcDir, 'skills/poteto-mode/SKILL.md'))}\n\n${router}`
     ].join('\n\n')
   )
 })
 
-test('clearing state keeps the resume note written by a pause', async () => {
+test('pause survives reopening and work resumes only after scoped confirmation', async () => {
+  const h = host()
+  await h.call('pstack_plan', { action: 'start', route: 'feature', goal: 'keep the same run' })
+  const run = h.state().plan?.runId
+  await h.cmd('pstack-pause')
+  await h.emit('session_start')
+  expect(h.state().plan).toMatchObject({ runId: run, phase: 'paused' })
+  const change = { action: 'update', task: 1, status: 'active' }
+  await expect(h.call('pstack_plan', change)).rejects.toThrow(/paused/)
+  await expect(h.call('pstack_plan', { action: 'resume' })).rejects.toThrow(/not authorized/)
+  h.ctx.ui.confirm = async () => true
+  await h.call('pstack_plan', { action: 'resume' })
+  await h.call('pstack_plan', change)
+  expect(h.state().plan).toMatchObject({
+    runId: run,
+    phase: 'active',
+    tasks: expect.arrayContaining([expect.objectContaining({ id: 1, status: 'active' })])
+  })
+})
+
+test('a fresh task keeps the resume note written by a pause', async () => {
   const { h } = await finishedPlan()
-  await h.cmd('pstack-goal', 'keep progress')
   await h.cmd('pstack-pause')
   const history = fixture(
     '{ entries: unknown[]; artifacts: string }',
@@ -278,12 +360,12 @@ test('clearing state keeps the resume note written by a pause', async () => {
   )
   expect(history.entries.length).toBe(1)
   const path = join(history.artifacts, 'resume.json')
-  const resumeGoal = async () => fixture('{ goal: string }', JSON.parse(await readFile(path, 'utf8'))).goal
-  expect(await resumeGoal()).toBe('keep progress')
-  await h.cmd('pstack-clear')
+  const resumeGoal = async () => fixture('Summary', JSON.parse(await readFile(path, 'utf8'))).plan?.goal
+  expect(await resumeGoal()).toBe('verify')
+  await h.cmd('poteto-mode', 'new task another request')
   const shown = fixture('Summary', readResult(await h.call('pstack_plan', { action: 'show' })))
   expect(shown.plan).toBe(null)
-  expect(await resumeGoal()).toBe('keep progress')
+  expect(await resumeGoal()).toBe('verify')
 })
 
 test('the agent cannot select a merge-capable route without operator approval', async () => {
@@ -308,16 +390,35 @@ test('the agent cannot select a merge-capable route without operator approval', 
 
 test('stopping a wake loop records why it stopped', async () => {
   const h = host({ confirm: true })
-  await h.cmd('pstack-loop', '5 2 green')
+  await h.cmd('loop', '5 2 green')
   await expect(() => h.call('pstack_wake', { action: 'stop', evidence: ' ' })).rejects.toThrow(/evidence/)
   const stopped = woke(await h.call('pstack_wake', { action: 'stop', evidence: 'CI green on abc123' }))
   expect(stopped.running).toBe(false)
   expect(stopped.stopEvidence).toBe('CI green on abc123')
   expect(h.state().wake?.stopEvidence).toBe('CI green on abc123')
-  await h.cmd('pstack-loop', '5 2 green')
+  await h.cmd('loop', '5 2 green')
   expect(h.state().wake?.running).toBe(true)
   expect(h.state().wake?.stopEvidence).toBe(undefined)
   h.emit('session_shutdown')
+})
+
+test('the approved Autopilot-full route accepts the original one-hour root wake without a fixed count', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const h = host({ confirm: true })
+  await h.call('pstack_plan', { action: 'start', route: 'autopilot-full', goal: 'supervise the approved queue' })
+  const start = await h.call('pstack_wake', { action: 'start', seconds: ROOT_WAKE_SECONDS })
+  const wake = woke(start)
+  expect(wake).toMatchObject({ seconds: ROOT_WAKE_SECONDS, max: null, running: true, count: 0 })
+  expect(wake.nextAt).toBe(Date.now() + HOUR_MS)
+  expect(h.entries.some((entry) => entry.customType === 'pstack.authorization')).toBe(true)
+  vi.advanceTimersByTime(HOUR_MS)
+  expect(h.messages.at(-1)).toContain('Autopilot-full root tick 1')
+  await h.cmd('loop', 'stop')
+  expect(h.state().plan?.phase).toBe('paused')
+  expect(h.state().wake?.running).toBe(false)
 })
 
 test('the agent arms the wake loop itself, as upstream arms /loop, and only in an open session', async () => {

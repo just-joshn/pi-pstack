@@ -2,7 +2,7 @@ import { fixture } from './fixture.ts'
 import { expect, test } from 'vitest'
 
 import { startPlan, updateTask } from '../../src/lib/state.ts'
-import { planCall, planChecklist, planResult } from '../../src/plan-view.ts'
+import { planCall, planChecklist, planResult, planWidget } from '../../src/plan-view.ts'
 import { host } from './host.ts'
 const theme = { fg: (color: string, text: string) => `<${color}>${text}` }
 const RENDER_WIDTH = 200
@@ -27,7 +27,7 @@ test("the checklist shows each task's state and the plan's progress", () => {
     '<dim>[-] 4. four',
     '<muted>[ ] 5. five'
   ])
-  expect(drawn({ ...plan, finishedEvidence: 'all green' }).at(-1)).toBe('<success>Finished')
+  expect(drawn({ ...plan, phase: 'finished', finishedEvidence: 'all green' }).at(-1)).toBe('<success>Finished')
   expect(drawn(null)).toStrictEqual(['<muted>No plan'])
   expect(drawn(undefined), 'older results carry no plan').toStrictEqual(['<muted>No plan'])
 })
@@ -60,4 +60,18 @@ test('a failed plan change shows its error, not an empty plan', () => {
   const plan = startPlan('figure-it-out', 'g', ['a'])
   const shown = planResult({ content: [], details: plan }, false, theme).render(RENDER_WIDTH)
   expect(shown[0]?.trimEnd()).toBe('<toolTitle>figure-it-out 0/1')
+})
+
+const WIDGET_LIMIT = 8
+const LONG_PLAN_STEPS = 10
+
+test('the todo widget truncates past eight steps and points to pstack_plan show', () => {
+  const steps = Array.from({ length: LONG_PLAN_STEPS }, (_, i) => `step ${i + 1}`)
+  const plan = startPlan('figure-it-out', 'long run', steps)
+  const lines = planWidget(plan)
+  expect(lines).toHaveLength(WIDGET_LIMIT + 1)
+  expect(lines?.[0]).toBe('[ ] 1. step 1')
+  expect(lines?.[WIDGET_LIMIT - 1]).toBe('[ ] 8. step 8')
+  expect(lines?.[WIDGET_LIMIT]).toBe('2 more steps in pstack_plan show')
+  expect(planWidget(null)).toBeUndefined()
 })

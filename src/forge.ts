@@ -1,20 +1,27 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
+import { isBennyRun } from './lib/jobs.ts'
+import type { Plan } from './lib/state.ts'
+import { sanitizeTerminal } from './lib/text.ts'
 import { errorMessage, isRecord, parseJson } from './lib/validation.ts'
-import { fail, result, text } from './support.ts'
+import { originPrArgv, originRedactor, parseOriginPr } from './origin.ts'
+import { fail, result, stringEnum, text } from './support.ts'
 
 const checksFields =
   'number,url,headRefOid,state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,baseRefName'
 /** Output ceilings for `gh` calls: PR reads may carry a large check roll-up, merges stay small. */
 const GH_MAX_BUFFER = 4_194_304
 const MERGE_MAX_BUFFER = 1_048_576
+const ORIGIN_STDERR_LIMIT = 500
 
+const verificationVerdicts = ['PASS', 'PASS+NOTES', 'FAIL'] as const
 export interface Proof {
   number: number
   head: string
   evidence: string
   independent: boolean
+  verdict?: (typeof verificationVerdicts)[number]
 }
 interface PullRequestStatus {
   number: number
@@ -24,6 +31,7 @@ interface PullRequestStatus {
   isDraft: boolean
   mergeable: string
   mergeStateStatus: string
+  baseRefName: string
   statusCheckRollup: { status?: string; conclusion?: string; state?: string }[] | null
 }
 
@@ -33,26 +41,35 @@ const checksPass = (pr: PullRequestStatus) =>
   pr.statusCheckRollup.every((check) =>
     check.status === 'COMPLETED' ? passingConclusions.has(check.conclusion ?? '') : check.state === 'SUCCESS'
   )
-const mergeReady = (proof: Proof, pr: PullRequestStatus) =>
+const proven = (proof: Proof, pr: PullRequestStatus, trunk: string) =>
+  proof.verdict !== 'FAIL' &&
   !!proof.evidence.trim() &&
   proof.independent &&
   proof.head === pr.headRefOid &&
+  pr.baseRefName === trunk
+const landed = (proof: Proof, pr: PullRequestStatus, trunk: string) => proven(proof, pr, trunk) && pr.state === 'MERGED'
+const mergeReady = (proof: Proof, pr: PullRequestStatus, trunk: string) =>
+  proven(proof, pr, trunk) &&
   pr.state === 'OPEN' &&
   !pr.isDraft &&
   pr.mergeable === 'MERGEABLE' &&
   pr.mergeStateStatus === 'CLEAN' &&
   checksPass(pr)
 
-type Approved = Proof & { url: string }
+type Approved = Proof & { url: string; landed: boolean }
 
-export function verifiedPrefix(proofs: Proof[], statuses: PullRequestStatus[]): Approved[] {
+export function verifiedPrefix(proofs: Proof[], statuses: PullRequestStatus[], trunk: string): Approved[] {
   const byNumber = new Map(statuses.map((status) => [status.number, status]))
   const prefix: Approved[] = []
+  let pending = false
   for (const proof of proofs) {
     const pr = byNumber.get(proof.number)
-    if (!pr || !mergeReady(proof, pr)) break
-    const { number, head, evidence, independent } = proof
-    prefix.push({ number, head, evidence, independent, url: pr.url })
+    if (!pr) break
+    const done: boolean = !pending && landed(proof, pr, trunk)
+    if (!done && !mergeReady(proof, pr, trunk)) break
+    pending ||= !done
+    const { number, head, evidence, independent, verdict } = proof
+    prefix.push({ number, head, evidence, independent, ...(verdict && { verdict }), url: pr.url, landed: done })
   }
   return prefix
 }
@@ -76,6 +93,7 @@ function isStatus(value: unknown, number: number): value is PullRequestStatus {
     typeof value.isDraft === 'boolean' &&
     typeof value.mergeable === 'string' &&
     typeof value.mergeStateStatus === 'string' &&
+    typeof value.baseRefName === 'string' &&
     (value.statusCheckRollup === null ||
       (Array.isArray(value.statusCheckRollup) &&
         value.statusCheckRollup.every(
@@ -105,6 +123,37 @@ async function fetchPr(pi: ExtensionAPI, ctx: ExtensionContext, id: number | str
   return payload
 }
 
+/** Reads one Origin change with `origin pr view --json`. Read-only; the repository comes from the checkout's remote. */
+async function fetchOriginPr(pi: ExtensionAPI, ctx: ExtensionContext, number: number, signal?: AbortSignal) {
+  const r = await pi.exec('origin', originPrArgv({ pr: number }), {
+    cwd: ctx.cwd,
+    timeout: 30000,
+    maxBuffer: MERGE_MAX_BUFFER,
+    ...(signal && { signal })
+  })
+  if (r.truncated || r.killed) fail('origin pr view failed: output truncated or process stopped')
+  const redact = originRedactor()
+  if (r.code !== 0) fail(`origin pr view failed: ${sanitizeTerminal(redact(r.stderr), ORIGIN_STDERR_LIMIT)}`)
+  return parseOriginPr(redact(r.stdout), number)
+}
+
+const repoUrl = (prUrl: string) => prUrl.replace(/\/pull\/\d+$/, '')
+
+async function defaultBranch(pi: ExtensionAPI, ctx: ExtensionContext, prUrl: string, signal?: AbortSignal) {
+  const r = await pi.exec('gh', ['repo', 'view', repoUrl(prUrl), '--json', 'defaultBranchRef'], {
+    cwd: ctx.cwd,
+    timeout: 30000,
+    maxBuffer: MERGE_MAX_BUFFER,
+    ...(signal && { signal })
+  })
+  if (r.truncated || r.killed) fail('gh repo view failed: output truncated or process stopped')
+  if (r.code !== 0) fail(`gh repo view failed: ${r.stderr}`)
+  const payload = parseJson(r.stdout, 'gh repo response')
+  const name = isRecord(payload) && isRecord(payload.defaultBranchRef) ? payload.defaultBranchRef.name : undefined
+  if (typeof name !== 'string' || !name) fail(`Unexpected GitHub repository response for ${repoUrl(prUrl)}`)
+  return name
+}
+
 export const mergeRoutes = ['shipping', 'autopilot-full']
 
 async function previewPrefix(pi: ExtensionAPI, ctx: ExtensionContext, proofs: Proof[], signal?: AbortSignal) {
@@ -112,18 +161,24 @@ async function previewPrefix(pi: ExtensionAPI, ctx: ExtensionContext, proofs: Pr
   const reads = await Promise.allSettled(proofs.map((proof) => fetchPr(pi, ctx, proof.number, signal)))
   signal?.throwIfAborted()
   const statuses = reads.flatMap((read) => (read.status === 'fulfilled' ? [read.value] : []))
-  const prefix = verifiedPrefix(proofs, statuses)
+  const [first] = statuses
+  const repo = first && repoUrl(first.url)
+  if (repo && statuses.some((status) => repoUrl(status.url) !== repo))
+    fail('The approved PR prefix must be in one repository')
+  const trunk = first && (await defaultBranch(pi, ctx, first.url, signal))
+  signal?.throwIfAborted()
+  const prefix = trunk ? verifiedPrefix(proofs, statuses, trunk) : []
   const next = reads[prefix.length]
   const unread = proofs[prefix.length]
   const lookupFailure =
     unread && next?.status === 'rejected' ? { number: unread.number, error: errorMessage(next.reason) } : undefined
-  if (!prefix.length)
+  if (!trunk || !prefix.length)
     fail(
       lookupFailure
         ? `Could not check PR #${lookupFailure.number}: ${lookupFailure.error}`
         : 'No verified merge-ready prefix'
     )
-  return { prefix, lookupFailure }
+  return { prefix, trunk, lookupFailure }
 }
 
 type MergeOutcome =
@@ -134,10 +189,11 @@ async function mergeOne(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
   proof: Approved,
+  trunk: string,
   signal?: AbortSignal
 ): Promise<MergeOutcome> {
   try {
-    const r = await pi.exec('gh', ['pr', 'merge', proof.url, '--merge', '--match-head-commit', proof.head], {
+    const r = await pi.exec('gh', ['pr', 'merge', proof.url, '--squash', '--match-head-commit', proof.head], {
       cwd: ctx.cwd,
       timeout: 60000,
       maxBuffer: MERGE_MAX_BUFFER,
@@ -145,7 +201,7 @@ async function mergeOne(
     })
     if (r.code !== 0 || r.killed || r.truncated) return { confirmed: false, error: r.stderr }
     const after = await fetchPr(pi, ctx, proof.url, signal)
-    if (after.state !== 'MERGED' || after.headRefOid !== proof.head) return { confirmed: false }
+    if (!landed(proof, after, trunk)) return { confirmed: false }
     const receipt = { number: proof.number, head: after.headRefOid, url: after.url }
     return { confirmed: true, receipt }
   } catch (error) {
@@ -157,6 +213,7 @@ async function mergePrefix(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
   prefix: Approved[],
+  approvedBase: string,
   requireActivePlan: () => void,
   signal?: AbortSignal
 ) {
@@ -164,10 +221,13 @@ async function mergePrefix(
   for (const proof of prefix) {
     const stopped = { merged, stopped: proof.number }
     let fresh: PullRequestStatus
+    let trunk: string
     try {
       requireActivePlan()
-      // Recheck readiness against the approved head before merging.
-      fresh = await fetchPr(pi, ctx, proof.url, signal)
+      ;[fresh, trunk] = await Promise.all([
+        fetchPr(pi, ctx, proof.url, signal),
+        defaultBranch(pi, ctx, proof.url, signal)
+      ])
       requireActivePlan()
     } catch (error) {
       return {
@@ -176,12 +236,12 @@ async function mergePrefix(
         error: errorMessage(error)
       }
     }
-    if (!mergeReady(proof, fresh)) {
+    if (trunk !== approvedBase || !mergeReady(proof, fresh, approvedBase)) {
       return { ...stopped, reason: 'Head or readiness changed' }
     }
 
     // Confirm each merge before attempting the next PR in the stack.
-    const outcome = await mergeOne(pi, ctx, proof, signal)
+    const outcome = await mergeOne(pi, ctx, proof, approvedBase, signal)
     if (!outcome.confirmed)
       return {
         ...stopped,
@@ -198,39 +258,65 @@ async function ship(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
   proofs: Proof[],
-  currentRoute: () => string | undefined,
+  currentRun: () => Pick<Plan, 'runId' | 'route'> | null,
   signal?: AbortSignal
 ) {
+  const scope = currentRun()
+  if (!ctx.hasUI || isBennyRun() || !scope || !mergeRoutes.includes(scope.route))
+    fail('Merging requires a shipping or autopilot-full plan and interactive approval')
   const requireActivePlan = () => {
-    if (!ctx.hasUI || !mergeRoutes.includes(currentRoute() ?? ''))
-      fail('Merging requires a shipping or autopilot-full plan and interactive approval')
+    if (currentRun()?.runId !== scope.runId) fail('The approval no longer covers the active Shipping run')
   }
-  requireActivePlan()
   if (new Set(proofs.map((proof) => proof.number)).size !== proofs.length) fail('Duplicate PR')
-  const { prefix, lookupFailure } = await previewPrefix(pi, ctx, proofs, signal)
+  const { prefix, trunk, lookupFailure } = await previewPrefix(pi, ctx, proofs, signal)
   requireActivePlan()
-  if (!(await ctx.ui.confirm('Merge these exact PR heads bottom-up?', text(prefix)))) fail('Merge not authorized')
-  signal?.throwIfAborted()
-  const outcome = await mergePrefix(pi, ctx, prefix, requireActivePlan, signal)
+  const alreadyLanded = prefix.filter((proof) => proof.landed).map(({ number, head, url }) => ({ number, head, url }))
+  const pending = prefix.filter((proof) => !proof.landed)
+  if (pending.length) {
+    const targets = pending.map((proof) => ({ ...proof, base: trunk }))
+    if (!(await ctx.ui.confirm('Merge these exact PR heads bottom-up?', text(targets)))) fail('Merge not authorized')
+    signal?.throwIfAborted()
+    if (currentRun()?.runId === scope.runId) {
+      for (const { number, head, url, verdict = 'PASS', evidence } of targets) {
+        pi.appendEntry('pstack.verdict', { runId: scope.runId, number, head, url, verdict, evidence })
+      }
+      pi.appendEntry('pstack.authorization', {
+        action: 'ship',
+        runId: scope.runId,
+        base: trunk,
+        targets: targets.map(({ number, head, url }) => ({ number, head, url }))
+      })
+    }
+  }
+  const outcome = pending.length
+    ? await mergePrefix(pi, ctx, pending, trunk, requireActivePlan, signal)
+    : { merged: [], ceiling: prefix.at(-1)?.number }
   const unconfirmed = 'unconfirmed' in outcome ? outcome.unconfirmed : undefined
   return {
     ...outcome,
+    alreadyLanded,
     lookupFailure,
     unmerged: proofs
-      .slice(outcome.merged.length)
+      .slice(alreadyLanded.length + outcome.merged.length)
       .map((proof) => proof.number)
       .filter((number) => number !== unconfirmed)
   }
 }
 
-export function registerForge(pi: ExtensionAPI, currentRoute: () => string | undefined) {
+export function registerForge(pi: ExtensionAPI, currentRun: () => Pick<Plan, 'runId' | 'route'> | null) {
   pi.registerTool({
     name: 'pstack_pr',
     label: 'Pstack PR state',
-    description: 'Fetch live GitHub PR head and CI state. Requires configured gh. No writes.',
-    parameters: Type.Object({ number: Type.Integer({ minimum: 1 }) }),
+    description:
+      'Fetch live PR head and state. forge github (default) returns the head and CI state and requires configured gh. forge origin returns the change status, refs, head and base SHAs and merge commit from `origin pr view`, and requires the Origin CLI; read CI and mergeability with pstack_watch_pr or `origin pr view --checks`. No writes.',
+    parameters: Type.Object({
+      number: Type.Integer({ minimum: 1 }),
+      forge: Type.Optional(stringEnum(['github', 'origin']))
+    }),
     async execute(_id, p, signal, _update, ctx) {
-      return result(await fetchPr(pi, ctx, p.number, signal))
+      return result(
+        p.forge === 'origin' ? await fetchOriginPr(pi, ctx, p.number, signal) : await fetchPr(pi, ctx, p.number, signal)
+      )
     }
   })
   pi.registerTool({
@@ -244,14 +330,15 @@ export function registerForge(pi: ExtensionAPI, currentRoute: () => string | und
         Type.Object({
           number: Type.Integer({ minimum: 1 }),
           head: Type.String(),
-          evidence: Type.String(),
-          independent: Type.Boolean()
+          evidence: Type.String({ minLength: 1, maxLength: 4096 }),
+          independent: Type.Boolean(),
+          verdict: Type.Optional(stringEnum(verificationVerdicts))
         }),
         { minItems: 1, maxItems: 25 }
       )
     }),
     async execute(_id, p, signal, _update, ctx) {
-      return result(await ship(pi, ctx, p.proofs, currentRoute, signal))
+      return result(await ship(pi, ctx, p.proofs, currentRun, signal))
     }
   })
 }

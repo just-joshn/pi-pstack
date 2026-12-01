@@ -3,7 +3,7 @@ import { delimiter, join, normalize, resolve } from 'node:path'
 
 import { beforeAll, expect, test } from 'vitest'
 
-import { srcDir } from '../../src/lib/catalog.ts'
+import { srcDir } from '../../src/lib/resources.ts'
 import { sandbox } from '../integration/host.ts'
 import { git, repo } from '../integration/repo.ts'
 import { spawned } from '../integration/support.ts'

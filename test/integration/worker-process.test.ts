@@ -1,7 +1,7 @@
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { runWorkerProcess, type WorkerRunOutcome } from '../../src/worker-process.ts'
 
@@ -73,6 +73,35 @@ test('coalesces safe tool and text activity before completion and decodes split 
   const result = await promise
   expect(result.status).toBe('success')
   expect(result.report).toBe(unicodeReport)
+})
+
+test('a Benny delegate process does not inherit Slack or admission credentials', async () => {
+  vi.stubEnv('PSTACK_BENNY_RUN', '1')
+  vi.stubEnv('BENNY_SLACK_BOT_TOKEN', 'fixture')
+  vi.stubEnv('SLACK_SIGNING_SECRET', 'fixture')
+  vi.stubEnv('PSTACK_EVENT_SECRET', 'fixture')
+  vi.stubEnv('PSTACK_TEST_PROVIDER_TOKEN', 'keep')
+  const output = await run(`
+    const names = ['BENNY_SLACK_BOT_TOKEN', 'SLACK_SIGNING_SECRET', 'PSTACK_EVENT_SECRET', 'PSTACK_TEST_PROVIDER_TOKEN'];
+    const text = JSON.stringify(names.map((name) => name in process.env));
+    process.stdout.write(JSON.stringify({ type: 'message_end', message: {
+      role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }]
+    } }) + '\\n');
+    process.stdout.write(${JSON.stringify(settled)});
+  `)
+  expect(output.status).toBe('success')
+  expect(JSON.parse(output.report)).toStrictEqual([false, false, false, true])
+})
+
+test('a settled worker cannot claim success when Pi reported a different model', async () => {
+  const response = event({
+    type: 'message_end',
+    message: { role: 'assistant', provider: 'fixture', model: 'other', stopReason: 'stop', content: [] }
+  })
+  const script = `process.stdout.write(${JSON.stringify(response + settled)})`
+  const wrong = await run(script, { expectedModel: 'fixture/selected' })
+  expect(failed(wrong).reason).toMatch(/different model/)
+  expect((await run(script, { expectedModel: 'fixture/other' })).status).toBe('success')
 })
 
 test('uses the latest final assistant message after retry', async () => {

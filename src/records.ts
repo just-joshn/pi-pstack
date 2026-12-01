@@ -2,10 +2,13 @@ import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
+import { Text } from '@earendil-works/pi-tui'
 import { Type } from 'typebox'
 
-import { packageFile } from './lib/catalog.ts'
+import { packageFile } from './lib/resources.ts'
 import { type BennyKind, isJobKind } from './lib/jobs.ts'
+import { sanitizeTerminal } from './lib/text.ts'
+import { isRecord } from './lib/validation.ts'
 import { artifacts, hasErrorCode, type Notify, result, tsvRow } from './support.ts'
 
 /** Bounds for `pstack_history`: default entry count and per-entry text. */
@@ -16,12 +19,12 @@ const bennyDrafts: Record<BennyKind, { name: string; template: string; tools: st
   'benny-triage': {
     name: 'benny-triage',
     template: 'triage-automation-prompt.md',
-    tools: ['read', 'grep', 'find', 'ls', 'bash', 'pstack_delegate']
+    tools: ['read', 'grep', 'find', 'ls', 'bash']
   },
   'benny-repro': {
     name: 'benny-reproduce',
     template: 'reproduce-automation-prompt.md',
-    tools: ['read', 'grep', 'find', 'ls', 'bash', 'edit', 'write', 'pstack_delegate']
+    tools: ['read', 'grep', 'find', 'ls', 'bash', 'edit', 'write']
   }
 }
 const promptTemplate = async (file: string) =>
@@ -60,7 +63,60 @@ function registerAutomationDraft(pi: ExtensionAPI, notify: Notify) {
   })
 }
 
+const DECISION_ENTRY = 'pstack.decision'
+const VERDICT_ENTRY = 'pstack.verdict'
+const AUTHORIZATION_ENTRY = 'pstack.authorization'
+const DECISION_CARD_LIMIT = 220
+const SHORT_SHA_LENGTH = 8
+
+function auditCard(line: string, theme: Parameters<Parameters<ExtensionAPI['registerEntryRenderer']>[1]>[2]) {
+  return new Text(theme.fg('dim', sanitizeTerminal(line, DECISION_CARD_LIMIT).replace(/\s+/g, ' ')), 0, 0)
+}
+
+function authorizationDetail(data: Record<string, unknown>) {
+  const { action } = data
+  if (action === 'start-run' && typeof data.route === 'string')
+    return [data.route, typeof data.goal === 'string' ? data.goal : ''].filter(Boolean).join(' | ')
+  if (action === 'ship' && typeof data.base === 'string' && Array.isArray(data.targets)) {
+    const prs = data.targets
+      .filter((t): t is Record<string, unknown> => isRecord(t) && typeof t.number === 'number')
+      .map((t) => `#${t.number}`)
+    return prs.length ? `${data.base} | ${prs.join(', ')}` : data.base
+  }
+  if (action === 'mcp-worker' && Array.isArray(data.servers)) {
+    const names = data.servers
+      .filter((s): s is Record<string, unknown> => isRecord(s) && typeof s.name === 'string')
+      .map((s) => s.name)
+    return names.join(', ')
+  }
+  return ''
+}
+
+function registerAuditCards(pi: ExtensionAPI) {
+  pi.registerEntryRenderer(DECISION_ENTRY, (entry, _options, theme) => {
+    const data: unknown = entry.data
+    if (!isRecord(data)) return undefined
+    const { phase, decision, result } = data
+    if (typeof phase !== 'string' || typeof decision !== 'string' || typeof result !== 'string') return undefined
+    return auditCard(`${phase} | ${decision} | ${result}`, theme)
+  })
+  pi.registerEntryRenderer(VERDICT_ENTRY, (entry, _options, theme) => {
+    const data: unknown = entry.data
+    if (!isRecord(data)) return undefined
+    const { number, head, verdict } = data
+    if (typeof number !== 'number' || typeof head !== 'string' || typeof verdict !== 'string') return undefined
+    return auditCard(`verdict | #${number} ${head.slice(0, SHORT_SHA_LENGTH)} | ${verdict}`, theme)
+  })
+  pi.registerEntryRenderer(AUTHORIZATION_ENTRY, (entry, _options, theme) => {
+    const data: unknown = entry.data
+    if (!isRecord(data) || typeof data.action !== 'string' || !data.action.trim()) return undefined
+    const detail = authorizationDetail(data)
+    return auditCard(detail ? `authorization | ${data.action} | ${detail}` : `authorization | ${data.action}`, theme)
+  })
+}
+
 function registerDecisionLog(pi: ExtensionAPI) {
+  registerAuditCards(pi)
   pi.registerTool({
     name: 'pstack_log',
     label: 'Pstack decision log',
@@ -78,14 +134,21 @@ function registerDecisionLog(pi: ExtensionAPI) {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       const path = join(dir, 'decisions.tsv')
       try {
-        await writeFile(path, 'time\tphase\tdecision\treason\tevidence\tresult\n', {
+        const header = await packageFile('skills/show-me-your-work/references/decision-log-template.tsv')
+        await writeFile(path, header, {
           flag: 'wx',
           mode: 0o600
         })
       } catch (e) {
         if (!hasErrorCode(e, 'EEXIST')) throw e
       }
-      await appendFile(path, tsvRow([new Date().toISOString(), p.phase, p.decision, p.reason, p.evidence, p.result]))
+      const timestamp = new Date().toISOString()
+      await appendFile(path, tsvRow([timestamp, p.phase, p.decision, p.reason, p.evidence, p.result]))
+      pi.appendEntry(DECISION_ENTRY, {
+        phase: p.phase.slice(0, DECISION_CARD_LIMIT),
+        decision: p.decision.slice(0, DECISION_CARD_LIMIT),
+        result: p.result.slice(0, DECISION_CARD_LIMIT)
+      })
       return result(path)
     }
   })

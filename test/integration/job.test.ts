@@ -15,7 +15,7 @@ import { planRun, readJob } from '../../src/jobs/job-input.ts'
 import { runJob } from '../../src/jobs/run-job.ts'
 import { main as runCli } from '../../src/jobs/run-job.mjs'
 import { startRun } from '../../src/jobs/slack-watch.ts'
-import { srcDir } from '../../src/lib/catalog.ts'
+import { srcDir } from '../../src/lib/resources.ts'
 import { mcpExtensions } from '../../src/lib/mcp-access.ts'
 import { flag, loadedExtensions, spawned } from './support.ts'
 
@@ -39,7 +39,7 @@ const receiptShape = '{ status: string; code: number; eventId?: string; error?: 
 const outcome = (stdout: string) => parseFixture('{ code: number; runDir: string; log: string }', JSON.parse(stdout))
 const child = async (log: string) =>
   parseFixture(
-    '{ args: string[]; prompt: string; cwd: string; secrets: (string | null)[] }',
+    '{ args: string[]; prompt: string; cwd: string; secrets: (string | null)[]; bennyGuard: boolean }',
     JSON.parse(await readFile(log, 'utf8'))
   )
 const receipt = (saved: string) => parseFixture(receiptShape, JSON.parse(saved))
@@ -56,7 +56,7 @@ const fakePi = `if (process.argv.includes("rpc")) {
 }
 const prompt = require("node:fs").readFileSync(0, "utf8");
 const secrets = [process.env.PSTACK_EVENT_SECRET ?? null, process.env.PSTACK_SLACK_TRIGGER_TOKEN ?? null];
-console.log(JSON.stringify({args:process.argv.slice(2),prompt,cwd:process.cwd(),secrets}));
+console.log(JSON.stringify({args:process.argv.slice(2),prompt,cwd:process.cwd(),secrets,bennyGuard:process.env.PSTACK_BENNY_RUN === '1'}));
 process.exitCode = Number(process.env.PSTACK_TEST_EXIT_CODE ?? 0);
 `
 const git = (cwd: string, ...args: string[]) => spawned('git', ['-C', cwd, ...args])
@@ -222,16 +222,17 @@ test(
       'Trigger:\n{"source_channel_id": "C1", "message_ts": "1700000000.000100", "thread_ts": ""}'
     )
     expect(output.secrets).toStrictEqual([null, null])
+    expect(output.bennyGuard).toBe(true)
     expect(output.cwd).toBe(await realpath(join(runDir, 'checkout')))
     await access(join(output.cwd, 'on-main.txt'))
     expect(loadedExtensions(output.args).slice(0, mcpExtensions.length)).toStrictEqual(mcpExtensions)
     expect(flag(output.args, '--tools'), 'Pi reaches MCP tools only through codemode and tool_search').toBe(
-      'read,bash,mcp__slack__*,pstack_delegate,codemode,tool_search'
+      'read,bash,mcp__slack__*,codemode,tool_search'
     )
     expect(!output.args.includes('--skill'), "skills come from the target's project settings").toBeTruthy()
     const listed = flag(output.args, '--append-system-prompt') ?? ''
     for (const skill of sharedSkills) expect(listed.includes(`- ${skill}: /pstack/${skill}/SKILL.md`)).toBeTruthy()
-    expect(output.args[output.args.lastIndexOf('-e') + 1]).toBe(join(srcDir, 'index.ts'))
+    expect(loadedExtensions(output.args)).toEqual(mcpExtensions)
     const saved = receipt(await readFile(join(runDir, 'result.json'), 'utf8'))
     expect(saved.eventId).toBe(report.message_ts)
     expect((await run()).status, 'a second dispatch of the same report fails closed').not.toBe(0)

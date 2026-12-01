@@ -6,6 +6,7 @@ import { finished } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { bennyRunEnv } from '../lib/jobs.ts'
 import { mcpExtensions, mcpTools } from '../lib/mcp-access.ts'
 import { aliases } from '../lib/models.ts'
 import { isRecord } from '../lib/validation.ts'
@@ -155,7 +156,9 @@ async function openSession(request: JobRun, runtime: Runtime): Promise<Opened> {
   const cwd = benny ? join(runDir, 'checkout') : repository
   const piBin = runtime.env.PSTACK_PI_BIN ?? 'pi'
   const piEnv = sandboxEnv(runtime.env)
-  const mcp = job.tools.some(isMcp)
+  if (benny) piEnv[bennyRunEnv] = '1'
+  const tools = benny ? job.tools.filter((tool) => tool !== 'pstack_delegate') : job.tools
+  const mcp = tools.some(isMcp)
   const args = [
     '--print',
     '--approve',
@@ -163,11 +166,11 @@ async function openSession(request: JobRun, runtime: Runtime): Promise<Opened> {
     ...(mcp ? mcpExtensions.flatMap((extension) => ['-e', extension]) : ['--no-mcp']),
     ...(benny ? [] : ['--skill', join(srcDir, 'skills')]),
     '--tools',
-    [...new Set([...job.tools, ...(mcp ? mcpTools : [])])].join(','),
+    [...new Set([...tools, ...(mcp ? mcpTools : [])])].join(','),
     '--session-dir',
     runDir
   ]
-  if (job.tools.some((tool) => tool.startsWith('pstack_'))) args.push('-e', join(srcDir, 'index.ts'))
+  if (tools.some((tool) => tool.startsWith('pstack_'))) args.push('-e', join(srcDir, 'index.ts'))
   if (job.model && !aliases.includes(job.model)) args.push('--model', job.model)
   if (job.thinking) args.push('--thinking', job.thinking)
   const session: Session = {

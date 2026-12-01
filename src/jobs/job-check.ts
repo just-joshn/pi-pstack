@@ -6,7 +6,7 @@ import { join, relative, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 
-import { srcDir } from '../lib/catalog.ts'
+import { srcDir } from '../lib/resources.ts'
 import { isRecord } from '../lib/validation.ts'
 import { type Job, readJob } from './job-input.ts'
 import { piCommand } from './pi-command.ts'

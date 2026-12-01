@@ -2,7 +2,15 @@ import assert from 'node:assert/strict'
 
 import { expect, test } from 'vitest'
 
-import { initialState, planComplete, restore, startPlan, updateTask, wakeConfig } from '../../src/lib/state.ts'
+import {
+  checkpoints,
+  initialState,
+  planComplete,
+  restore,
+  startPlan,
+  updateTask,
+  wakeConfig
+} from '../../src/lib/state.ts'
 import { tsvRow } from '../../src/support.ts'
 
 const wakeSeconds = 5
@@ -22,7 +30,7 @@ function completedPlan() {
     updateTask(plan, first.id, 'done', 'red test output')
   )
 }
-const savedState = (data: unknown) => ({ type: 'custom', customType: 'pstack-state', data })
+const savedState = (data: unknown) => ({ type: 'custom', customType: 'pstack-state', id: 'legacy', data })
 
 test('a plan needs a goal and known or custom steps', () => {
   expect(() => startPlan('unknown', 'goal')).toThrow()
@@ -41,7 +49,7 @@ test('closing a task requires evidence and a known task', () => {
 })
 
 test('final evidence survives re-recording a task but not a changed status', () => {
-  const finished = { ...completedPlan(), finishedEvidence: 'green' }
+  const finished = { ...completedPlan(), phase: 'finished' as const, finishedEvidence: 'green' }
   expect(updateTask(finished, 1, 'done', 'rerun').finishedEvidence).toBe('green')
   expect(updateTask(finished, 1, 'skipped', 'never ran').finishedEvidence).toBe(undefined)
   const reopened = updateTask(finished, 1, 'active')
@@ -49,7 +57,7 @@ test('final evidence survives re-recording a task but not a changed status', () 
   expect(reopened.finishedEvidence).toBe(undefined)
 })
 
-test('restore takes the latest saved state and pauses its wake loop', () => {
+test('restore reads a legacy checkpoint including its recorded wake policy', () => {
   const state = {
     ...initialState(),
     mode: true,
@@ -58,7 +66,7 @@ test('restore takes the latest saved state and pauses its wake loop', () => {
   }
   const saved = savedState(state)
   expect(restore([saved]).mode).toBe(true)
-  expect(restore([saved]).wake?.running).toBe(false)
+  expect(restore([saved]).wake).toEqual(state.wake)
   expect(state.wake.running).toBe(true)
   expect(restore([]).plan).toBe(null)
   const unrelated = { type: 'custom', customType: 'other', data: { version: 1 } }
@@ -81,6 +89,17 @@ test('an invalid latest state cannot resurrect an earlier shipping plan', () => 
   for (const invalid of [{ ...data, plan: {} }, { ...data, version: 2 }, null]) {
     expect(restore([savedState(data), savedState(invalid)])).toStrictEqual(initialState())
   }
+})
+
+test('an interrupted or mismatched run checkpoint cannot reuse todos from a different plan', () => {
+  const firstRun = startPlan('shipping', 'old')
+  const nextRun = startPlan('shipping', 'new')
+  const before = checkpoints({ plan: firstRun })
+  const [tasks, run] = checkpoints({ plan: nextRun })
+  expect(restore([...before, tasks]).plan).toBeNull()
+  expect(restore([...before, run]).plan).toBeNull()
+  expect(restore([...before, tasks, run]).plan).toEqual(nextRun)
+  expect(restore([...before, checkpoints({ plan: null })[0]]).plan).toBeNull()
 })
 
 test('bounded wakes and TSV escaping', () => {

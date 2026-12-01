@@ -14,6 +14,8 @@ export interface RenderTheme {
 const FALLBACK_LIMIT = 50_000
 const SUMMARY_LIMIT = 3_000
 const REASON_LIMIT = 300
+const CALL_LABEL_LIMIT = 64
+const CALL_DETAIL_LIMIT = 120
 const COLLAPSED_SUMMARY_LINES = 3
 
 type TerminalProgress = { usage: WorkerUsage; report: string; summary: string } & (
@@ -160,6 +162,30 @@ function summaryLine(workers: readonly WorkerDetail[], theme: RenderTheme) {
   const lead =
     running || queued ? theme.fg('warning', '⏳') : failed ? theme.fg('error', '✗') : theme.fg('success', '✓')
   return `${lead} ${theme.fg('toolTitle', theme.bold('pstack workers'))} ${theme.fg('accent', status)}`
+}
+
+export function renderWorkerCall(
+  args: {
+    mode: string
+    tasks?: readonly string[]
+    role?: string
+    remote?: string
+    resume?: string
+    background?: boolean
+  },
+  theme: RenderTheme
+) {
+  const mode = sanitizeTerminal(args.mode, CALL_LABEL_LIMIT).replace(/\s+/g, ' ')
+  const parts = [
+    args.resume ? 'resume' : undefined,
+    args.role ? sanitizeTerminal(args.role, CALL_LABEL_LIMIT).replace(/\s+/g, ' ') : undefined,
+    args.remote ? `remote:${sanitizeTerminal(args.remote, CALL_LABEL_LIMIT).replace(/\s+/g, ' ')}` : undefined,
+    args.background ? 'background' : undefined,
+    args.tasks?.length ? `${args.tasks.length} task${args.tasks.length === 1 ? '' : 's'}` : undefined
+  ].filter((part): part is string => part !== undefined)
+  const title = theme.fg('toolTitle', `pstack_delegate ${mode}`)
+  const detail = sanitizeTerminal(parts.join(' · '), CALL_DETAIL_LIMIT)
+  return new Text(detail ? `${title} ${theme.fg('dim', detail)}` : title, 0, 0)
 }
 
 export function renderWorkerResult(

@@ -6,6 +6,7 @@ import { emptyUsage, type WorkerUsage } from '../../src/lib/usage.ts'
 import {
   formatUsage,
   type RenderTheme,
+  renderWorkerCall,
   renderWorkerResult,
   WorkerLog,
   type WorkerProgress
@@ -240,4 +241,20 @@ test('a bounded report identifies the retained file and an inconclusive judgment
 
 test('formats large token counts and omits units it has no number for', () => {
   expect(formatUsage(usage({ input: 4_000, output: 2_500_000, cacheRead: 12_000 }))).toBe('↑4.0k ↓2.5M R12k')
+})
+
+test('renderWorkerCall formats mode, qualifiers, task count, and strips terminal escapes', () => {
+  const line = (args: Parameters<typeof renderWorkerCall>[0]) =>
+    renderWorkerCall(args, theme).render(viewWidth)[0]?.trimEnd()
+  const clear = '\u001b[2J'
+  expect(line({ mode: 'single', tasks: ['check'] })).toBe('pstack_delegate single 1 task')
+  expect(line({ mode: 'swarm', tasks: ['a', 'b'], role: 'general-purpose', remote: 'prod', background: true })).toBe(
+    'pstack_delegate swarm general-purpose · remote:prod · background · 2 tasks'
+  )
+  expect(line({ mode: 'single', tasks: ['next'], resume: '/tmp/session' })).toBe(
+    'pstack_delegate single resume · 1 task'
+  )
+  const unsafe = line({ mode: 'arena', role: `poteto${clear}\nagent`, tasks: ['x'] })
+  expect(unsafe).toBe('pstack_delegate arena poteto agent · 1 task')
+  expect(unsafe).not.toContain(clear)
 })

@@ -1,17 +1,25 @@
 import { fixture } from './fixture.ts'
-import { mkdir, readFile, rm } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 
 import { expect, onTestFinished, test, vi } from 'vitest'
+import { Type } from 'typebox'
+
+import { checkedPayload } from './checked-payload.ts'
 
 import {
   crossJudge,
   defaultConfig,
   effort,
   family,
+  migrateConfig,
   modelFor,
   parseModelConfig,
+  resolveDefault,
+  type Role,
+  roles,
   selectPanel,
+  upstreamReferences,
   validateConfig,
   vendor
 } from '../../src/lib/models.ts'
@@ -24,13 +32,23 @@ import {
   model,
   noRepository,
   type Run,
+  sandbox,
   swarm
 } from './host.ts'
 import modelProbe from '../../src/model-probe.ts'
 import { testContext, testPi, testRegistry } from './pi-fixture.ts'
 import { flag, nth } from './support.ts'
 
-const savedConfig = async () => fixture('RoleConfig', JSON.parse(await readFile(configFile, 'utf8')))
+const canonicalFile = join(sandbox, 'pstack', 'models.json')
+const savedConfig = async () => fixture('RoleConfig', JSON.parse(await readFile(canonicalFile, 'utf8')))
+const cleanConfigs = () =>
+  onTestFinished(async () => {
+    await Promise.all([rm(configFile, { force: true }), rm(canonicalFile, { force: true })])
+  })
+async function store(path: string, value: unknown) {
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, typeof value === 'string' ? value : JSON.stringify(value))
+}
 const configDefaults = 3
 const configuredRoleCount = 9
 const panelSize = 4
@@ -106,14 +124,14 @@ const unknownScope: Record<string, Run> = {
 }
 
 test('model configuration validates available models and saves only after confirmation', async () => {
-  onTestFinished(() => rm(configFile, { force: true }))
+  cleanConfigs()
   const h = host({ confirm: false })
   const args = JSON.stringify({
     budget: 'small',
     roles: { 'arena cross-judge pool': ['google/gemini'] }
   })
   await h.cmd('setup-pstack', args)
-  await expect(() => readFile(configFile)).rejects.toThrow()
+  await expect(() => readFile(canonicalFile)).rejects.toThrow()
   const yes = host({ confirm: true, extensionProviders: ['openai'] })
   await yes.cmd('setup-pstack', args)
   const config = await savedConfig()
@@ -128,20 +146,31 @@ test('model configuration validates available models and saves only after confir
 })
 
 test('interactive setup saves the selected budget and panel without changing the parent model', async () => {
-  onTestFinished(() => rm(configFile, { force: true }))
+  cleanConfigs()
   const h = host({ confirm: true, extensionProviders: ['openai'] })
-  let panelSeats = 0
+  const picks = ['anthropic/claude', 'google/gemini', 'Done']
+  const budgetOptions: string[] = []
   h.ctx.ui.select = async (label, choices) => {
-    if (label === 'Reasoning budget') return choices[1]
+    if (label === 'Reasoning budget') {
+      budgetOptions.push(...choices)
+      return choices[1]
+    }
     if (choices.includes('Keep current')) {
-      return label.startsWith('arena runners:') ? 'Choose model(s)' : 'Keep current'
+      return label.startsWith('swarm workers:') ? 'Choose model(s)' : 'Keep current'
     }
     expect(!choices.includes('openai/gpt'), 'no loaded extension lists this model').toBeTruthy()
-    return ['anthropic/claude', 'google/gemini', 'Done'][panelSeats++]
+    if (label.startsWith('swarm workers')) return 'anthropic/claude'
+    return label.startsWith('arena runners') ? picks.shift() : 'inherit-parent'
   }
   await h.cmd('setup-pstack')
   const config = await savedConfig()
+  expect(budgetOptions).toStrictEqual([
+    'large — xhigh reasoning',
+    'medium — high reasoning',
+    'small — medium reasoning'
+  ])
   expect(config.budget).toBe('medium')
+  expect(config.roles['swarm workers']).toStrictEqual(['anthropic/claude'])
   expect(config.roles['arena runners']).toStrictEqual(['anthropic/claude', 'google/gemini'])
   expect(h.ctx.model).toMatchObject({ provider: 'anthropic', id: 'claude' })
 })
@@ -346,6 +375,11 @@ test('roles, budget, alias and cross-vendor judge validation', () => {
   expect(crossJudge(cfg, a, new Set([a, b, c]))).toBe(b)
   expect(vendor('openrouter/anthropic/claude-sonnet')).toBe('anthropic')
   expect(vendor('openrouter/openai/gpt-5')).toBe('openai')
+  const unknown = 'relay/opaque-model-id'
+  expect(vendor(unknown)).toBeUndefined()
+  expect(crossJudge(cfg, unknown, new Set([a, b, c, unknown]))).toBeUndefined()
+  const withUnknown = { ...cfg, roles: { ...cfg.roles, 'arena cross-judge pool': [unknown, b] } }
+  expect(crossJudge(withUnknown, a, new Set([unknown, b]))).toBe(b)
   expect(effort('feature, refactoring', 'large')).toBe('xhigh')
   expect(effort('feature, refactoring', 'medium')).toBe('high')
   expect(effort('feature, refactoring', 'small')).toBe('medium')
@@ -399,7 +433,7 @@ test('the file shape setup-pstack shows is one pstack_delegate accepts', async (
 })
 
 test('setup offers each verification skill the project lacks, then starts the one accepted', async () => {
-  onTestFinished(() => rm(configFile, { force: true }))
+  cleanConfigs()
   const asked: string[] = []
   const h = host({
     confirm: (title) => {
@@ -413,5 +447,333 @@ test('setup offers each verification skill the project lacks, then starts the on
   expect(asked.slice(1)).toStrictEqual([
     'Want a project-local verification skill, so agents can drive the app the way a user does and prove changes work?'
   ])
-  expect(h.messages.at(-1) ?? '').toMatch(/^Execute the Pi-native workflow create-verification-skill/)
+  expect(h.messages.at(-1)).toBe('/skill:create-verification-skill')
+})
+
+const allInherit = () =>
+  Object.fromEntries(roles.map((r) => [r, r === 'arena cross-judge pool' ? [] : ['inherit-parent']]))
+const chosenRoles = (overrides: Record<string, unknown> = {}) => ({
+  ...Object.fromEntries(
+    roles.map((r) => [r, r === 'arena cross-judge pool' ? ['google/gemini'] : ['anthropic/claude']])
+  ),
+  ...overrides
+})
+const withModels = (h: ReturnType<typeof host>, ...ids: [provider: string, id: string][]) => {
+  h.ctx.modelRegistry.getAvailable = () => ids.map(([provider, id]) => model(provider, id))
+}
+const upstreamModels: [string, string][] = [
+  ['anthropic', 'claude-opus-5-5'],
+  ['anthropic', 'claude-fable-5-2'],
+  ['google', 'gemini-4-neon']
+]
+const Shown = Type.Object({
+  source: Type.String(),
+  path: Type.String(),
+  notes: Type.Array(Type.String()),
+  unresolved: Type.Array(Type.String()),
+  config: Type.Object({ budget: Type.String(), roles: Type.Record(Type.String(), Type.Array(Type.String())) })
+})
+const shownJson = (h: ReturnType<typeof host>) => checkedPayload(Shown, JSON.parse(h.notifications.at(-1) ?? 'null'))
+const keepAll =
+  (budget = 0) =>
+  async (label: string, choices: string[]) =>
+    label === 'Reasoning budget' ? choices[budget] : 'Keep current'
+
+test('upstream role defaults stay exactly as the translation contract lists them', () => {
+  const opusXhigh = ['claude-opus-5-5-xhigh-fast', 'xhigh']
+  const opusHigh = ['claude-opus-5-5-high-fast', 'high']
+  const fable = ['claude-fable-5-2-high', 'high']
+  const neon = ['gemini-4-neon-xhigh', 'xhigh']
+  const expected: Record<Role, string[][]> = {
+    'feature, refactoring': [opusXhigh],
+    'bug-fix': [opusXhigh],
+    'perf-issue': [opusXhigh],
+    hillclimb: [opusXhigh],
+    'judgment and prose': [opusXhigh],
+    'arena runners': [fable, opusHigh, neon],
+    'arena cross-judge pool': [opusHigh, neon],
+    'swarm workers': [opusHigh],
+    'interrogate reviewers': [fable, opusHigh, neon]
+  }
+  for (const role of roles) {
+    const seats = upstreamReferences[role]
+    expect(seats.map(({ slug, thinking }) => [slug, thinking])).toStrictEqual(expected[role])
+    for (const { slug, thinking } of seats) expect(effort(role, 'large', slug)).toBe(thinking)
+  }
+})
+
+test('a same-family alternative must be at or below the target and never above it', () => {
+  expect(resolveDefault('claude-opus-5-5', ['a/claude-opus-6-0'])).toBe(undefined)
+  expect(resolveDefault('claude-opus-5-5', ['a/claude-opus-6-0', 'a/claude-opus-4-8', 'a/claude-sonnet-5-5'])).toBe(
+    'a/claude-opus-4-8'
+  )
+  expect(resolveDefault('claude-opus-5-5', ['a/claude-opus-5-5-20260101'])).toBe('a/claude-opus-5-5-20260101')
+  expect(resolveDefault('claude-opus-5-5', ['a/claude-opus-4-8', 'b/claude-opus-5-5'])).toBe('b/claude-opus-5-5')
+  expect(resolveDefault('gemini-4-neon', ['g/gemini-5-ultra', 'g/gemini-3-pro'])).toBe('g/gemini-3-pro')
+  expect(resolveDefault('claude-fable-5-2', ['a/claude-opus-4-8'])).toBe(undefined)
+})
+
+test('setup saves to the canonical pstack file and leaves the legacy file in place', async () => {
+  cleanConfigs()
+  const legacy = JSON.stringify({ defaults: 3, budget: 'small', roles: chosenRoles() })
+  await store(configFile, legacy)
+  const h = host({ confirm: true })
+  await h.cmd('setup-pstack', JSON.stringify({ budget: 'medium' }))
+  const saved = await savedConfig()
+  expect(saved.budget).toBe('medium')
+  expect(saved.roles['bug-fix']).toStrictEqual(['anthropic/claude'])
+  expect(await readFile(configFile, 'utf8')).toBe(legacy)
+  expect(h.notifications).toContain(`Saved ${canonicalFile}. Parent model unchanged.`)
+})
+
+test('the legacy file is read while the canonical file is absent, and the canonical file wins once it exists', async () => {
+  cleanConfigs()
+  await store(configFile, { defaults: 3, budget: 'small', roles: chosenRoles({ 'bug-fix': ['google/gemini'] }) })
+  const h = host()
+  await h.cmd('setup-pstack', 'show')
+  const legacy = shownJson(h)
+  expect(legacy.source).toBe('legacy')
+  expect(legacy.path).toBe(canonicalFile)
+  expect(legacy.config.budget).toBe('small')
+  expect(legacy.config.roles['bug-fix']).toStrictEqual(['google/gemini'])
+  expect(legacy.notes.join('\n')).toContain(configFile)
+
+  await store(canonicalFile, { defaults: 3, budget: 'medium', roles: chosenRoles() })
+  await h.cmd('setup-pstack', 'show')
+  const canonical = shownJson(h)
+  expect(canonical.source).toBe('canonical')
+  expect(canonical.config.budget).toBe('medium')
+  expect(canonical.config.roles['bug-fix']).toStrictEqual(['anthropic/claude'])
+})
+
+const broken: Record<string, [content: unknown, message: RegExp]> = {
+  'is not JSON': ['{', /Invalid JSON/],
+  'names a role pstack does not know': [
+    { defaults: 3, budget: 'large', roles: chosenRoles({ 'mystery role': ['anthropic/claude'] }) },
+    /Unknown role mystery role/
+  ],
+  'has a budget outside the ladder': [
+    { defaults: 3, budget: 'unlimited', roles: chosenRoles() },
+    /Invalid model configuration/
+  ],
+  'leaves a role empty': [{ defaults: 3, budget: 'large', roles: chosenRoles({ hillclimb: [] }) }, /Invalid selection/],
+  'puts an alias in the judge pool': [
+    { defaults: 3, budget: 'large', roles: chosenRoles({ 'arena cross-judge pool': ['auto'] }) },
+    /Judge pool requires explicit models/
+  ],
+  'holds a non-string entry in an old file': [
+    { budget: 'large', roles: chosenRoles({ hillclimb: [null] }) },
+    /Invalid selection for hillclimb/
+  ],
+  'is not an object': [[], /Invalid model configuration/]
+}
+for (const [problem, [content, message]] of Object.entries(broken))
+  test(`an invalid canonical file that ${problem} stops setup and delegation before any save or worker`, async () => {
+    cleanConfigs()
+    await store(canonicalFile, content)
+    await store(configFile, { defaults: 3, budget: 'large', roles: chosenRoles() })
+    const before = await readFile(canonicalFile, 'utf8')
+    const h = host({ confirm: true })
+    const failure = expect(() => h.cmd('setup-pstack', 'show')).rejects
+    await failure.toThrow(message)
+    await expect(() => h.cmd('setup-pstack', 'show')).rejects.toThrow(canonicalFile)
+    await expect(() => h.cmd('setup-pstack', JSON.stringify({ budget: 'small' }))).rejects.toThrow(message)
+    await expect(() => h.call('pstack_delegate', swarm)).rejects.toThrow(canonicalFile)
+    expect(await readFile(canonicalFile, 'utf8')).toBe(before)
+    expect(h.executions).toStrictEqual([])
+  })
+
+test('a legacy file that is not a recognized shape also fails closed instead of falling back to defaults', async () => {
+  cleanConfigs()
+  await store(configFile, { defaults: 2, budget: 'large', roles: chosenRoles({ 'bug-fix': { model: 'x' } }) })
+  const h = host({ confirm: true })
+  await expect(() => h.cmd('setup-pstack', 'show')).rejects.toThrow(/Invalid selection for bug-fix/)
+  await expect(() => h.call('pstack_delegate', swarm)).rejects.toThrow(configFile)
+})
+
+test('an old all-inherit-parent file migrates its defaults interactively and keeps the legacy file', async () => {
+  cleanConfigs()
+  const legacy = JSON.stringify({ defaults: 3, budget: 'large', roles: allInherit() })
+  await store(configFile, legacy)
+  const confirmations: string[] = []
+  const h = host({
+    confirm: (title, message) => {
+      confirmations.push(title, message)
+      return true
+    }
+  })
+  withModels(h, ...upstreamModels)
+  h.ctx.ui.select = keepAll(1)
+  await h.cmd('setup-pstack')
+  const saved = await savedConfig()
+  expect(saved.budget).toBe('medium')
+  expect(saved.roles['feature, refactoring']).toStrictEqual(['anthropic/claude-opus-5-5'])
+  expect(saved.roles['arena runners']).toStrictEqual([
+    'anthropic/claude-fable-5-2',
+    'anthropic/claude-opus-5-5',
+    'google/gemini-4-neon'
+  ])
+  expect(saved.roles['arena cross-judge pool']).toStrictEqual(['anthropic/claude-opus-5-5', 'google/gemini-4-neon'])
+  expect(await readFile(configFile, 'utf8')).toBe(legacy)
+  expect(h.notifications.join('\n')).toMatch(/swarm workers: an earlier version wrote this as an old default/)
+  const shown = confirmations.join('\n')
+  expect(shown).toContain('feature, refactoring: anthropic/claude-opus-5-5 (high)')
+  expect(shown).toContain('swarm workers: anthropic/claude-opus-5-5 (medium)')
+  expect(shown).toContain('google/gemini-4-neon (high)')
+})
+
+test('migrating an older file replaces only recognized old defaults and keeps every valid custom choice', async () => {
+  cleanConfigs()
+  await store(configFile, {
+    budget: 'unlimited',
+    roles: {
+      ...chosenRoles({
+        'bug-fix': 'google/gemini',
+        'swarm workers': ['openai/gpt', 'google/gemini'],
+        'arena cross-judge pool': ['auto', 'google/gemini'],
+        'arena runners': ['anthropic/claude', 'auto'],
+        hillclimb: ['inherit-parent']
+      }),
+      'hardest tasks': ['anthropic/claude']
+    }
+  })
+  const h = host({ confirm: true })
+  h.ctx.ui.select = keepAll()
+  await h.cmd('setup-pstack')
+  const saved = await savedConfig()
+  expect(saved.defaults).toBe(configDefaults)
+  expect(saved.budget).toBe('large')
+  expect(Object.keys(saved.roles).toSorted()).toStrictEqual([...roles].toSorted())
+  expect(saved.roles['bug-fix']).toStrictEqual(['google/gemini'])
+  expect(saved.roles['swarm workers']).toStrictEqual(['openai/gpt'])
+  expect(saved.roles['arena cross-judge pool']).toStrictEqual(['google/gemini'])
+  expect(saved.roles['arena runners']).toStrictEqual(['anthropic/claude', 'auto'])
+  expect(saved.roles.hillclimb).toStrictEqual(['inherit-parent'])
+  const notes = h.notifications.join('\n')
+  expect(notes).toMatch(/budget: unlimited.*becomes large/)
+  expect(notes).toMatch(/hardest tasks: retired role dropped/)
+})
+
+test('a canonical file with a custom choice is kept as it is, with no migration notes', () => {
+  const stored = { defaults: 3, budget: 'medium', roles: chosenRoles({ hillclimb: ['inherit-parent'] }) }
+  const loaded = migrateConfig(stored, ['anthropic/claude', 'google/gemini'])
+  expect(loaded.notes).toStrictEqual([])
+  expect(loaded.unresolved).toStrictEqual([])
+  expect(loaded.config).toStrictEqual(stored)
+})
+
+test("migration applies upstream's old Gemini, judge-pool and Grok default rules", () => {
+  const available = ['a/claude-opus-5-5', 'a/claude-fable-5-2', 'g/gemini-4-neon', 'x/grok-4']
+  const fillers = chosenRoles()
+  const gemini = migrateConfig(
+    {
+      defaults: 3,
+      budget: 'large',
+      roles: {
+        ...fillers,
+        'arena runners': ['a/claude-opus-5-5', 'g/gemini-4-pro'],
+        'interrogate reviewers': ['g/gemini-4-neon-high', 'g/gemini-4-neon'],
+        'swarm workers': ['g/gemini-4-pro']
+      }
+    },
+    available
+  )
+  expect(gemini.config.roles['arena runners']).toStrictEqual(['a/claude-opus-5-5', 'g/gemini-4-neon'])
+  expect(gemini.config.roles['interrogate reviewers']).toStrictEqual(['g/gemini-4-neon', 'g/gemini-4-neon'])
+  expect(gemini.config.roles['swarm workers']).toStrictEqual(['g/gemini-4-pro'])
+
+  const pool = migrateConfig(
+    {
+      defaults: 2,
+      budget: 'large',
+      roles: { ...fillers, 'arena cross-judge pool': ['g/gemini-4-neon', 'a/claude-fable-5-2', 'a/claude-opus-5-5'] }
+    },
+    available
+  )
+  expect(pool.config.roles['arena cross-judge pool']).toStrictEqual(['a/claude-opus-5-5', 'g/gemini-4-neon'])
+
+  const grok = migrateConfig(
+    {
+      budget: 'large',
+      roles: {
+        ...fillers,
+        'bug-fix': ['x/grok-4'],
+        'arena runners': ['a/claude-opus-5-5', 'x/grok-4'],
+        'interrogate reviewers': ['g/gemini-4-neon', 'x/grok-4', 'a/claude-fable-5-2']
+      }
+    },
+    available
+  )
+  expect(grok.config.roles['bug-fix']).toStrictEqual(['a/claude-opus-5-5'])
+  expect(grok.config.roles['arena runners']).toStrictEqual([
+    'a/claude-fable-5-2',
+    'a/claude-opus-5-5',
+    'g/gemini-4-neon'
+  ])
+  expect(grok.config.roles['interrogate reviewers']).toStrictEqual([
+    'g/gemini-4-neon',
+    'a/claude-opus-5-5',
+    'a/claude-fable-5-2'
+  ])
+  const kept = migrateConfig(
+    { defaults: 2, budget: 'large', roles: chosenRoles({ 'bug-fix': ['x/grok-4'] }) },
+    available
+  )
+  expect(kept.config.roles['bug-fix']).toStrictEqual(['x/grok-4'])
+})
+
+test('roles without a confirmed model must be selected, and explicit inherit-parent is accepted', async () => {
+  cleanConfigs()
+  const h = host({ confirm: true })
+  const prompts: string[] = []
+  const runnerAnswers = ['Done', 'inherit-parent', 'anthropic/claude', 'Done']
+  const reviewerAnswers = ['google/gemini', 'Done']
+  const answers: Record<string, string[]> = {
+    'arena runners': [...runnerAnswers],
+    'interrogate reviewers': [...reviewerAnswers]
+  }
+  h.ctx.ui.select = async (label, choices) => {
+    if (label === 'Reasoning budget') return choices[0]
+    if (choices.includes('Keep current')) return 'Keep current'
+    prompts.push(label)
+    expect(choices).toContain('inherit-parent')
+    return answers[label.split(' (needs')[0] ?? '']?.shift()
+  }
+  await h.cmd('setup-pstack')
+  const asked = (role: string) => prompts.filter((label) => label.startsWith(`${role} (needs a model)`)).length
+  expect(asked('arena runners')).toBe(runnerAnswers.length)
+  expect(asked('interrogate reviewers')).toBe(reviewerAnswers.length)
+  const saved = await savedConfig()
+  expect(saved.roles['arena runners']).toStrictEqual(['inherit-parent', 'anthropic/claude'])
+  expect(saved.roles['interrogate reviewers']).toStrictEqual(['google/gemini'])
+  expect(saved.roles['bug-fix']).toStrictEqual(['anthropic/claude'])
+})
+
+test('leaving a role that needs a model unanswered saves nothing', async () => {
+  cleanConfigs()
+  const h = host({ confirm: true })
+  h.ctx.ui.select = async (label, choices) => {
+    if (label === 'Reasoning budget' || choices.includes('Keep current')) return choices[0]
+    return undefined
+  }
+  await h.cmd('setup-pstack')
+  await expect(() => readFile(canonicalFile)).rejects.toThrow()
+  expect(h.notifications.join('\n')).not.toMatch(/^Saved/m)
+})
+
+test('show lists the roles that need a model and a role whose saved model is no longer available', async () => {
+  cleanConfigs()
+  const h = host()
+  withModels(h, ['anthropic', 'claude-opus-6-0'], ['google', 'gemini-4-neon'])
+  await h.cmd('setup-pstack', 'show')
+  const fresh = shownJson(h)
+  expect(fresh.source).toBe('defaults')
+  expect(fresh.unresolved).toContain('feature, refactoring')
+  expect(fresh.config.roles['arena cross-judge pool']).toStrictEqual(['google/gemini-4-neon'])
+  expect(fresh.config.roles['bug-fix']).toStrictEqual(['inherit-parent'])
+  await store(canonicalFile, { defaults: 3, budget: 'large', roles: chosenRoles({ 'bug-fix': ['openai/gone'] }) })
+  await h.cmd('setup-pstack', 'show')
+  const stale = shownJson(h)
+  expect(stale.unresolved).toContain('bug-fix')
+  expect(stale.config.roles['bug-fix']).toStrictEqual(['openai/gone'])
 })

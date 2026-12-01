@@ -2,9 +2,14 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import type { ExecOptions, ExecResult, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import {
+  type ExecOptions,
+  type ExecResult,
+  type ExtensionAPI,
+  type ExtensionContext,
+  getAgentDir
+} from '@earendil-works/pi-coding-agent'
 
-import { sendWorkflow } from './catalog-ui.ts'
 import {
   aliases,
   applyConfigPatch,
@@ -12,31 +17,59 @@ import {
   defaultConfig,
   effort,
   judgeRole,
+  type LoadedConfig,
+  migrateConfig,
   panelRoles,
   parseModelConfig,
   type Role,
   type RoleConfig,
+  resolveDefaults,
   roles,
   validateConfig
 } from './lib/models.ts'
-import { isRecord, parseJson } from './lib/validation.ts'
+import { errorMessage, isRecord, parseJson } from './lib/validation.ts'
 import { modelName, WORKER_MODEL_ENTRY } from './model-probe.ts'
-import { agentDir, atomicWrite, fail, hasErrorCode, type Notify, piBin, text } from './support.ts'
+import { atomicWrite, fail, hasErrorCode, type Notify, piBin, text } from './support.ts'
 
 export { modelName } from './model-probe.ts'
 
-const modelConfigPath = () => join(agentDir(), 'pstack-models.json')
+const canonicalConfigPath = () => join(getAgentDir(), 'pstack', 'models.json')
+const legacyConfigPath = () => join(getAgentDir(), 'pstack-models.json')
 /** A panel seat list is bounded by the delegate tool's model array limit. */
 const MAX_PANEL_SEATS = 8
-export async function readConfig(available: readonly string[], configPath = modelConfigPath()): Promise<RoleConfig> {
-  let source: string
-  try {
-    source = await readFile(configPath, 'utf8')
-  } catch (e) {
-    if (hasErrorCode(e, 'ENOENT')) return defaultConfig(available)
-    throw e
+
+type StoredConfig =
+  | { source: 'canonical' | 'legacy'; path: string; value: unknown }
+  | { source: 'defaults'; path?: undefined }
+
+async function readStored(): Promise<StoredConfig> {
+  for (const [source, path] of [
+    ['canonical', canonicalConfigPath()],
+    ['legacy', legacyConfigPath()]
+  ] as const) {
+    let content: string
+    try {
+      content = await readFile(path, 'utf8')
+    } catch (e) {
+      if (hasErrorCode(e, 'ENOENT')) continue
+      throw e
+    }
+    return { source, path, value: parseJson(content, `pstack model configuration ${path}`) }
   }
-  return parseModelConfig(parseJson(source, 'pstack model configuration'))
+  return { source: 'defaults' }
+}
+
+const rejected = (path: string, cause: unknown) =>
+  new Error(`${path}: ${errorMessage(cause)}. Fix it, or run /setup-pstack to migrate it.`, { cause })
+
+export async function readConfig(available: readonly string[]): Promise<RoleConfig> {
+  const stored = await readStored()
+  if (stored.source === 'defaults') return defaultConfig(available)
+  try {
+    return parseModelConfig(stored.value)
+  } catch (cause) {
+    throw rejected(stored.path, cause)
+  }
 }
 
 export const workerIsolation = [
@@ -47,7 +80,7 @@ export const workerIsolation = [
   '--no-themes',
   '--no-mcp'
 ]
-const modelsInScope = (ctx: ExtensionContext) =>
+export const modelsInScope = (ctx: ExtensionContext) =>
   ctx.scopedModels.length ? ctx.scopedModels.map((m) => m.model) : ctx.modelRegistry.getAvailable()
 const modelProbePath = fileURLToPath(new URL('./model-probe.ts', import.meta.url))
 const MODEL_PROBE_MAX_BYTES = 1_048_576
@@ -126,38 +159,54 @@ export function availableWorkerModels(ctx: ExtensionContext, extensions: Readonl
   return [...new Set(ids)].toSorted()
 }
 
-async function chooseRole(ctx: ExtensionContext, role: Role, available: string[]) {
+async function chooseRole(ctx: ExtensionContext, role: Role, available: string[], needsModel: boolean) {
   const panel = panelRoles.has(role)
   const options = [...(role === judgeRole ? [] : aliases), ...available, ...(panel ? ['Done'] : [])]
   const chosen: string[] = []
+  const label = `${role}${needsModel ? ' (needs a model)' : ''}`
   while (chosen.length < (panel ? MAX_PANEL_SEATS : 1)) {
-    const value = await ctx.ui.select(`${role}: ${chosen.join(', ') || '(none)'}`, options)
+    const value = await ctx.ui.select(`${label}: ${chosen.join(', ') || '(none)'}`, options)
     if (!value) return undefined
-    if (value === 'Done') break
+    if (value === 'Done') {
+      if (chosen.length || role === judgeRole) break
+      continue
+    }
     chosen.push(value)
   }
   return chosen
 }
 
-async function chooseConfig(ctx: ExtensionContext, config: RoleConfig, available: string[]) {
+async function chooseConfig(ctx: ExtensionContext, loaded: LoadedConfig, available: string[]) {
+  const { config, unresolved } = loaded
   const budget = await ctx.ui.select(
     'Reasoning budget',
-    budgets.map((b) => `${b} (${effort('feature, refactoring', b)})`)
+    budgets.map((b) => `${b} — ${effort('feature, refactoring', b)} reasoning`)
   )
   if (!budget) return undefined
   const selections = { ...config.roles }
   for (const role of roles) {
-    const action = await ctx.ui.select(`${role}: ${selections[role].join(', ') || '(empty)'}`, [
-      'Keep current',
-      'Choose model(s)'
-    ])
-    if (!action) return undefined
-    if (action === 'Keep current') continue
-    const chosen = await chooseRole(ctx, role, available)
+    const needsModel = unresolved.includes(role)
+    if (!needsModel) {
+      const action = await ctx.ui.select(`${role}: ${selections[role].join(', ') || '(empty)'}`, [
+        'Keep current',
+        'Choose model(s)'
+      ])
+      if (!action) return undefined
+      if (action === 'Keep current') continue
+    }
+    const chosen = await chooseRole(ctx, role, available, needsModel)
     if (!chosen) return undefined
     selections[role] = chosen
   }
   return { ...config, budget: budget.split(' ')[0], roles: selections }
+}
+
+function describeRoles(config: RoleConfig, notes: readonly string[]) {
+  const lines = roles.map((role) => {
+    const seats = config.roles[role].map((m) => (aliases.includes(m) ? m : `${m} (${effort(role, config.budget, m)})`))
+    return `${role}: ${seats.join(', ') || '(none)'}`
+  })
+  return [`budget: ${config.budget}`, ...lines, ...notes.map((note) => `Migrated ${note}`)].join('\n')
 }
 
 const verificationOffers = [
@@ -181,8 +230,21 @@ async function offerVerification(pi: ExtensionAPI, ctx: ExtensionContext) {
   const skills = listed.flat()
   for (const offer of verificationOffers) {
     if (skills.some((name) => offer.exists.test(name))) continue
-    if (await ctx.ui.confirm(offer.question, `I can generate one with /${offer.skill}.`))
-      await sendWorkflow(pi, offer.skill, '')
+    const command = `/skill:${offer.skill}`
+    if (await ctx.ui.confirm(offer.question, `Generate it with ${command}?`))
+      pi.sendUserMessage(command, { deliverAs: 'followUp', expandPromptTemplates: true })
+  }
+}
+
+async function loadForSetup(available: readonly string[]) {
+  const stored = await readStored()
+  if (stored.source === 'defaults') return { stored, loaded: { ...resolveDefaults(available), notes: [] } }
+  try {
+    const loaded = migrateConfig(stored.value, available)
+    if (stored.source === 'legacy') loaded.notes.unshift(`${stored.path} to ${canonicalConfigPath()}`)
+    return { stored, loaded }
+  } catch (cause) {
+    throw rejected(stored.path, cause)
   }
 }
 
@@ -196,21 +258,23 @@ export function registerModelSetup(pi: ExtensionAPI, notify: Notify) {
         parent && !available.includes(parent)
           ? `auto and inherit-parent resolve to ${parent}, which is unavailable to workers in this session. Select an available model explicitly.`
           : undefined
-      const configPath = modelConfigPath()
-      const current = await readConfig(available, configPath)
+      const configPath = canonicalConfigPath()
+      const { stored, loaded } = await loadForSetup(available)
       const input = args.trim()
       if (input === 'show' || (!input && !ctx.hasUI)) {
-        notify(ctx, text({ config: current, available, path: configPath, warning }))
+        const { config, unresolved, notes } = loaded
+        notify(ctx, text({ config, available, path: configPath, source: stored.source, unresolved, notes, warning }))
         return
       }
       if (!ctx.hasUI) fail('Use /setup-pstack interactively to confirm model configuration.')
       if (warning) notify(ctx, warning)
+      if (loaded.notes.length) notify(ctx, `Migrating the saved configuration:\n${loaded.notes.join('\n')}`)
       const chosen = input
-        ? applyConfigPatch(current, parseJson(input, 'setup arguments'))
-        : await chooseConfig(ctx, current, available)
+        ? applyConfigPatch(loaded.config, parseJson(input, 'setup arguments'))
+        : await chooseConfig(ctx, loaded, available)
       if (!chosen) return
       const config = validateConfig(chosen, available)
-      if (!(await ctx.ui.confirm('Save pstack role configuration?', text(config)))) return
+      if (!(await ctx.ui.confirm('Save pstack role configuration?', describeRoles(config, loaded.notes)))) return
       await atomicWrite(configPath, `${JSON.stringify(config, null, 2)}\n`)
       notify(ctx, `Saved ${configPath}. Parent model unchanged.`)
       await offerVerification(pi, ctx)

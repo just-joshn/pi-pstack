@@ -65,7 +65,11 @@ export async function atomicWrite(path: string, data: string) {
   }
 }
 export function tsvRow(values: unknown[]) {
-  return `${values.map((v) => String(v).replaceAll(/[\t\r\n]/g, ' ')).join('\t')}\n`
+  const cells = values.map((value) => {
+    const cell = String(value).replaceAll(/[\t\r\n]/g, ' ')
+    return /^[=+@-]/.test(cell.trimStart()) ? `'${cell}` : cell
+  })
+  return `${cells.join('\t')}\n`
 }
 export type Notify = (ctx: ExtensionContext, message: string) => void
 export const notifier =

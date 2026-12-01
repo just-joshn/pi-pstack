@@ -6,7 +6,7 @@ import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { expect, onTestFinished, test } from 'vitest'
 
 import { initTheme } from '@earendil-works/pi-coding-agent'
-import { srcDir } from '../../src/lib/catalog.ts'
+import { srcDir } from '../../src/lib/resources.ts'
 import { isRecord } from '../../src/lib/validation.ts'
 import type { WorkerUsage } from '../../src/lib/usage.ts'
 import type { WorkerDetail } from '../../src/worker-view.ts'
@@ -529,9 +529,14 @@ test('one Ctrl+C aborts the workers instead of quitting Pi, and queued work neve
     abort: () => controller.abort(),
     execute: async (bin, args, options) => {
       if (bin === 'git') return noRepository
-      started.push(args.at(-1)?.split('Assigned task: ')[1]?.split('\n')[0] ?? '')
       await writeFile(join(flag(args, '--session-dir') ?? '', 'session.jsonl'), '{}')
-      await new Promise((resolve) => options?.signal?.addEventListener('abort', resolve, { once: true }))
+      const stop = options?.signal
+      assert(stop, 'The worker must receive the cancellation signal')
+      const cancelled = stop.aborted
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => stop.addEventListener('abort', () => resolve(), { once: true }))
+      started.push(args.at(-1)?.split('Assigned task: ')[1]?.split('\n')[0] ?? '')
+      await cancelled
       return { code: 0, stdout: '', stderr: '' }
     }
   })
@@ -746,4 +751,12 @@ test('the registered renderer draws usage and a Markdown report for the final re
   expect(expanded).toContain('report')
   expect(expanded).toContain('.txt')
   expect(expanded).not.toContain('(Ctrl+O to expand)')
+  expect(h.entries).toContainEqual(
+    expect.objectContaining({
+      customType: 'pstack.worker',
+      data: expect.objectContaining({
+        workers: [expect.objectContaining({ model: expect.any(String), role: 'poteto-agent' })]
+      })
+    })
+  )
 })
