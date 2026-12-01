@@ -1,0 +1,155 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Coverage.lean",
+  "module": "Coverage",
+  "target": "p4NestedAnd",
+  "targetSpan": {
+    "line": 55,
+    "column": 0,
+    "endLine": 57,
+    "endColumn": 30
+  },
+  "axioms": [],
+  "decls": [
+    {
+      "name": "p4NestedAnd",
+      "userName": "p4NestedAnd",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Coverage",
+      "line": 55,
+      "statement": "True ∧ Inner",
+      "group": ["p4NestedAnd"],
+      "uses": ["And", "Inner", "True", "And.intro", "Inner.mk", "True.intro"],
+      "sorries": []
+    },
+    {
+      "name": "Inner",
+      "userName": "Inner",
+      "kind": "inductive",
+      "visible": false,
+      "isUserDef": true,
+      "module": "Coverage",
+      "line": 50,
+      "statement": "",
+      "group": ["Inner"],
+      "uses": ["Inner.mk"],
+      "sorries": []
+    },
+    {
+      "name": "Inner.mk",
+      "userName": "Inner.mk",
+      "kind": "constructor",
+      "visible": false,
+      "isUserDef": false,
+      "module": "Coverage",
+      "line": 50,
+      "statement": "",
+      "group": ["Inner.mk"],
+      "uses": ["Inner", "True", "autoParam", "Inner.q._autoParam"],
+      "sorries": []
+    },
+    {
+      "name": "Inner.q._autoParam",
+      "userName": "Inner.q._autoParam",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "Coverage",
+      "statement": "",
+      "group": ["Inner.q._autoParam"],
+      "uses": [
+        "Array.empty",
+        "Array.push",
+        "Lean.Syntax",
+        "Lean.mkAtom",
+        "Lean.Name.mkStr1",
+        "Lean.Name.mkStr4",
+        "Lean.SourceInfo.none",
+        "Lean.Syntax.node"
+      ],
+      "sorries": []
+    }
+  ],
+  "outside": [],
+  "script": {
+    "bodyText": "where\n  left := by trivial\n  right := { p := by trivial }",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      },
+      {
+        "goal": 1,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "True",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 1,
+        "hyps": [],
+        "target": "True",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.tacticTrivial",
+        "text": "trivial",
+        "span": {
+          "line": 56,
+          "column": 13,
+          "endLine": 56,
+          "endColumn": 20
+        },
+        "names": []
+      },
+      {
+        "id": 1,
+        "kind": "Lean.Parser.Tactic.tacticTrivial",
+        "text": "trivial",
+        "span": {
+          "line": 57,
+          "column": 21,
+          "endLine": 57,
+          "endColumn": 28
+        },
+        "names": []
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      },
+      {
+        "step": 1,
+        "before": [1],
+        "after": [],
+        "assigned": [1],
+        "declared": [],
+        "reach": [[1, []]],
+        "children": []
+      }
+    ],
+    "partial": true
+  },
+  "messages": []
+}

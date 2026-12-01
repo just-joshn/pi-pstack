@@ -1,0 +1,38 @@
+---
+title: "p5Mix - lemmas"
+---
+flowchart TD
+  n0("p5Mix")
+  n1{{"p5Ax<br/>Custom axiom"}}
+  n2["p5MidAx"]
+  n3["p5MidNat"]
+  n4["p5NatLeaf"]
+  n5{{"native_decide check<br/>Unchecked native code"}}
+  n0 ==> n2
+  n0 ==> n3
+  n2 ==> n1
+  n3 ==> n4
+  n4 ==> n5
+  subgraph lg ["Legend"]
+    lg0["Theorem"]
+    lg1["Unchecked native code"]
+    lg2["Custom axiom"]
+    lg3["Depends on custom axiom / native_decide"]
+    lg4["Arrows mean uses"]
+  end
+  classDef target fill:#e8f2ff,stroke:#1680f3,stroke-width:2.5px,color:#0d4ea6
+  classDef axiom fill:#fff3e6,stroke:#e8730c,stroke-width:2.5px,color:#b85a06
+  classDef native fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  classDef doubtPath stroke:#e72e3b,stroke-width:2.5px
+  classDef note fill:#fafafa,stroke:#d4d4d8,stroke-width:1px,color:#52525b
+  class n0 target
+  class n1 axiom
+  class n2 doubtPath
+  class n3 doubtPath
+  class n4 doubtPath
+  class n5 native
+  class lg0 target
+  class lg1 native
+  class lg2 axiom
+  class lg3 doubtPath
+  class lg4 note

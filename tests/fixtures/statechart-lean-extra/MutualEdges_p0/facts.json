@@ -1,0 +1,178 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "MutualEdges.lean",
+  "module": "MutualEdges",
+  "target": "p0",
+  "targetSpan": {
+    "line": 47,
+    "column": 0,
+    "endLine": 54,
+    "endColumn": 18
+  },
+  "axioms": ["propext", "sorryAx"],
+  "decls": [
+    {
+      "name": "p0",
+      "userName": "p0",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "line": 47,
+      "statement": "∀ (n m : Nat), True",
+      "group": ["p0"],
+      "uses": ["Nat", "True", "p0.go"],
+      "sorries": []
+    },
+    {
+      "name": "p0.go",
+      "userName": "p0.go",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "line": 50,
+      "statement": "∀ (a b : Nat), True",
+      "group": ["p0.go"],
+      "uses": ["Nat", "True", "p0.go._unary"],
+      "sorries": []
+    },
+    {
+      "name": "p0.go._unary",
+      "userName": "p0.go._unary",
+      "kind": "theorem",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "statement": "",
+      "group": ["p0.go._unary"],
+      "uses": [
+        "InvImage",
+        "Nat",
+        "True",
+        "Unit",
+        "id",
+        "instAddNat",
+        "instHAdd",
+        "instLTNat",
+        "instOfNatNat",
+        "of_eq_true",
+        "sorryAx",
+        "HAdd.hAdd",
+        "LT.lt",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "c1.match_1",
+        "Nat.lt_add_one._simp_1",
+        "WellFounded.Nat.fix"
+      ],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 52,
+            "column": 14
+          },
+          "in": "p0.go"
+        }
+      ]
+    },
+    {
+      "name": "c1.match_1",
+      "userName": "c1.match_1",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "statement": "",
+      "group": ["c1.match_1"],
+      "uses": ["Nat", "Unit", "instOfNatNat", "Nat.casesOn", "Nat.succ", "OfNat.ofNat", "Unit.unit"],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "of_eq_true",
+      "kind": "theorem",
+      "home": "Init.SimpLemmas",
+      "axioms": []
+    },
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    },
+    {
+      "name": "Nat.lt_add_one._simp_1",
+      "kind": "theorem",
+      "home": "Init.Data.Nat.Basic",
+      "axioms": ["propext"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= by\n  exact go n m\nwhere\n  go (a b : Nat) : True :=\n    match a with\n    | 0 => by sorry\n    | k + 1 => go k b\n  termination_by a",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [0, 1],
+        "target": "True",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "n",
+        "type": "Nat"
+      },
+      {
+        "name": "m",
+        "type": "Nat"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact go n m",
+        "span": {
+          "line": 48,
+          "column": 2,
+          "endLine": 48,
+          "endColumn": 14
+        },
+        "names": ["p0.go"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": [
+    {
+      "severity": "warning",
+      "at": {
+        "line": 50,
+        "column": 2
+      },
+      "text": "declaration uses `sorry`"
+    }
+  ]
+}

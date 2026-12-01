@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Badges.lean",
+  "module": "Badges",
+  "target": "shadow",
+  "targetSpan": {
+    "line": 24,
+    "column": 0,
+    "endLine": 24,
+    "endColumn": 52
+  },
+  "axioms": [],
+  "decls": [
+    {
+      "name": "shadow",
+      "userName": "shadow",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Badges",
+      "line": 24,
+      "statement": "5 = 5 → 5 = 5",
+      "group": ["shadow"],
+      "uses": ["Eq", "Nat", "instOfNatNat", "OfNat.ofNat"],
+      "sorries": []
+    }
+  ],
+  "outside": [],
+  "script": {
+    "bodyText": ":= by exact key",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [0],
+        "target": "5 = 5",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "key",
+        "type": "5 = 5"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact key",
+        "span": {
+          "line": 24,
+          "column": 43,
+          "endLine": 24,
+          "endColumn": 52
+        },
+        "names": []
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": []
+}

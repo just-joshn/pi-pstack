@@ -1,0 +1,145 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Badges.lean",
+  "module": "Badges",
+  "target": "useNat",
+  "targetSpan": {
+    "line": 59,
+    "column": 0,
+    "endLine": 59,
+    "endColumn": 45
+  },
+  "axioms": ["natLeaf._native.native_decide.ax_1"],
+  "decls": [
+    {
+      "name": "useNat",
+      "userName": "useNat",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Badges",
+      "line": 59,
+      "statement": "1 + 1 = 2",
+      "group": ["useNat"],
+      "uses": ["Eq", "Nat", "instAddNat", "instHAdd", "instOfNatNat", "midNat", "HAdd.hAdd", "OfNat.ofNat"],
+      "sorries": []
+    },
+    {
+      "name": "midNat",
+      "userName": "midNat",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Badges",
+      "line": 58,
+      "statement": "1 + 1 = 2",
+      "group": ["midNat"],
+      "uses": ["Eq", "Nat", "instAddNat", "instHAdd", "instOfNatNat", "natLeaf", "HAdd.hAdd", "OfNat.ofNat"],
+      "sorries": []
+    },
+    {
+      "name": "natLeaf",
+      "userName": "natLeaf",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Badges",
+      "line": 57,
+      "statement": "1 + 1 = 2",
+      "group": ["natLeaf"],
+      "uses": [
+        "Eq",
+        "Nat",
+        "instAddNat",
+        "instDecidableEqNat",
+        "instHAdd",
+        "instOfNatNat",
+        "of_decide_eq_true",
+        "HAdd.hAdd",
+        "OfNat.ofNat",
+        "natLeaf._native.native_decide.ax_1"
+      ],
+      "sorries": []
+    },
+    {
+      "name": "natLeaf._native.native_decide.ax_1",
+      "userName": "natLeaf._native.native_decide.ax_1",
+      "kind": "axiom",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Badges",
+      "line": 57,
+      "statement": "decide (1 + 1 = 2) = true",
+      "group": ["natLeaf._native.native_decide.ax_1"],
+      "uses": [
+        "Bool",
+        "Eq",
+        "Nat",
+        "instAddNat",
+        "instDecidableEqNat",
+        "instHAdd",
+        "instOfNatNat",
+        "Bool.true",
+        "Decidable.decide",
+        "HAdd.hAdd",
+        "OfNat.ofNat"
+      ],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "of_decide_eq_true",
+      "kind": "theorem",
+      "home": "Init.Prelude",
+      "axioms": []
+    }
+  ],
+  "script": {
+    "bodyText": ":= by exact midNat",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "1 + 1 = 2",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact midNat",
+        "span": {
+          "line": 59,
+          "column": 33,
+          "endLine": 59,
+          "endColumn": 45
+        },
+        "names": ["midNat"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": []
+}

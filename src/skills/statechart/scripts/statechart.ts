@@ -5,23 +5,27 @@ import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { killGroup } from './kill.ts'
+import { shortName } from './lean/ir.ts'
 import { messageOf } from './run.ts'
 
 export const USAGE = `Usage: statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
+       statechart FILE.lean THEOREM [--view FILE] [--tactics] [--out DIR]
 
-Checks SPEC.tla with TLC and draws its state graph as Mermaid. Above 500 states, the chart
-draws only the paths to the rules that break, and with no rule broken there is no chart.mmd.
-  --config FILE  TLC config. Default: SPEC.cfg beside the spec.
-  --view FILE    A module that exports state(vars) and, if you want, step(action, from, to),
-                 group(vars), colors, and title. state() returns a string for a flat chart, an
-                 array for parent states, or an object for regions. Default: each state's values.
-                 colors gives each group blue, orange, purple, yellow, teal, tan, or pink.
-  --out DIR      Where to write report.md, chart.mmd, tlc.out, and tlc-RULE.out for each
-                 property that breaks and each rule that breaks off the chart. The folder must
-                 be new or empty. Default: SPEC-chart.
-Exit code: TLC's own on the config as written: 0 when every rule holds, 1 when a rule breaks,
-and 2 when TLC stops with an error, a signal kills the check, or the command cannot run. 130 or
-143 when SIGINT or SIGTERM stops the check. Only exits 0 and 1 write output.`
+Checks SPEC.tla with TLC and draws its state graph as Mermaid, or elaborates FILE.lean and
+compiles THEOREM's lemma dependency graph and proof tree to Mermaid flowcharts.
+  --config FILE  TLC config (TLA+ only). Default: SPEC.cfg beside the spec.
+  --view FILE    A module supplying plain-English labels, titles, and grouping.
+                 TLA+ exports: state(vars), step(action, from, to), group(vars), colors, title.
+                 state() returns a string for a flat chart, an array for parent states, or an
+                 object for regions. colors gives each group blue, orange, purple, yellow,
+                 teal, tan, or pink.
+                 Lean exports: title, lemma(info), group(info), branch(info), caseLabel(tag, info).
+  --tactics      Show raw Lean tactic lines inside proof-tree boxes (Lean only).
+  --out DIR      Output folder (must be new or empty).
+                 TLA+ default: SPEC-chart. Lean default: <short-theorem>-proof beside FILE.lean.
+Exit code: 0 when every rule holds or the proof is clean, 1 when a rule breaks or the proof has
+an audit finding (sorry, error, open goal, native computation, or non-standard axiom), 2 on
+tool/check error, 130 or 143 on SIGINT or SIGTERM. Only exits 0 and 1 write output.`
 
 const EXIT_ERROR = 2
 const SIGNAL_EXIT_BASE = 128
@@ -30,12 +34,12 @@ export type Flags = {
   readonly config?: string
   readonly view?: string
   readonly out?: string
+  readonly tactics?: boolean
 }
 
-export type Command = {
-  readonly flags: Flags
-  readonly specFile: string
-}
+export type Command =
+  | { readonly mode: 'tla'; readonly flags: Flags; readonly specFile: string }
+  | { readonly mode: 'lean'; readonly flags: Flags; readonly leanFile: string; readonly theorem: string }
 
 export type Io = {
   readonly stdout: { write(chunk: string | Uint8Array): unknown }
@@ -44,13 +48,17 @@ export type Io = {
 
 const processIo: Io = { stdout: process.stdout, stderr: process.stderr }
 
+/** What the worker is asked to do, apart from where its output goes. */
+type Job =
+  | { readonly mode: 'tla'; readonly specFile: string; readonly configFile: string }
+  | { readonly mode: 'lean'; readonly leanFile: string; readonly theorem: string; readonly tactics: boolean }
+
 type Check = {
   readonly stage: string
   readonly done: string
   readonly dest: string
   readonly out: string
-  readonly specFile: string
-  readonly configFile: string
+  readonly job: Job
   readonly view: string | undefined
 }
 
@@ -63,11 +71,22 @@ export const parseCommand = (argv: readonly string[]): Command => {
     const { values: flags, positionals } = parseArgs({
       args: [...argv],
       allowPositionals: true,
-      options: { config: { type: 'string' }, view: { type: 'string' }, out: { type: 'string' } }
+      options: {
+        config: { type: 'string' },
+        view: { type: 'string' },
+        out: { type: 'string' },
+        tactics: { type: 'boolean' }
+      }
     })
-    const [specFile, extra] = positionals
-    if (specFile === undefined || extra !== undefined) throw new Error('Give one SPEC.tla.')
-    return { flags, specFile }
+    const [first, second, extra] = positionals
+    if (first?.endsWith('.lean')) {
+      if (flags.config !== undefined) throw new Error('--config applies only to TLA+ specs.')
+      if (second === undefined || extra !== undefined) throw new Error('Give FILE.lean and THEOREM.')
+      return { mode: 'lean', flags, leanFile: first, theorem: second }
+    }
+    if (flags.tactics === true) throw new Error('--tactics applies only to Lean files.')
+    if (first === undefined || second !== undefined) throw new Error('Give one SPEC.tla.')
+    return { mode: 'tla', flags, specFile: first }
   } catch (error) {
     throw new UsageError(messageOf(error))
   }
@@ -142,23 +161,20 @@ const resolveDestination = (out: string) => {
   return dest
 }
 
+const workerArgs = (check: Check): string[] => {
+  const view = check.view === undefined ? [] : [check.view]
+  const { job } = check
+  return job.mode === 'lean'
+    ? ['lean', check.stage, job.leanFile, job.theorem, job.tactics ? '1' : '0', ...view]
+    : ['tla', check.stage, job.specFile, job.configFile, ...view]
+}
+
 const spawnWorker = (check: Check, tmp: string) =>
-  spawn(
-    process.execPath,
-    [
-      ...runtimeFlags(),
-      path.join(import.meta.dirname, 'worker.ts'),
-      check.stage,
-      check.specFile,
-      check.configFile,
-      ...(check.view === undefined ? [] : [check.view])
-    ],
-    {
-      detached: true,
-      stdio: ['ignore', 'inherit', 'inherit'],
-      env: tempEnv(tmp)
-    }
-  )
+  spawn(process.execPath, [...runtimeFlags(), path.join(import.meta.dirname, 'worker.ts'), ...workerArgs(check)], {
+    detached: true,
+    stdio: ['ignore', 'inherit', 'inherit'],
+    env: tempEnv(tmp)
+  })
 
 const spawnJanitor = (check: Check, pid: number | undefined, tmp: string) =>
   spawn(
@@ -249,15 +265,34 @@ const run = async (check: Check, io: Io, stop: StopSignal): Promise<number> => {
   }
 }
 
+const sanitizeDirName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, '_')
+
+/** The worker job and default output folder for a command. Missing inputs fail before anything is staged. */
+const planJob = (command: Command): { job: Job; defaultOut: string } => {
+  if (command.mode === 'tla') {
+    const { specFile } = command
+    const configFile = command.flags.config ?? specFile.replace(/\.tla$/, '.cfg')
+    if (!fs.existsSync(configFile)) throw new Error(`Cannot find the TLC config ${configFile}. Pass --config FILE.`)
+    return { job: { mode: 'tla', specFile, configFile }, defaultOut: specFile.replace(/\.tla$/, '-chart') }
+  }
+  const { leanFile, theorem, flags } = command
+  // The replay seam reads recorded facts, so the Lean file itself need not exist then.
+  if (!process.env.STATECHART_LEAN_REPLAY && !fs.existsSync(leanFile))
+    throw new Error(`Cannot find Lean file ${leanFile}.`)
+  if (flags.view !== undefined && !fs.existsSync(flags.view))
+    throw new Error(`Cannot find the view file ${flags.view}.`)
+  return {
+    job: { mode: 'lean', leanFile, theorem, tactics: flags.tactics === true },
+    defaultOut: path.join(path.dirname(leanFile), `${sanitizeDirName(shortName(theorem))}-proof`)
+  }
+}
+
 const checkCommand = async (command: Command, io: Io, stop: StopSignal): Promise<number> => {
-  const { flags, specFile } = command
-  const configFile = flags.config ?? specFile.replace(/\.tla$/, '.cfg')
-  if (!fs.existsSync(configFile)) throw new Error(`Cannot find the TLC config ${configFile}. Pass --config FILE.`)
-  const out = flags.out ?? specFile.replace(/\.tla$/, '-chart')
+  const { job, defaultOut } = planJob(command)
+  const out = command.flags.out ?? defaultOut
   const dest = resolveDestination(out)
   const stage = fs.mkdtempSync(path.join(nearestExisting(path.dirname(dest)), `.${path.basename(dest)}.statechart-`))
-  const done = path.join(stage, 'done')
-  return run({ stage, done, dest, out, specFile, configFile, view: flags.view }, io, stop)
+  return run({ stage, done: path.join(stage, 'done'), dest, out, job, view: command.flags.view }, io, stop)
 }
 
 /**

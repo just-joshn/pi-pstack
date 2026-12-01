@@ -1,0 +1,272 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "MutualEdges.lean",
+  "module": "MutualEdges",
+  "target": "b1",
+  "targetSpan": {
+    "line": 35,
+    "column": 0,
+    "endLine": 37,
+    "endColumn": 37
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "b1",
+      "userName": "b1",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "line": 35,
+      "statement": "∀ (n : Nat), n = n ∧ True",
+      "group": ["b1", "b2", "b3"],
+      "uses": ["And", "Eq", "Nat", "True", "And.intro", "Nat.below", "Nat.brecOn", "b1._f", "b2._f", "b3._f"],
+      "sorries": []
+    },
+    {
+      "name": "b1._f",
+      "userName": "b1._f",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "statement": "",
+      "group": ["b1._f"],
+      "uses": [
+        "And",
+        "Eq",
+        "Nat",
+        "PProd",
+        "True",
+        "Unit",
+        "instAddNat",
+        "instHAdd",
+        "instOfNatNat",
+        "rfl",
+        "sorryAx",
+        "And.intro",
+        "And.right",
+        "HAdd.hAdd",
+        "Nat.below",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "c1.match_1"
+      ],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 36,
+            "column": 12
+          },
+          "in": "b1"
+        }
+      ]
+    },
+    {
+      "name": "b2._f",
+      "userName": "b2._f",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "statement": "",
+      "group": ["b2._f"],
+      "uses": [
+        "And",
+        "Eq",
+        "Nat",
+        "PProd",
+        "True",
+        "Unit",
+        "instAddNat",
+        "instHAdd",
+        "instOfNatNat",
+        "rfl",
+        "sorryAx",
+        "And.intro",
+        "And.right",
+        "HAdd.hAdd",
+        "Nat.below",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "c1.match_1"
+      ],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 39,
+            "column": 12
+          },
+          "in": "b2"
+        }
+      ]
+    },
+    {
+      "name": "b3._f",
+      "userName": "b3._f",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "statement": "",
+      "group": ["b3._f"],
+      "uses": [
+        "And",
+        "Eq",
+        "Nat",
+        "PProd",
+        "True",
+        "Unit",
+        "instAddNat",
+        "instHAdd",
+        "instOfNatNat",
+        "rfl",
+        "trivial",
+        "And.intro",
+        "And.right",
+        "HAdd.hAdd",
+        "Nat.below",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "c1.match_1"
+      ],
+      "sorries": []
+    },
+    {
+      "name": "c1.match_1",
+      "userName": "c1.match_1",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutualEdges",
+      "statement": "",
+      "group": ["c1.match_1"],
+      "uses": ["Nat", "Unit", "instOfNatNat", "Nat.casesOn", "Nat.succ", "OfNat.ofNat", "Unit.unit"],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    },
+    {
+      "name": "And.right",
+      "kind": "theorem",
+      "home": "Init.Prelude",
+      "axioms": []
+    },
+    {
+      "name": "trivial",
+      "kind": "theorem",
+      "home": "Init.Core",
+      "axioms": []
+    }
+  ],
+  "script": {
+    "bodyText": "| 0 => by sorry\n  | k + 1 => by exact ⟨rfl, (b2 k).2⟩",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      },
+      {
+        "goal": 1,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "0 = 0 ∧ True",
+        "final": "assigned",
+        "closedBy": "sorry"
+      },
+      {
+        "id": 1,
+        "hyps": [0],
+        "target": "k + 1 = k + 1 ∧ True",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "k",
+        "type": "Nat"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.tacticSorry",
+        "text": "sorry",
+        "span": {
+          "line": 36,
+          "column": 12,
+          "endLine": 36,
+          "endColumn": 17
+        },
+        "names": ["sorryAx"]
+      },
+      {
+        "id": 1,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact ⟨rfl, (b2 k).2⟩",
+        "span": {
+          "line": 37,
+          "column": 16,
+          "endLine": 37,
+          "endColumn": 37
+        },
+        "names": ["b2", "rfl", "And.intro", "And.right"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      },
+      {
+        "step": 1,
+        "before": [1],
+        "after": [],
+        "assigned": [1],
+        "declared": [],
+        "reach": [[1, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": [
+    {
+      "severity": "warning",
+      "at": {
+        "line": 35,
+        "column": 8
+      },
+      "text": "declaration uses `sorry`"
+    },
+    {
+      "severity": "warning",
+      "at": {
+        "line": 35,
+        "column": 8
+      },
+      "text": "declaration uses `sorry`"
+    }
+  ]
+}

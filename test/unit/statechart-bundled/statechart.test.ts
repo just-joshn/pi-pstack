@@ -78,7 +78,7 @@ const scriptWorker = (behaviour: (worker: FakeChild, stage: string) => void) => 
     }
     const worker = new FakeChild(WORKER_PID)
     workers.push(worker)
-    setTimeout(() => behaviour(worker, args[at + 1] ?? ''), 0)
+    setTimeout(() => behaviour(worker, args[at + 2] ?? ''), 0)
     return worker
   })
 }

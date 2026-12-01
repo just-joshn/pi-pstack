@@ -1,0 +1,206 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "MutSorry.lean",
+  "module": "MutSorry",
+  "target": "mS1",
+  "targetSpan": {
+    "line": 2,
+    "column": 2,
+    "endLine": 4,
+    "endColumn": 38
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "mS1",
+      "userName": "mS1",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "MutSorry",
+      "line": 2,
+      "statement": "∀ (n : Nat), n = n",
+      "group": ["mS1", "mS2"],
+      "uses": ["And", "Eq", "Nat", "And.intro", "Nat.below", "Nat.brecOn", "mS1._f", "mS2._f"],
+      "sorries": []
+    },
+    {
+      "name": "mS1._f",
+      "userName": "mS1._f",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutSorry",
+      "statement": "",
+      "group": ["mS1._f"],
+      "uses": [
+        "And",
+        "Eq",
+        "Nat",
+        "PProd",
+        "Unit",
+        "instAddNat",
+        "instHAdd",
+        "instOfNatNat",
+        "rfl",
+        "Eq.refl",
+        "HAdd.hAdd",
+        "Nat.below",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "mS1.match_1"
+      ],
+      "sorries": []
+    },
+    {
+      "name": "mS2._f",
+      "userName": "mS2._f",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutSorry",
+      "statement": "",
+      "group": ["mS2._f"],
+      "uses": [
+        "And",
+        "Eq",
+        "Nat",
+        "PProd",
+        "Unit",
+        "instAddNat",
+        "instHAdd",
+        "instOfNatNat",
+        "sorryAx",
+        "Eq.refl",
+        "HAdd.hAdd",
+        "Nat.below",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "mS1.match_1"
+      ],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 6,
+            "column": 14
+          },
+          "in": "mS2"
+        }
+      ]
+    },
+    {
+      "name": "mS1.match_1",
+      "userName": "mS1.match_1",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "MutSorry",
+      "statement": "",
+      "group": ["mS1.match_1"],
+      "uses": ["Nat", "Unit", "instOfNatNat", "Nat.casesOn", "Nat.succ", "OfNat.ofNat", "Unit.unit"],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    }
+  ],
+  "script": {
+    "bodyText": "| 0 => rfl\n    | k + 1 => by have _ := mS2 k; rfl",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [0],
+        "target": "k + 1 = k + 1",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 1,
+        "hyps": [0, 1],
+        "target": "k + 1 = k + 1",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "k",
+        "type": "Nat"
+      },
+      {
+        "name": "x✝",
+        "type": "k = k"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.tacticHave__",
+        "text": "have _ := mS2 k",
+        "span": {
+          "line": 4,
+          "column": 18,
+          "endLine": 4,
+          "endColumn": 33
+        },
+        "names": ["mS2"]
+      },
+      {
+        "id": 1,
+        "kind": "Lean.Parser.Tactic.tacticRfl",
+        "text": "rfl",
+        "span": {
+          "line": 4,
+          "column": 35,
+          "endLine": 4,
+          "endColumn": 38
+        },
+        "names": []
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [1],
+        "assigned": [0],
+        "declared": [1],
+        "reach": [[0, [1]]],
+        "children": []
+      },
+      {
+        "step": 1,
+        "before": [1],
+        "after": [],
+        "assigned": [1],
+        "declared": [],
+        "reach": [[1, []]],
+        "children": []
+      }
+    ],
+    "partial": true
+  },
+  "messages": [
+    {
+      "severity": "warning",
+      "at": {
+        "line": 2,
+        "column": 10
+      },
+      "text": "declaration uses `sorry`"
+    }
+  ]
+}

@@ -1,0 +1,203 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Badges.lean",
+  "module": "Badges",
+  "target": "s2",
+  "targetSpan": {
+    "line": 13,
+    "column": 8,
+    "endLine": 20,
+    "endColumn": 11
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "s2",
+      "userName": "s2",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Badges",
+      "line": 17,
+      "statement": "∀ (n : Nat), False ∧ True",
+      "group": ["s1", "s2"],
+      "uses": ["And", "False", "Nat", "True", "sorryAx"],
+      "sorries": [
+        {
+          "synthetic": true
+        }
+      ]
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= by\n  constructor\n  · exact (s1 (n + 1)).1\n  · trivial",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [0],
+        "target": "False ∧ True",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 1,
+        "tag": "left",
+        "hyps": [0],
+        "target": "False",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 2,
+        "tag": "right",
+        "hyps": [0],
+        "target": "True",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "n",
+        "type": "Nat"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.constructor",
+        "text": "constructor",
+        "span": {
+          "line": 18,
+          "column": 2,
+          "endLine": 18,
+          "endColumn": 13
+        },
+        "names": []
+      },
+      {
+        "id": 1,
+        "kind": "Lean.cdot",
+        "text": "· exact (s1 (n + 1)).1",
+        "span": {
+          "line": 19,
+          "column": 2,
+          "endLine": 19,
+          "endColumn": 24
+        },
+        "names": []
+      },
+      {
+        "id": 2,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact (s1 (n + 1)).1",
+        "span": {
+          "line": 19,
+          "column": 4,
+          "endLine": 19,
+          "endColumn": 24
+        },
+        "names": ["s1", "And.left", "HAdd.hAdd", "OfNat.ofNat"]
+      },
+      {
+        "id": 3,
+        "kind": "Lean.cdot",
+        "text": "· trivial",
+        "span": {
+          "line": 20,
+          "column": 2,
+          "endLine": 20,
+          "endColumn": 11
+        },
+        "names": []
+      },
+      {
+        "id": 4,
+        "kind": "Lean.Parser.Tactic.tacticTrivial",
+        "text": "trivial",
+        "span": {
+          "line": 20,
+          "column": 4,
+          "endLine": 20,
+          "endColumn": 11
+        },
+        "names": []
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [1, 2],
+        "assigned": [0],
+        "declared": [1, 2],
+        "reach": [[0, [1, 2]]],
+        "children": []
+      },
+      {
+        "step": 1,
+        "before": [1, 2],
+        "after": [2],
+        "assigned": [1],
+        "declared": [],
+        "reach": [[1, []]],
+        "children": [
+          {
+            "step": 2,
+            "before": [1],
+            "after": [],
+            "assigned": [1],
+            "declared": [],
+            "reach": [[1, []]],
+            "children": []
+          }
+        ]
+      },
+      {
+        "step": 3,
+        "before": [2],
+        "after": [],
+        "assigned": [2],
+        "declared": [],
+        "reach": [[2, []]],
+        "children": [
+          {
+            "step": 4,
+            "before": [2],
+            "after": [],
+            "assigned": [2],
+            "declared": [],
+            "reach": [[2, []]],
+            "children": []
+          }
+        ]
+      }
+    ],
+    "partial": false
+  },
+  "messages": [
+    {
+      "severity": "error",
+      "at": {
+        "line": 13,
+        "column": 8
+      },
+      "text": "fail to show termination for\n  s1\n  s2\nwith errors\nfailed to infer structural recursion:\nCannot use parameters n of s1 and n of s2:\n  failed to eliminate recursive application\n    s2 (n + 1)\n\n\nCould not find a decreasing measure.\nThe basic measures relate at each recursive call as follows:\n(<, ≤, =: relation proved, ? all proofs failed, _: no proof attempted)\nCall from s1 to s2 at 15:11-21:\n  n\nn ?\nCall from s2 to s1 at 19:11-21:\n  n\nn _\n\nPlease use `termination_by` to specify a decreasing measure."
+    }
+  ]
+}

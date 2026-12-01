@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Partial.lean",
+  "module": "Partial",
+  "target": "termWithHave",
+  "targetSpan": {
+    "line": 1,
+    "column": 0,
+    "endLine": 3,
+    "endColumn": 9
+  },
+  "axioms": [],
+  "decls": [
+    {
+      "name": "termWithHave",
+      "userName": "termWithHave",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Partial",
+      "line": 1,
+      "statement": "True",
+      "group": ["termWithHave"],
+      "uses": ["Eq", "Nat", "True", "instOfNatNat", "trivial", "Eq.refl", "OfNat.ofNat"],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "trivial",
+      "kind": "theorem",
+      "home": "Init.Core",
+      "axioms": []
+    }
+  ],
+  "script": {
+    "bodyText": ":=\n  have h : 1 = 1 := by rfl\n  trivial",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "term"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "1 = 1",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.tacticRfl",
+        "text": "rfl",
+        "span": {
+          "line": 2,
+          "column": 23,
+          "endLine": 2,
+          "endColumn": 26
+        },
+        "names": []
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": true
+  },
+  "messages": []
+}

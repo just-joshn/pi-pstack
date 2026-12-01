@@ -1,0 +1,167 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "AuxNames.lean",
+  "module": "AuxNames",
+  "target": "caller",
+  "targetSpan": {
+    "line": 5,
+    "column": 0,
+    "endLine": 6,
+    "endColumn": 46
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "caller",
+      "userName": "caller",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "AuxNames",
+      "line": 5,
+      "statement": "True ∧ True ∧ True ∧ True",
+      "group": ["caller"],
+      "uses": ["And", "True", "_under", "match_1", "proof_1", "And.intro", "S.foo.eq_1"],
+      "sorries": []
+    },
+    {
+      "name": "_under",
+      "userName": "_under",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "AuxNames",
+      "line": 4,
+      "statement": "True",
+      "group": ["_under"],
+      "uses": ["True", "sorryAx"],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 4,
+            "column": 28
+          }
+        }
+      ]
+    },
+    {
+      "name": "match_1",
+      "userName": "match_1",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "AuxNames",
+      "line": 2,
+      "statement": "True",
+      "group": ["match_1"],
+      "uses": ["True", "sorryAx"],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 2,
+            "column": 29
+          }
+        }
+      ]
+    },
+    {
+      "name": "proof_1",
+      "userName": "proof_1",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "AuxNames",
+      "line": 3,
+      "statement": "True",
+      "group": ["proof_1"],
+      "uses": ["True", "sorryAx"],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 3,
+            "column": 29
+          }
+        }
+      ]
+    },
+    {
+      "name": "S.foo.eq_1",
+      "userName": "S.foo.eq_1",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "AuxNames",
+      "line": 1,
+      "statement": "True",
+      "group": ["S.foo.eq_1"],
+      "uses": ["True", "sorryAx"],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 1,
+            "column": 32
+          }
+        }
+      ]
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= by\n  exact ⟨S.foo.eq_1, match_1, proof_1, _under⟩",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "True ∧ True ∧ True ∧ True",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact ⟨S.foo.eq_1, match_1, proof_1, _under⟩",
+        "span": {
+          "line": 6,
+          "column": 2,
+          "endLine": 6,
+          "endColumn": 46
+        },
+        "names": ["_under", "match_1", "proof_1", "And.intro", "S.foo.eq_1"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": []
+}

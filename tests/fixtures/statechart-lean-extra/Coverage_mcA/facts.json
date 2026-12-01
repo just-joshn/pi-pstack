@@ -1,0 +1,146 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Coverage.lean",
+  "module": "Coverage",
+  "target": "mcA",
+  "targetSpan": {
+    "line": 44,
+    "column": 0,
+    "endLine": 46,
+    "endColumn": 7
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "mcA",
+      "userName": "mcA",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Coverage",
+      "line": 44,
+      "statement": "True",
+      "group": ["mcA", "mcB"],
+      "uses": ["True", "mcB", "sorryAx"],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 46,
+            "column": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "mcB",
+      "userName": "mcB",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Coverage",
+      "line": 47,
+      "statement": "True",
+      "group": ["mcB"],
+      "uses": ["True", "True.intro"],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= by\n  have _ := mcB\n  sorry",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "True",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 1,
+        "hyps": [0],
+        "target": "True",
+        "final": "assigned",
+        "closedBy": "sorry"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "x✝",
+        "type": "True"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.tacticHave__",
+        "text": "have _ := mcB",
+        "span": {
+          "line": 45,
+          "column": 2,
+          "endLine": 45,
+          "endColumn": 15
+        },
+        "names": ["mcB"]
+      },
+      {
+        "id": 1,
+        "kind": "Lean.Parser.Tactic.tacticSorry",
+        "text": "sorry",
+        "span": {
+          "line": 46,
+          "column": 2,
+          "endLine": 46,
+          "endColumn": 7
+        },
+        "names": ["sorryAx"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [1],
+        "assigned": [0],
+        "declared": [1],
+        "reach": [[0, [1]]],
+        "children": []
+      },
+      {
+        "step": 1,
+        "before": [1],
+        "after": [],
+        "assigned": [1],
+        "declared": [],
+        "reach": [[1, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": [
+    {
+      "severity": "warning",
+      "at": {
+        "line": 44,
+        "column": 8
+      },
+      "text": "declaration uses `sorry`"
+    }
+  ]
+}

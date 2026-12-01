@@ -1,0 +1,178 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "CrossPkg/Top.lean",
+  "module": "CrossPkg.Top",
+  "package": "CrossPkg",
+  "target": "CrossPkg.top",
+  "targetSpan": {
+    "line": 10,
+    "column": 0,
+    "endLine": 10,
+    "endColumn": 55
+  },
+  "axioms": ["propext", "sorryAx"],
+  "decls": [
+    {
+      "name": "CrossPkg.top",
+      "userName": "CrossPkg.top",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "CrossPkg.Top",
+      "line": 10,
+      "statement": "True ∧ True",
+      "group": ["CrossPkg.top"],
+      "uses": ["And", "Nat", "True", "instOfNatNat", "And.intro", "CrossPkg.imp", "CrossPkg.innocent", "OfNat.ofNat"],
+      "sorries": []
+    },
+    {
+      "name": "CrossPkg.imp",
+      "userName": "CrossPkg.imp",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "CrossPkg.Base",
+      "line": 8,
+      "statement": "∀ (n : Nat), True",
+      "group": ["CrossPkg.imp", "CrossPkg.imp2"],
+      "uses": ["Nat", "True", "PSum.inl", "CrossPkg.imp._mutual"],
+      "sorries": []
+    },
+    {
+      "name": "CrossPkg.innocent",
+      "userName": "CrossPkg.innocent",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "CrossPkg.Top",
+      "line": 9,
+      "statement": "True",
+      "group": ["CrossPkg.innocent"],
+      "uses": ["True", "True.intro"],
+      "sorries": []
+    },
+    {
+      "name": "CrossPkg.imp._mutual",
+      "userName": "CrossPkg.imp._mutual",
+      "kind": "theorem",
+      "visible": false,
+      "isUserDef": false,
+      "module": "CrossPkg.Base",
+      "statement": "",
+      "group": ["CrossPkg.imp._mutual"],
+      "uses": [
+        "InvImage",
+        "Nat",
+        "PSum",
+        "True",
+        "Unit",
+        "id",
+        "instAddNat",
+        "instHAdd",
+        "instLTNat",
+        "instOfNatNat",
+        "of_eq_true",
+        "sorryAx",
+        "HAdd.hAdd",
+        "LT.lt",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "PSum.casesOn",
+        "PSum.inl",
+        "PSum.inr",
+        "True.intro",
+        "CrossPkg.imp.match_1",
+        "Nat.lt_add_one._simp_1",
+        "WellFounded.Nat.fix"
+      ],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 9,
+            "column": 22
+          }
+        }
+      ]
+    },
+    {
+      "name": "CrossPkg.imp.match_1",
+      "userName": "CrossPkg.imp.match_1",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "CrossPkg.Base",
+      "statement": "",
+      "group": ["CrossPkg.imp.match_1"],
+      "uses": ["Nat", "Unit", "instOfNatNat", "Nat.casesOn", "Nat.succ", "OfNat.ofNat", "Unit.unit"],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "of_eq_true",
+      "kind": "theorem",
+      "home": "Init.SimpLemmas",
+      "axioms": []
+    },
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    },
+    {
+      "name": "Nat.lt_add_one._simp_1",
+      "kind": "theorem",
+      "home": "Init.Data.Nat.Basic",
+      "axioms": ["propext"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= by exact ⟨imp 0, innocent⟩",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "True ∧ True",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact ⟨imp 0, innocent⟩",
+        "span": {
+          "line": 10,
+          "column": 32,
+          "endLine": 10,
+          "endColumn": 55
+        },
+        "names": ["And.intro", "CrossPkg.imp", "CrossPkg.innocent", "OfNat.ofNat"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": []
+}

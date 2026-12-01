@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Unsound.lean",
+  "module": "Unsound",
+  "target": "viaHelperDef",
+  "targetSpan": {
+    "line": 17,
+    "column": 0,
+    "endLine": 17,
+    "endColumn": 50
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "viaHelperDef",
+      "userName": "viaHelperDef",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Unsound",
+      "line": 17,
+      "statement": "2 = 3",
+      "group": ["viaHelperDef"],
+      "uses": ["Eq", "Nat", "helperDef", "instOfNatNat", "OfNat.ofNat"],
+      "sorries": []
+    },
+    {
+      "name": "helperDef",
+      "userName": "helperDef",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": true,
+      "module": "Unsound",
+      "line": 16,
+      "statement": "",
+      "group": ["helperDef"],
+      "uses": ["Eq", "Nat", "instOfNatNat", "sorryAx", "OfNat.ofNat"],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 16,
+            "column": 25
+          }
+        }
+      ]
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= by exact helperDef",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "2 = 3",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact helperDef",
+        "span": {
+          "line": 17,
+          "column": 35,
+          "endLine": 17,
+          "endColumn": 50
+        },
+        "names": ["helperDef"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": []
+}
