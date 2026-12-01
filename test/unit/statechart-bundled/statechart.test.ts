@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { createStopSignal, statechartMain, USAGE } from '../../../skills/statechart/scripts/statechart.ts'
 
@@ -261,6 +261,55 @@ describe('statechartMain output', () => {
     expect(io.stderr.text()).toContain(`${path.join(out, 'late.txt')} appeared while the check ran`)
     expect(fs.readdirSync(out)).toStrictEqual(['late.txt'])
     expect(fs.readFileSync(path.join(out, 'late.txt'), 'utf8')).toBe('mine')
+  })
+})
+
+describe('statechartMain publication on Windows', () => {
+  beforeEach(() => {
+    const platform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', { value: platform })
+    })
+  })
+
+  test.each([
+    { scenario: 'empty', code: 0, entries: ['report.md'], contents: '# M\n', error: /^$/ },
+    { scenario: 'occupied', code: 2, entries: ['late.txt'], contents: 'mine', error: /late\.txt appeared/ },
+    { scenario: 'replaced', code: 2, entries: [], contents: '', error: /changed while the check ran/ },
+    { scenario: 'denied', code: 2, entries: [], contents: '', error: /EPERM: rename denied/ }
+  ])('publishes only to its $scenario destination when rename cannot replace directories', async (expected) => {
+    const { scenario } = expected
+    const out = path.join(dir, 'out')
+    fs.mkdirSync(out)
+    const dest = fs.realpathSync(out)
+    const rename = fs.renameSync.bind(fs)
+    let replacement: bigint | undefined
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === dest && (scenario === 'denied' || fs.existsSync(to)))
+        throw Object.assign(new Error('EPERM: rename denied'), { code: 'EPERM' })
+      rename(from, to)
+    })
+    scriptWorker((worker, stage) => {
+      fs.mkdirSync(path.join(stage, 'done'))
+      fs.writeFileSync(path.join(stage, 'done', 'report.md'), '# M\n')
+      if (scenario === 'occupied') fs.writeFileSync(path.join(out, 'late.txt'), 'mine')
+      if (scenario === 'replaced') {
+        fs.renameSync(out, path.join(dir, 'original-out'))
+        fs.mkdirSync(out)
+        replacement = fs.statSync(out, { bigint: true }).ino
+      }
+      worker.exit(0, null)
+    })
+
+    const { code, io } = await run([spec, '--out', out])
+    expect(code, io.stderr.text()).toBe(expected.code)
+    expect(io.stdout.text()).toBe(expected.code === 0 ? `# M\n\nWrote ${out}\n` : '')
+    expect(io.stderr.text()).toMatch(expected.error)
+    expect(fs.readdirSync(out)).toStrictEqual(expected.entries)
+    const [file] = expected.entries
+    expect(file === undefined ? '' : fs.readFileSync(path.join(out, file), 'utf8')).toBe(expected.contents)
+    expect(scenario === 'replaced' ? fs.statSync(out, { bigint: true }).ino : undefined).toBe(replacement)
   })
 })
 

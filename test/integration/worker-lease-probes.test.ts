@@ -95,43 +95,74 @@ test('a missing process has no start time, and a host that cannot tell says so i
   expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
   expect(execFileMock).not.toHaveBeenCalled()
 
-  kernel({ pids: [pid] })
-  ps('  \n')
-  expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
-  psFails(1)
-  expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
-  psFails('ENOENT')
-  expect(await processStart(pid)).toStrictEqual({ status: 'unknown' })
+  const restore = onPlatform('darwin')
+  try {
+    kernel({ pids: [pid] })
+    ps('  \n')
+    expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
+    psFails(1)
+    expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
+    psFails('ENOENT')
+    expect(await processStart(pid)).toStrictEqual({ status: 'unknown' })
+  } finally {
+    restore()
+  }
+})
+
+test('on Windows claims distinguish missing from live PIDs without POSIX start times', async () => {
+  const restore = onPlatform('win32')
+  try {
+    kernel({ pids: [] })
+    expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
+    kernel({ pids: [pid] })
+    psFails(1)
+    expect(await processStart(pid)).toStrictEqual({ status: 'unknown' })
+    expect(await guardStatus({ pid, start: null })).toBe('alive')
+    expect(await guardStatus({ pid, start: 'ps:recorded elsewhere' })).toBe('alive')
+    expect(execFileMock).not.toHaveBeenCalled()
+  } finally {
+    restore()
+  }
 })
 
 test('a guard is alive only while the process with its recorded start time exists', async () => {
   kernel({ pids: [] })
   expect(await guardStatus({ pid, start: 'ps:then' })).toBe('gone')
 
-  kernel({ pids: [pid] })
-  ps('then\n')
-  expect(await guardStatus({ pid, start: 'ps:then' })).toBe('alive')
-  expect(await guardStatus({ pid, start: 'ps:earlier' })).toBe('gone')
-  expect(await guardStatus({ pid, start: null })).toBe('alive')
-  expect(await guardStatus({ pid, start: 'proc:1' })).toBe('alive')
-  psFails('ENOENT')
-  expect(await guardStatus({ pid, start: 'ps:then' })).toBe('alive')
-  psFails(1)
-  expect(await guardStatus({ pid, start: 'ps:then' })).toBe('gone')
+  const restore = onPlatform('darwin')
+  try {
+    kernel({ pids: [pid] })
+    ps('then\n')
+    expect(await guardStatus({ pid, start: 'ps:then' })).toBe('alive')
+    expect(await guardStatus({ pid, start: 'ps:earlier' })).toBe('gone')
+    expect(await guardStatus({ pid, start: null })).toBe('alive')
+    expect(await guardStatus({ pid, start: 'proc:1' })).toBe('alive')
+    psFails('ENOENT')
+    expect(await guardStatus({ pid, start: 'ps:then' })).toBe('alive')
+    psFails(1)
+    expect(await guardStatus({ pid, start: 'ps:then' })).toBe('gone')
+  } finally {
+    restore()
+  }
 })
 
-test('a process group is alive while it has any member, and its recorded leader tells a reused ID from the original', async () => {
-  kernel({ groups: [] })
-  expect(await groupStatus({ pgid, start: 'ps:then' })).toBe('gone')
+test('a POSIX process group is alive while it has members and its recorded leader distinguishes a reused ID', async () => {
+  const restore = onPlatform('darwin')
+  try {
+    kernel({ groups: [] })
+    expect(await groupStatus({ pgid, start: 'ps:then' })).toBe('gone')
 
-  kernel({ groups: [pgid], pids: [pgid] })
-  ps('then\n')
-  expect(await groupStatus({ pgid, start: 'ps:then' })).toBe('alive')
-  expect(await groupStatus({ pgid, start: 'ps:another' })).toBe('gone')
-  expect(await groupStatus({ pgid, start: null })).toBe('alive')
+    kernel({ groups: [pgid], pids: [pgid] })
+    ps('then\n')
+    expect(await groupStatus({ pgid, start: 'ps:then' })).toBe('alive')
+    expect(await groupStatus({ pgid, start: 'ps:another' })).toBe('gone')
+    expect(await groupStatus({ pgid, start: null })).toBe('alive')
 
-  kernel({ groups: [pgid], pids: [] })
-  expect(await groupStatus({ pgid, start: 'ps:then' })).toBe('alive')
+    kernel({ groups: [pgid], pids: [] })
+    expect(await groupStatus({ pgid, start: 'ps:then' })).toBe('alive')
+  } finally {
+    restore()
+  }
 })
 
 test('a group that answers EPERM has members this user cannot signal, which still counts as populated', () => {

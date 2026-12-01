@@ -52,10 +52,15 @@ type Job =
   | { readonly mode: 'tla'; readonly specFile: string; readonly configFile: string }
   | { readonly mode: 'lean'; readonly leanFile: string; readonly theorem: string; readonly tactics: boolean }
 
+type Destination = {
+  readonly path: string
+  readonly replaceable: Pick<fs.BigIntStats, 'dev' | 'ino'> | undefined
+}
+
 type Check = {
   readonly stage: string
   readonly done: string
-  readonly dest: string
+  readonly dest: Destination
   readonly out: string
   readonly job: Job
   readonly view: string | undefined
@@ -136,12 +141,17 @@ const tempEnv = (tmp: string): NodeJS.ProcessEnv => ({
   ])
 })
 
-const resolveDestination = (out: string) => {
+const resolveDestination = (out: string): Destination => {
   let entries: string[] = []
   let dest: string
+  let replaceable: Destination['replaceable']
   try {
     entries = fs.readdirSync(out)
     dest = fs.realpathSync(out)
+    if (process.platform === 'win32') {
+      const { dev, ino } = fs.lstatSync(dest, { bigint: true })
+      replaceable = { dev, ino }
+    }
   } catch (error) {
     if (codeOf(error) !== 'ENOENT')
       throw new Error(`${out} cannot be the output folder. ${messageOf(error)}. Pass --out with a new folder.`, {
@@ -157,7 +167,7 @@ const resolveDestination = (out: string) => {
     throw new Error(
       `${out} is not empty. It has ${entries.sort()[0]}. The command writes only to a new or empty folder. Pass --out with a new folder.`
     )
-  return dest
+  return { path: dest, replaceable }
 }
 
 const workerArgs = (check: Check): string[] => {
@@ -197,16 +207,41 @@ const janitorFailure = (cleaner: ChildProcess) =>
     cleaner.once('exit', (code, signal) => resolve(new Error(`Janitor exited unexpectedly (${signal ?? code}).`)))
   })
 
-const publish = (check: Check, io: Io, verdict: number) => {
-  fs.mkdirSync(path.dirname(check.dest), { recursive: true })
+const renameOutput = ({ done, dest, out }: Check) => {
+  const { path: folder, replaceable } = dest
+  if (!replaceable) return fs.renameSync(done, folder)
+  const current = fs.lstatSync(folder, { bigint: true, throwIfNoEntry: false })
+  if (!current) return fs.renameSync(done, folder)
+  if (!current.isDirectory() || current.dev !== replaceable.dev || current.ino !== replaceable.ino)
+    throw new Error(`${out} changed while the check ran, so the command wrote nothing. Pass --out with a new folder.`)
+  fs.rmdirSync(folder)
   try {
-    fs.renameSync(check.done, check.dest)
+    fs.renameSync(done, folder)
+  } catch (error) {
+    try {
+      fs.mkdirSync(folder)
+    } catch (restoreError) {
+      if (codeOf(restoreError) !== 'EEXIST')
+        throw new AggregateError(
+          [error, restoreError],
+          `${messageOf(error)}. Could not restore the empty folder: ${messageOf(restoreError)}`
+        )
+    }
+    throw error
+  }
+}
+
+const publish = (check: Check, io: Io, verdict: number) => {
+  const dest = check.dest.path
+  fs.mkdirSync(path.dirname(dest), { recursive: true })
+  try {
+    renameOutput(check)
   } catch (error) {
     const code = codeOf(error)
     if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'EPERM') throw error
     let entries: string[]
     try {
-      entries = fs.readdirSync(check.dest).sort()
+      entries = fs.readdirSync(dest).sort()
     } catch (inspectionError) {
       if (code === 'EPERM') throw error
       throw inspectionError
@@ -217,7 +252,7 @@ const publish = (check: Check, io: Io, verdict: number) => {
       { cause: error }
     )
   }
-  io.stdout.write(fs.readFileSync(path.join(check.dest, 'report.md')))
+  io.stdout.write(fs.readFileSync(path.join(dest, 'report.md')))
   io.stdout.write(`\nWrote ${check.out}\n`)
   return verdict
 }
@@ -290,7 +325,10 @@ const checkCommand = async (command: Command, io: Io, stop: StopSignal): Promise
   const { job, defaultOut } = planJob(command)
   const out = command.flags.out ?? defaultOut
   const dest = resolveDestination(out)
-  const stage = fs.mkdtempSync(path.join(nearestExisting(path.dirname(dest)), `.${path.basename(dest)}.statechart-`))
+  const { path: folder } = dest
+  const stage = fs.mkdtempSync(
+    path.join(nearestExisting(path.dirname(folder)), `.${path.basename(folder)}.statechart-`)
+  )
   return run({ stage, done: path.join(stage, 'done'), dest, out, job, view: command.flags.view }, io, stop)
 }
 

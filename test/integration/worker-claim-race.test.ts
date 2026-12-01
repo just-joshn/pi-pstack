@@ -5,9 +5,15 @@ import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 
 import { main } from '../../src/internal/worker-guard.mjs'
-import { assertWriterSettled, settleWriter, type WriterTarget } from '../../src/internal/worker-recovery.ts'
+import {
+  assertWriterSettled,
+  inspectWriter,
+  recordSettlement,
+  settleWriter,
+  type WriterTarget
+} from '../../src/internal/worker-recovery.ts'
 import type * as LeaseModule from '../../src/internal/worker-lease.mjs'
-import { receiptPath } from '../../src/internal/worker-lease.mjs'
+import { acquireClaim, receiptPath, writeLeaseSync } from '../../src/internal/worker-lease.mjs'
 import { alive, guardId, posix, scratch, supervisor, writerPids, writerScript } from './process-fixtures.ts'
 
 interface World {
@@ -53,6 +59,28 @@ const guardArgs = (dir: string, run: string, script: string) => [
   '-e',
   script
 ]
+
+test('replaying a previous process settlement cannot release a new SDK writer', async () => {
+  const dir = await scratch()
+  const owner = { pid: process.pid, start: null }
+  await acquireClaim(dir, { id, run: 'run-a', kind: 'guard', owner })
+  writeLeaseSync(dir, {
+    v: 1,
+    id,
+    run: 'run-a',
+    state: 'running',
+    at: '2026-01-01T00:00:00.000Z',
+    guard: owner,
+    group: { pgid: process.pid, start: null }
+  })
+  const prior = await settleWriter(target(dir))
+  expect(prior).toMatchObject({ settled: true, proof: 'group-gone' })
+  await acquireClaim(dir, { id, run: 'run-b', kind: 'sdk', owner })
+
+  await recordSettlement(dir, prior)
+  expect(await inspectWriter(target(dir))).toMatchObject({ settled: false })
+  await expect(acquireClaim(dir, { id, run: 'run-c', kind: 'sdk', owner })).rejects.toMatchObject({ code: 'EEXIST' })
+})
 
 if (posix) {
   test('a stale verifier of an earlier run cannot free the claim of the run that replaced it', async () => {

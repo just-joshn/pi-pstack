@@ -4,7 +4,13 @@ import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
 
 import { parseJson } from '../../src/lib/validation.ts'
-import { type Lease, publishReceipt, receiptPath, writeLeaseSync } from '../../src/internal/worker-lease.mjs'
+import {
+  type Lease,
+  guardSupported,
+  publishReceipt,
+  receiptPath,
+  writeLeaseSync
+} from '../../src/internal/worker-lease.mjs'
 import { delegated, fulfilled, type Host, host, noRepository, readResult } from './host.ts'
 import { deadGuard, identity, killGroup, posix, sleeper, startToken } from './process-fixtures.ts'
 import { flag } from './support.ts'
@@ -84,7 +90,10 @@ test('a worker that finished normally and a session with no workers raise no not
 test('a worker with no guard record is reported unverified and refused, while a fresh worker is not', async () => {
   const w = await crashedWorker()
   await w.h.emit('session_start')
-  expect(w.h.notifications[0]).toMatch(/not confirmed gone \(unverified\).*No process-guard record/s)
+  const missingRecord = guardSupported()
+    ? 'No process-guard record exists for this worker.'
+    : 'This OS has no process guard, so the exit of this worker was never recorded.'
+  expect(w.h.notifications[0]).toContain(`not confirmed gone (unverified). ${missingRecord}`)
   await expect(w.resume()).rejects.toThrow(/Start a fresh worker with the prior report/)
   const fresh = await w.h.call('pstack_delegate', { mode: 'single', tasks: ['fresh'] })
   expect(fresh.isError).toBe(false)

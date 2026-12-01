@@ -23,7 +23,8 @@ vi.mock('node:child_process', async (original) => {
 
 const LEAN_BANNER = 'Lean (version 4.34.1, x86_64-unknown-linux-gnu, commit abc, Release)'
 const OLD_BANNER = 'Lean (version 4.32.2, x86_64-unknown-linux-gnu, Release)'
-const EXE = process.platform === 'win32' ? '.exe' : ''
+const exeOn = (platform: string) => (platform === 'win32' ? '.exe' : '')
+const EXE = exeOn(process.platform)
 const SEPARATOR = process.platform === 'win32' ? ';' : ':'
 
 const dirs: string[] = []
@@ -33,9 +34,9 @@ const tempDir = () => {
   return made
 }
 
-const touchBins = (binDir: string) => {
+const touchBins = (binDir: string, exe = EXE) => {
   fs.mkdirSync(binDir, { recursive: true })
-  for (const name of ['lean', 'lake']) fs.writeFileSync(path.join(binDir, `${name}${EXE}`), '')
+  for (const name of ['lean', 'lake']) fs.writeFileSync(path.join(binDir, `${name}${exe}`), '')
 }
 
 afterEach(() => {
@@ -254,6 +255,7 @@ const platformStub = (platform: string, arch: string) => {
     Object.defineProperty(process, 'platform', { value: original.platform, configurable: true })
     Object.defineProperty(process, 'arch', { value: original.arch, configurable: true })
   })
+  return { exe: exeOn(platform) }
 }
 
 const byFile = (rules: Record<string, (call: Call) => Reply>) =>
@@ -299,25 +301,25 @@ describe('resolveToolchain from mise', () => {
   })
 
   test('falls back to mise when lean on PATH has no lake', async () => {
-    platformStub('linux', 'x64')
+    const { exe } = platformStub('linux', 'x64')
     const root = tempDir()
-    touchBins(path.join(root, 'bin'))
+    touchBins(path.join(root, 'bin'), exe)
     const { calls } = byFile({
       lean: () => ({ stdout: LEAN_BANNER }),
       lake: () => ({ status: 1 }),
       mise: () => ({ stdout: `${root}\n` }),
-      [path.join(root, 'bin', `lean${EXE}`)]: () => ({ stdout: LEAN_BANNER })
+      [path.join(root, 'bin', `lean${exe}`)]: () => ({ stdout: LEAN_BANNER })
     })
     const found = await resolveToolchain(NEED)
-    expect(found.lean).toBe(path.join(root, 'bin', `lean${EXE}`))
+    expect(found.lean).toBe(path.join(root, 'bin', `lean${exe}`))
     const mise = calls.find((c) => c.file === 'mise')
     expect(mise?.args).toStrictEqual(['where', miseSpec()])
   })
 
   test('installs the pinned toolchain with mise when it is not installed yet, then finds a nested bin folder', async () => {
-    platformStub('linux', 'x64')
+    const { exe } = platformStub('linux', 'x64')
     const root = tempDir()
-    touchBins(path.join(root, 'lean-4.34.1-linux', 'bin'))
+    touchBins(path.join(root, 'lean-4.34.1-linux', 'bin'), exe)
     let installed = false
     const { calls } = byFile({
       mise: ({ args }) => {
@@ -327,7 +329,7 @@ describe('resolveToolchain from mise', () => {
         }
         return installed ? { stdout: root } : { status: 1 }
       },
-      [path.join(root, 'lean-4.34.1-linux', 'bin', `lean${EXE}`)]: () => ({ stdout: LEAN_BANNER })
+      [path.join(root, 'lean-4.34.1-linux', 'bin', `lean${exe}`)]: () => ({ stdout: LEAN_BANNER })
     })
     const found = await resolveToolchain(NEED)
     expect(found.lean).toContain('lean-4.34.1-linux')

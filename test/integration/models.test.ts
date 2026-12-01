@@ -294,6 +294,25 @@ test('a worker loads only the extension that registers its model provider', asyn
   expect(loadedBy(nth(workers, 1))).toStrictEqual([])
 })
 
+test('every model probe resolves an absolute Node CLI to the current Node.js instead of spawning it', async () => {
+  // A pinned Pi is an absolute .js file, which Windows cannot spawn as a command (EFTYPE).
+  const cli = join(sandbox, 'pi-cli.js')
+  vi.stubEnv('PSTACK_PI_BIN', cli)
+  const h = host({
+    extensionProviders: ['anthropic'],
+    loadedExtensions: ['/extensions/provider.ts'],
+    execute: async (_, args) => (listsModels(args) ? modelTable('anthropic/claude') : probeReport('anthropic/claude'))
+  })
+  await h.cmd('setup-pstack', 'show')
+  expect(h.shown().available).toStrictEqual(['anthropic/claude', 'google/gemini', 'openai/gpt'])
+  const probes = h.executions.filter(([, args]) => listsModels(args) || probesModels(args))
+  expect(probes, 'the baseline listing and the extension probe').toHaveLength(2)
+  for (const [bin, args] of probes) {
+    expect(bin, 'never the raw .js file').toBe(process.execPath)
+    expect(args.slice(0, 2)).toStrictEqual(['--', cli])
+  }
+})
+
 for (const [reason, options] of Object.entries(unlisted))
   test(`delegation refuses an extension model before spawning when ${reason}`, async () => {
     const h = host({

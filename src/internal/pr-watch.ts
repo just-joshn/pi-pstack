@@ -543,7 +543,7 @@ function evidenceFiles(ctx: ExtensionContext, watch: Watch): EvidenceFiles {
     dir,
     evidence,
     status: join(dir, `${id}.status.json`),
-    base: { id, forge, mode, background, startedAt, evidence, ...(pr !== undefined && { pr }) }
+    base: { id, forge, mode, background, startedAt, evidence: redact(evidence), ...(pr !== undefined && { pr }) }
   }
 }
 

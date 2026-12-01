@@ -1,5 +1,5 @@
 import { readFile, realpath, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
 
@@ -125,8 +125,11 @@ test('a worker runs against the exact dispatched commit and the receipt names it
   expect(outcome.status).toBe('success')
   const seen = seenBy(outcome.report)
   expect(seen.head).toBe(repo.sha)
-  expect(String(seen.cwd).startsWith(await realpath(work))).toBe(true)
-  expect(seen.cwd).not.toBe(repo.work)
+  const checkout = relative(await realpath(work), String(seen.cwd))
+  expect(checkout).not.toBe('')
+  expect(checkout.split(sep)[0]).not.toBe('..')
+  expect(isAbsolute(checkout)).toBe(false)
+  expect(seen.cwd).not.toBe(await realpath(repo.work))
   expect(outcome.evidence.verified).toBe(true)
   expect(outcome.evidence.receipt?.head).toBe(repo.sha)
   expect(outcome.evidence.dispatchedSha).toBe(repo.sha)

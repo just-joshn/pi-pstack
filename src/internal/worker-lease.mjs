@@ -285,6 +285,7 @@ async function procStart(pid) {
  */
 export async function processStart(pid) {
   if (!exists(pid)) return { status: 'gone' }
+  if (process.platform === 'win32') return { status: 'unknown' }
   const proc = process.platform === 'linux' ? await procStart(pid) : undefined
   if (proc) return { status: 'found', token: proc }
   try {

@@ -99,20 +99,20 @@ test('applies --tactics and --view and rejects a view that hides a sorry', () =>
   expect(fs.existsSync(path.join(dir, 'rejected'))).toBe(false)
 })
 
-const launchers = process.platform === 'win32' ? [] : [LAUNCHER]
-
-describe('statechart POSIX launcher', () => {
-  test.each(launchers)('dispatches a .lean file and writes the default proof folder', (launcher) => {
-    fs.copyFileSync(path.join(corpusDir('Clean'), 'facts.json'), path.join(dir, 'facts.json'))
-    const result = spawnSync(launcher, [path.join(dir, 'Clean.lean'), 'Clean.main'], {
-      encoding: 'utf8',
-      timeout: TIMEOUT_MS,
-      env: { ...process.env, ...envOf([['STATECHART_LEAN_REPLAY', dir]]) }
+// The launcher is a POSIX shell script, so its assertions register only where the script can run.
+if (process.platform !== 'win32')
+  describe('statechart POSIX launcher', () => {
+    test('dispatches a .lean file and writes the default proof folder', () => {
+      fs.copyFileSync(path.join(corpusDir('Clean'), 'facts.json'), path.join(dir, 'facts.json'))
+      const result = spawnSync(LAUNCHER, [path.join(dir, 'Clean.lean'), 'Clean.main'], {
+        encoding: 'utf8',
+        timeout: TIMEOUT_MS,
+        env: { ...process.env, ...envOf([['STATECHART_LEAN_REPLAY', dir]]) }
+      })
+      expect(result.status, result.stderr).toBe(0)
+      expect(fs.existsSync(path.join(dir, 'main-proof', 'proof.mmd'))).toBe(true)
     })
-    expect(result.status, result.stderr).toBe(0)
-    expect(fs.existsSync(path.join(dir, 'main-proof', 'proof.mmd'))).toBe(true)
   })
-})
 
 describe('statechart CLI Lean input checks', () => {
   test.each([
@@ -140,74 +140,72 @@ describe('statechart CLI Lean input checks', () => {
     fs.mkdirSync(nonEmpty)
     fs.writeFileSync(path.join(nonEmpty, 'keep.txt'), 'safe')
     const full = run(['Clean.lean', 'main', '--out', nonEmpty], replay('Clean'))
-    expect(full.status).toBe(2)
+    expect(full.status, full.stderr).toBe(2)
     expect(full.stderr).toMatch(/is not empty\. It has keep\.txt\./)
     expect(readOut(nonEmpty, 'keep.txt')).toBe('safe')
 
     const file = path.join(dir, 'fileout')
     fs.writeFileSync(file, 'keep')
-    expect(run(['Clean.lean', 'main', '--out', file], replay('Clean')).stderr).toMatch(/cannot be the output folder/)
+    const asFile = run(['Clean.lean', 'main', '--out', file], replay('Clean'))
+    expect(asFile.stderr, `exit ${String(asFile.status)}`).toMatch(/cannot be the output folder/)
 
     const empty = path.join(dir, 'empty')
     fs.mkdirSync(empty)
-    expect(run([path.join(corpusDir('Clean'), 'Clean.lean'), 'main', '--out', empty], replay('Clean')).status).toBe(0)
+    const intoEmpty = run([path.join(corpusDir('Clean'), 'Clean.lean'), 'main', '--out', empty], replay('Clean'))
+    expect(intoEmpty.status, intoEmpty.stderr).toBe(0)
     expect(fs.existsSync(path.join(empty, 'lemmas.mmd'))).toBe(true)
   })
 })
 
-const signalCases =
-  process.platform === 'win32'
-    ? []
-    : ([
-        ['SIGINT', SIGINT_EXIT],
-        ['SIGTERM', SIGTERM_EXIT]
-      ] as const)
-
-describe('statechart CLI stopped by a signal', () => {
-  test.each(signalCases)('%s exits %i, kills the extractor, and writes nothing', async (signal, expectedCode) => {
-    const marker = path.join(dir, 'started.pid')
-    const extractor = path.join(dir, 'slow-extract.mjs')
-    fs.writeFileSync(
-      extractor,
-      `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`
-    )
-    const out = path.join(dir, 'out')
-    const child = spawn(process.execPath, [ENTRY, path.join(dir, 'Clean.lean'), 't', '--out', out], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        ...envOf([
-          ['STATECHART_LEAN_REPLAY', ''],
-          ['STATECHART_LEAN_EXTRACT_CMD', extractor]
-        ])
-      }
-    })
-    let stderr = ''
-    child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (chunk: string) => {
-      stderr += chunk
-    })
-    await expect
-      .poll(() => fs.existsSync(marker), {
-        timeout: POLL_TIMEOUT_MS,
-        interval: POLL_MS,
-        message: 'extractor did not start in time'
+if (process.platform !== 'win32')
+  describe('statechart CLI stopped by a POSIX signal', () => {
+    test.each([
+      ['SIGINT', SIGINT_EXIT],
+      ['SIGTERM', SIGTERM_EXIT]
+    ] as const)('%s exits %i, kills the extractor, and writes nothing', async (signal, expectedCode) => {
+      const marker = path.join(dir, 'started.pid')
+      const extractor = path.join(dir, 'slow-extract.mjs')
+      fs.writeFileSync(
+        extractor,
+        `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`
+      )
+      const out = path.join(dir, 'out')
+      const child = spawn(process.execPath, [ENTRY, path.join(dir, 'Clean.lean'), 't', '--out', out], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          ...envOf([
+            ['STATECHART_LEAN_REPLAY', ''],
+            ['STATECHART_LEAN_EXTRACT_CMD', extractor]
+          ])
+        }
       })
-      .toBe(true)
-    const extractorPid = Number(fs.readFileSync(marker, 'utf8').trim())
-
-    child.kill(signal)
-    const [code] = await once(child, 'exit')
-    expect(code).toBe(expectedCode)
-    expect(stderr).toContain(`${signal} stopped the check`)
-    expect(fs.existsSync(out)).toBe(false)
-    expect(fs.readdirSync(dir).filter((name) => name.includes('.statechart-'))).toStrictEqual([])
-    await expect
-      .poll(() => alive(extractorPid), {
-        timeout: POLL_TIMEOUT_MS,
-        interval: POLL_MS,
-        message: 'extractor survived signal cleanup'
+      let stderr = ''
+      child.stderr.setEncoding('utf8')
+      child.stderr.on('data', (chunk: string) => {
+        stderr += chunk
       })
-      .toBe(false)
+      await expect
+        .poll(() => fs.existsSync(marker), {
+          timeout: POLL_TIMEOUT_MS,
+          interval: POLL_MS,
+          message: 'extractor did not start in time'
+        })
+        .toBe(true)
+      const extractorPid = Number(fs.readFileSync(marker, 'utf8').trim())
+
+      child.kill(signal)
+      const [code] = await once(child, 'exit')
+      expect(code).toBe(expectedCode)
+      expect(stderr).toContain(`${signal} stopped the check`)
+      expect(fs.existsSync(out)).toBe(false)
+      expect(fs.readdirSync(dir).filter((name) => name.includes('.statechart-'))).toStrictEqual([])
+      await expect
+        .poll(() => alive(extractorPid), {
+          timeout: POLL_TIMEOUT_MS,
+          interval: POLL_MS,
+          message: 'extractor survived signal cleanup'
+        })
+        .toBe(false)
+    })
   })
-})

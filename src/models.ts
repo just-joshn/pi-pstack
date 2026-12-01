@@ -27,6 +27,7 @@ import {
   validateConfig
 } from './lib/models.ts'
 import { atomicWrite } from './lib/fs.ts'
+import { piCommand } from './lib/pi-command.ts'
 import { type LoadedConfig, migrateConfig } from './lib/models-migration.ts'
 import { errorMessage, hasErrorCode, isRecord, parseJson } from './lib/validation.ts'
 import { modelName, WORKER_MODEL_ENTRY } from './internal/model-probe.ts'
@@ -108,11 +109,18 @@ function readModelProbe(stdout: string) {
 }
 
 async function registeredModels(pi: ExtensionAPI, extension: string, options: ExecOptions) {
-  const run = await pi.exec(
-    piBin(),
-    [...workerIsolation, '-e', extension, '-e', modelProbePath, '--mode', 'json', '--no-session', '--no-context-files'],
-    options
-  )
+  const [file, args] = piCommand(piBin(), [
+    ...workerIsolation,
+    '-e',
+    extension,
+    '-e',
+    modelProbePath,
+    '--mode',
+    'json',
+    '--no-session',
+    '--no-context-files'
+  ])
+  const run = await pi.exec(file, args, options)
   return probeSucceeded(run) ? readModelProbe(run.stdout) : undefined
 }
 
@@ -139,8 +147,9 @@ export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, 
     ...(signal && { signal })
   }
   const bin = piBin()
+  const [file, args] = piCommand(bin, [...workerIsolation, '--list-models'])
   const [baseline, ...listings] = await Promise.all([
-    pi.exec(bin, [...workerIsolation, '--list-models'], options),
+    pi.exec(file, args, options),
     ...loaded.map((extension) => registeredModels(pi, extension, options))
   ])
   if (signal?.aborted) fail('Cancelled')

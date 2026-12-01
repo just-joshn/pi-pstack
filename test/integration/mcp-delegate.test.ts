@@ -15,6 +15,9 @@ const grantFlag = '--pstack-mcp-grant'
 const permissionBits = 0o777
 const unreviewableLength = 8000
 const privateFile = 0o600
+// Windows reports writable bits, not POSIX owner and group permissions.
+const windowsRegularFile = 0o666
+const grantMode = process.platform === 'win32' ? windowsRegularFile : privateFile
 
 async function project(servers: unknown) {
   const cwd = await repo()
@@ -84,7 +87,7 @@ test('an approved write worker starts with the grant extension and file, never w
   const grant = flag(args, grantFlag)
   expect(grant).toBe(join(worker.sessionDir, 'mcp-grant.json'))
   expect(run?.grant).toStrictEqual({ servers: { fixture: stdio } })
-  expect(run?.mode).toBe(privateFile)
+  expect(run?.mode, 'private mode bits on POSIX, the platform default on Windows').toBe(grantMode)
   await expect(stat(grant ?? '')).rejects.toMatchObject({ code: 'ENOENT' })
   expect(JSON.parse(await readFile(join(worker.sessionDir, 'worker.json'), 'utf8'))).toMatchObject({
     readOnly: false,

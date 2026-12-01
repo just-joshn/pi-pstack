@@ -218,6 +218,7 @@ const reportSchema = Type.Object({
   exitCode: Type.Optional(Type.Integer()),
   reason: Type.Optional(Type.String()),
   stderr: Type.Optional(Type.String()),
+  evidence: Type.Optional(Type.String()),
   evidenceDropped: Type.Optional(Type.Integer()),
   evidenceError: Type.Optional(Type.String()),
   continuationError: Type.Optional(Type.String()),
@@ -281,6 +282,7 @@ test('foreground watch streams verdict progress, shows native status, and keeps 
   const evidence = files.find((name) => name.endsWith('.ndjson'))
   const status = files.find((name) => name.endsWith('.status.json'))
   assert(evidence && status)
+  expect(response.evidence).toBe(join(h.evidenceDir, evidence))
   expect((await ndjson(join(h.evidenceDir, evidence))).map((line) => JSON.parse(line).kind)).toStrictEqual([
     'WAITING',
     'READY'
@@ -640,17 +642,20 @@ test('a wake that fails after the status write keeps the result retrievable', as
 test('an unwritable evidence directory still wakes the parent with the failure, redacted', async () => {
   const blocker = await mkdtemp(join(tmpdir(), 'pstack-watch-file-'))
   roots.push(blocker)
-  await writeFile(join(blocker, 'file'), '')
-  const h = await harness({}, { agentDir: join(blocker, 'file', SECRET_SEGMENT) })
+  const file = join(blocker, SECRET_SEGMENT)
+  await writeFile(file, '')
+  const h = await harness({}, { agentDir: file })
   const started = parse(await h.call({ pr: scenario.ready, background: true }).done)
   const { message } = await h.wake
   expect(message.details).toMatchObject({ id: started.id, outcome: 'failed', error: true })
   expect(String(message.content)).toContain(`PR watch ${started.id} finished: failed:`)
   const retrieved = await finished(h, String(started.id))
   expect(retrieved).toMatchObject({ outcome: 'failed', isError: true })
-  for (const text of [String(retrieved.reason), String(retrieved.evidenceError), String(message.content)])
-    expect(text).toContain('[redacted]')
-  expect(`${retrieved.reason} ${retrieved.evidenceError}`).not.toContain(SECRET_SEGMENT)
+  expect(message.details).toMatchObject({ evidence: retrieved.evidence })
+  for (const value of [retrieved.reason, retrieved.evidenceError, retrieved.evidence, message.content]) {
+    expect(String(value)).toContain('[redacted]')
+    expect(String(value)).not.toContain(SECRET_SEGMENT)
+  }
 })
 
 test('branch navigation drops retained results and never wakes for a watch from the old branch', async () => {

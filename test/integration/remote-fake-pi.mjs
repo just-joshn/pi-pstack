@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, realpathSync, writeFileSync } from 'node:fs'
 
 const KEEPALIVE_MS = 1000
 const args = process.argv.slice(2)
@@ -24,7 +24,7 @@ if (prompt.includes('MODE:hang')) {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const names = ['ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'PSTACK_TEST_PASSED']
   const seen = {
-    cwd: process.cwd(),
+    cwd: realpathSync.native('.'),
     head,
     args: args.slice(0, -1),
     prompt,
