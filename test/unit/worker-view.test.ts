@@ -10,7 +10,7 @@ import {
   renderWorkerResult,
   WorkerLog,
   type WorkerProgress
-} from '../../src/worker-view.ts'
+} from '../../src/ui.ts'
 
 initTheme('dark', false)
 

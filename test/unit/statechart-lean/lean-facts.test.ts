@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { parseFacts, readFacts } from '../../../src/skills/statechart/scripts/lean/frontends/facts.ts'
+import { parseFacts, readFacts } from '../../../skills/statechart/scripts/lean/frontends/facts.ts'
 import { loadFacts, readFixture } from './lean-fixtures.ts'
 
 type Path = readonly (string | number)[]

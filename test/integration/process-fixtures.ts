@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { onTestFinished, vi } from 'vitest'
 
 import { parseJson } from '../../src/lib/validation.ts'
-import { hasErrorCode } from '../../src/support.ts'
-import type { Channel } from '../../src/worker-guard.mjs'
-import { type GuardIdentity, leasePath, processStart, receiptPath } from '../../src/worker-lease.mjs'
+import { hasErrorCode } from '../../src/internal/support.ts'
+import type { Channel } from '../../src/internal/worker-guard.mjs'
+import { type GuardIdentity, leasePath, processStart, receiptPath } from '../../src/internal/worker-lease.mjs'
 
 /** Whether this OS has the process groups and sessions a guard is built on. Windows tests cover the portable parts. */
 export const posix = process.platform !== 'win32'

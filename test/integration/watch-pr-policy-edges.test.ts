@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { failedCheck, fakeReader, passingCheck } from '../unit/watch-pr-bundled/fakes.test-helper.ts'
-import { WatcherQueryError } from '../../src/skills/poteto-mode/scripts/watch-pr/github.ts'
+import { WatcherQueryError } from '../../skills/poteto-mode/scripts/watch-pr/github.ts'
 import {
   applyQueueSnapshot,
   classifyPr,
@@ -12,7 +12,7 @@ import {
   runQueued,
   runSimple,
   selectTierMajorStackDecision
-} from '../../src/skills/poteto-mode/scripts/watch-pr/policy.ts'
+} from '../../skills/poteto-mode/scripts/watch-pr/policy.ts'
 import type {
   CiClean,
   CiFailing,
@@ -28,8 +28,8 @@ import type {
   PrSnapshot,
   PullRequestFacts,
   ReviewThread
-} from '../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const mergedTimestampPrNumber = 5
 const unknownHeadPrNumber = 6

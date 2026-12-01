@@ -5,17 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
-const ENTRY = path.join(
-  import.meta.dirname,
-  '..',
-  '..',
-  '..',
-  'src',
-  'skills',
-  'statechart',
-  'scripts',
-  'statechart.ts'
-)
+const ENTRY = path.join(import.meta.dirname, '..', '..', '..', 'skills', 'statechart', 'scripts', 'statechart.ts')
 
 const run = (cwd: string, ...args: string[]) => {
   const { status, stdout, stderr } = spawnSync(process.execPath, [ENTRY, ...args], {

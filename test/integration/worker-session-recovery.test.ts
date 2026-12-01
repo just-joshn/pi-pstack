@@ -4,7 +4,13 @@ import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
 
 import { parseJson } from '../../src/lib/validation.ts'
-import { type Lease, processStart, publishReceipt, receiptPath, writeLeaseSync } from '../../src/worker-lease.mjs'
+import {
+  type Lease,
+  processStart,
+  publishReceipt,
+  receiptPath,
+  writeLeaseSync
+} from '../../src/internal/worker-lease.mjs'
 import { delegated, fulfilled, type Host, host, noRepository, readResult } from './host.ts'
 import { deadGuard, identity, killGroup, posix, sleeper } from './process-fixtures.ts'
 import { flag } from './support.ts'

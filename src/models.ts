@@ -28,10 +28,10 @@ import {
   validateConfig
 } from './lib/models.ts'
 import { errorMessage, isRecord, parseJson } from './lib/validation.ts'
-import { modelName, WORKER_MODEL_ENTRY } from './model-probe.ts'
-import { atomicWrite, fail, hasErrorCode, type Notify, piBin, text } from './support.ts'
+import { modelName, WORKER_MODEL_ENTRY } from './internal/model-probe.ts'
+import { atomicWrite, fail, hasErrorCode, type Notify, piBin, text } from './internal/support.ts'
 
-export { modelName } from './model-probe.ts'
+export { modelName } from './internal/model-probe.ts'
 
 const canonicalConfigPath = () => join(getAgentDir(), 'pstack', 'models.json')
 const legacyConfigPath = () => join(getAgentDir(), 'pstack-models.json')
@@ -82,7 +82,7 @@ export const workerIsolation = [
 ]
 export const modelsInScope = (ctx: ExtensionContext) =>
   ctx.scopedModels.length ? ctx.scopedModels.map((m) => m.model) : ctx.modelRegistry.getAvailable()
-const modelProbePath = fileURLToPath(new URL('./model-probe.ts', import.meta.url))
+const modelProbePath = fileURLToPath(new URL('./internal/model-probe.ts', import.meta.url))
 const MODEL_PROBE_MAX_BYTES = 1_048_576
 const MODEL_PROBE_TIMEOUT_MS = 30_000
 const probeSucceeded = (run: ExecResult) => run.code === 0 && !run.killed && !run.truncated

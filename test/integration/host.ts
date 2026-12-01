@@ -19,8 +19,8 @@ import { afterAll, vi } from 'vitest'
 import type { PoolResult } from '../../src/lib/pool.ts'
 import { restore } from '../../src/lib/state.ts'
 import { emptyUsage, type WorkerUsage } from '../../src/lib/usage.ts'
-import type { RenderTheme } from '../../src/worker-view.ts'
-import type { runWorkerProcess } from '../../src/worker-process.ts'
+import type { RenderTheme } from '../../src/ui.ts'
+import type { runWorkerProcess } from '../../src/internal/worker-process.ts'
 import { fixture } from './fixture.ts'
 import { model, testContext, testPi, testRegistry } from './pi-fixture.ts'
 import { spawned } from './support.ts'
@@ -32,7 +32,7 @@ interface WorkerExec {
   usage: () => WorkerUsage
 }
 const workerExec = new AsyncLocalStorage<WorkerExec>()
-vi.mock('../../src/worker-process.ts', () => ({
+vi.mock('../../src/internal/worker-process.ts', () => ({
   runWorkerProcess: (async (run) => {
     const store = workerExec.getStore()
     assert(store, 'Expected a fake host for the worker')
@@ -53,7 +53,7 @@ vi.mock('../../src/worker-process.ts', () => ({
 // Vitest loads this module once per test file, so each file gets a sandbox and removes its own.
 export const sandbox = await mkdtemp(join(tmpdir(), 'pi-pstack-test-'))
 process.env.PI_CODING_AGENT_DIR = sandbox
-const { default: extension } = await import('../../src/index.ts')
+const { default: extension } = await import('../../extensions/pstack.ts')
 export const configFile = join(sandbox, 'pstack-models.json')
 
 type Context = ExtensionCommandContext & ExtensionToolContext

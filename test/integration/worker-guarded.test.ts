@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 
 import { isRecord, parseJson } from '../../src/lib/validation.ts'
-import { leasePath } from '../../src/worker-lease.mjs'
-import { runWorkerProcess, type WorkerRunOutcome } from '../../src/worker-process.ts'
+import { leasePath } from '../../src/internal/worker-lease.mjs'
+import { runWorkerProcess, type WorkerRunOutcome } from '../../src/internal/worker-process.ts'
 import { alive, groupAlive, posix, scratch, writerPids, writerScript } from './process-fixtures.ts'
 
 const id = 'worker-1-guarded'

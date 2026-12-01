@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
-import { runWorkerProcess, type WorkerRunOutcome } from '../../src/worker-process.ts'
+import { runWorkerProcess, type WorkerRunOutcome } from '../../src/internal/worker-process.ts'
 
 const reportLimitBytes = 65536
 const diagnosticsLimitBytes = 16384
@@ -325,4 +325,27 @@ test('counts each attempt as a turn', async () => {
   expect(result.usage.turns).toBe(assistantTurns)
   expect(result.usage.input).toBe(failedAttempt.input + recovered.input)
   expect(result.usage.contextTokens).toBe(recovered.totalTokens)
+})
+
+test('rejects a worker whose effective thinking level diverges from the selected policy', async () => {
+  const wrongLive = event({ type: 'thinking_level_changed', level: 'low' }) + assistant('ok') + settled
+  const live = await run(`process.stdout.write(${JSON.stringify(wrongLive)});`, { expectedThinking: 'high' })
+  expect(live).toMatchObject({
+    status: 'failed',
+    reason: 'Pi reported a different thinking level than the worker selection'
+  })
+
+  const wrongEntry =
+    event({ type: 'entry_appended', entry: { type: 'thinking_level_change', thinkingLevel: 'medium' } }) +
+    assistant('ok') +
+    settled
+  const entry = await run(`process.stdout.write(${JSON.stringify(wrongEntry)});`, { expectedThinking: 'high' })
+  expect(entry).toMatchObject({
+    status: 'failed',
+    reason: 'Pi reported a different thinking level than the worker selection'
+  })
+
+  const matching = event({ type: 'thinking_level_changed', level: 'high' }) + assistant('ok') + settled
+  const ok = await run(`process.stdout.write(${JSON.stringify(matching)});`, { expectedThinking: 'high' })
+  expect(ok.status).toBe('success')
 })

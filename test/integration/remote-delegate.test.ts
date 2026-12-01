@@ -9,10 +9,10 @@ import type {
 } from '@earendil-works/pi-coding-agent'
 import { expect, test, vi } from 'vitest'
 
-import { backgroundWorkers, listWorkers } from '../../src/background.ts'
-import { registerDelegation } from '../../src/delegate.ts'
+import { backgroundWorkers, listWorkers } from '../../src/internal/background.ts'
+import { registerDelegation } from '../../src/internal/delegate.ts'
 import { isRecord } from '../../src/lib/validation.ts'
-import { busyPaths } from '../../src/worktrees.ts'
+import { busyPaths } from '../../src/internal/worktrees.ts'
 import {
   absentCommit,
   configFor,

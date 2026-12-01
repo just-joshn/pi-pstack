@@ -8,7 +8,7 @@ import { commit, git, repo } from './repo.ts'
 import { flag, loadedExtensions } from './support.ts'
 
 // Load after the fake host registers the subprocess mock.
-const { workerArgs } = await import('../../src/delegate.ts')
+const { workerArgs } = await import('../../src/internal/delegate.ts')
 
 const stdio = { command: 'node', args: ['server.js', '--token', 'literal-secret'], exposure: 'direct' }
 const writeWorker = { mode: 'single', role: 'general-purpose', readOnly: false, tasks: ['use the server'] }
@@ -103,7 +103,11 @@ test('an approved write worker starts with the grant extension and file, never w
     },
     {
       customType: 'pstack.worker',
-      data: { workers: [expect.objectContaining({ id: worker.id, sessionDir: worker.sessionDir })] }
+      data: { workers: [expect.objectContaining({ id: worker.id, sessionDir: worker.sessionDir, status: 'queued' })] }
+    },
+    {
+      customType: 'pstack.worker',
+      data: { workers: [expect.objectContaining({ id: worker.id, sessionDir: worker.sessionDir, status: 'done' })] }
     }
   ])
 })

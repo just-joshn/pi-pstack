@@ -1,14 +1,14 @@
 import { inspect } from 'node:util'
 
-import type { Value } from '../../../src/skills/statechart/scripts/ir.ts'
-import { readConfig } from '../../../src/skills/statechart/scripts/frontends/config.ts'
-import { parseDot, parseState } from '../../../src/skills/statechart/scripts/frontends/dot.ts'
-import { readMarks } from '../../../src/skills/statechart/scripts/frontends/marks.ts'
-import { readMessages } from '../../../src/skills/statechart/scripts/frontends/messages.ts'
-import { readCounterexample, readTrace } from '../../../src/skills/statechart/scripts/frontends/trace.ts'
-import { parseValue } from '../../../src/skills/statechart/scripts/frontends/value.ts'
-import { readVerdict } from '../../../src/skills/statechart/scripts/frontends/verdict.ts'
-import { checkView } from '../../../src/skills/statechart/scripts/frontends/view.ts'
+import type { Value } from '../../../skills/statechart/scripts/ir.ts'
+import { readConfig } from '../../../skills/statechart/scripts/frontends/config.ts'
+import { parseDot, parseState } from '../../../skills/statechart/scripts/frontends/dot.ts'
+import { readMarks } from '../../../skills/statechart/scripts/frontends/marks.ts'
+import { readMessages } from '../../../skills/statechart/scripts/frontends/messages.ts'
+import { readCounterexample, readTrace } from '../../../skills/statechart/scripts/frontends/trace.ts'
+import { parseValue } from '../../../skills/statechart/scripts/frontends/value.ts'
+import { readVerdict } from '../../../skills/statechart/scripts/frontends/verdict.ts'
+import { checkView } from '../../../skills/statechart/scripts/frontends/view.ts'
 import { describe, expect, test } from 'vitest'
 
 const negativeSample = -42

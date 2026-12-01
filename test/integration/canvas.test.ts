@@ -5,7 +5,7 @@ import { expect, test } from 'vitest'
 const innerHtmlProperty = 'innerHTML'
 
 test('the review canvas renders diffs and reports malformed data without exposing it', async () => {
-  const filename = new URL('../../src/skills/pr-review-canvas/renderer.js', import.meta.url)
+  const filename = new URL('../../skills/pr-review-canvas/renderer.js', import.meta.url)
   const renderer = await readFile(filename, 'utf8')
   const payload = { textContent: JSON.stringify({ file: ['@@ -1 +1 @@', '-old', '+<new>'] }) }
   const target = { [innerHtmlProperty]: '', textContent: '', getAttribute: () => 'file' }

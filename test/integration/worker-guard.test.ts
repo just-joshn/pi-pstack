@@ -4,8 +4,8 @@ import { join } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
 
-import { type Channel, main, parseArgs, processChannel, runGuard } from '../../src/worker-guard.mjs'
-import { receiptPath } from '../../src/worker-lease.mjs'
+import { type Channel, main, parseArgs, processChannel, runGuard } from '../../src/internal/worker-guard.mjs'
+import { receiptPath } from '../../src/internal/worker-lease.mjs'
 import { guardId, guardRun, readLease, readReceipt, scratch, supervisor } from './process-fixtures.ts'
 
 const spawnMock = vi.hoisted(() => vi.fn())

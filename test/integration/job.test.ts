@@ -15,7 +15,7 @@ import { planRun, readJob } from '../../src/jobs/job-input.ts'
 import { runJob } from '../../src/jobs/run-job.ts'
 import { main as runCli } from '../../src/jobs/run-job.mjs'
 import { startRun } from '../../src/jobs/slack-watch.ts'
-import { srcDir } from '../../src/lib/resources.ts'
+import { packageRoot } from '../../src/lib/resources.ts'
 import { mcpExtensions } from '../../src/lib/mcp-access.ts'
 import { flag, loadedExtensions, spawned } from './support.ts'
 
@@ -332,7 +332,7 @@ test("a custom job that uses pstack tools loads this package's skills and extens
   const skills = flag(args, '--skill') ?? ''
   const extension = flag(args, '-e') ?? ''
   await access(join(skills, 'poteto-mode', 'SKILL.md'))
-  expect(extension).toBe(join(srcDir, 'index.ts'))
+  expect(extension).toBe(join(packageRoot, 'extensions', 'pstack.ts'))
   await access(extension)
 })
 

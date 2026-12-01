@@ -2,7 +2,7 @@ import { fixture } from './fixture.ts'
 import { expect, test } from 'vitest'
 
 import { startPlan, updateTask } from '../../src/lib/state.ts'
-import { planCall, planChecklist, planResult, planWidget } from '../../src/plan-view.ts'
+import { planCall, planChecklist, planResult, planWidget } from '../../src/ui.ts'
 import { host } from './host.ts'
 const theme = { fg: (color: string, text: string) => `<${color}>${text}` }
 const RENDER_WIDTH = 200
@@ -38,6 +38,8 @@ test('pstack_plan returns the plan it changed for the conversation to draw', asy
   expect(fixture('{ details: { tasks: unknown[] } }', started).details.tasks.length).toBe(2)
   const shown = await h.call('pstack_plan', { action: 'show' })
   expect(fixture('{ details: unknown }', shown).details).toStrictEqual(fixture('{ details: unknown }', started).details)
+  const rendered = h.render('pstack_plan', started, false).render(RENDER_WIDTH)
+  expect(rendered[0]?.trimEnd()).toBe('figure-it-out 0/2')
 })
 
 const line = (args: Parameters<typeof planCall>[0]) => planCall(args, theme).render(RENDER_WIDTH)[0]?.trimEnd()
@@ -62,16 +64,34 @@ test('a failed plan change shows its error, not an empty plan', () => {
   expect(shown[0]?.trimEnd()).toBe('<toolTitle>figure-it-out 0/1')
 })
 
-const WIDGET_LIMIT = 8
 const LONG_PLAN_STEPS = 10
 
 test('the todo widget truncates past eight steps and points to pstack_plan show', () => {
   const steps = Array.from({ length: LONG_PLAN_STEPS }, (_, i) => `step ${i + 1}`)
   const plan = startPlan('figure-it-out', 'long run', steps)
-  const lines = planWidget(plan)
-  expect(lines).toHaveLength(WIDGET_LIMIT + 1)
-  expect(lines?.[0]).toBe('[ ] 1. step 1')
-  expect(lines?.[WIDGET_LIMIT - 1]).toBe('[ ] 8. step 8')
-  expect(lines?.[WIDGET_LIMIT]).toBe('2 more steps in pstack_plan show')
+  const lines = planWidget(plan, {
+    workers: [{ id: 'worker-1', state: 'running' }],
+    loop: true,
+    verification: 'READY'
+  })
+  expect(lines).toStrictEqual([
+    'pstack · figure-it-out · 0/10 steps · 1 worker',
+    '',
+    '[ ] 1. step 1',
+    '[ ] 2. step 2',
+    '[ ] 3. step 3',
+    '[ ] 4. step 4',
+    '[ ] 5. step 5',
+    '[ ] 6. step 6',
+    '[ ] 7. step 7',
+    '[ ] 8. step 8',
+    '2 more steps in pstack_plan show',
+    '',
+    'Workers',
+    '  worker-1           running',
+    '',
+    'Loop: active',
+    'Verification: READY'
+  ])
   expect(planWidget(null)).toBeUndefined()
 })

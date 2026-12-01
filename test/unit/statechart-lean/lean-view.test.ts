@@ -1,7 +1,7 @@
 import { inspect } from 'node:util'
 import { describe, expect, test } from 'vitest'
-import { checkLeanView } from '../../../src/skills/statechart/scripts/lean/frontends/view.ts'
-import type { BranchViewInfo, CaseLabelInfo, LemmaViewInfo } from '../../../src/skills/statechart/scripts/lean/ir.ts'
+import { checkLeanView } from '../../../skills/statechart/scripts/lean/frontends/view.ts'
+import type { BranchViewInfo, CaseLabelInfo, LemmaViewInfo } from '../../../skills/statechart/scripts/lean/ir.ts'
 import { compileFixture, outputText } from './lean-fixtures.ts'
 
 const check = (view: { readonly [name: string]: unknown }) => checkLeanView(view, inspect)

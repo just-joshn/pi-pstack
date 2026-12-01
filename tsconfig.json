@@ -27,6 +27,15 @@
     "allowUnreachableCode": false,
     "allowUnusedLabels": false
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "benchmarks/**/*.ts", "scripts/**/*.ts", "*.config.ts"],
+  "include": [
+    "extensions/**/*.ts",
+    "src/**/*.ts",
+    "skills/statechart/scripts/**/*.ts",
+    "skills/poteto-mode/scripts/watch-pr/**/*.ts",
+    "test/**/*.ts",
+    "benchmarks/**/*.ts",
+    "scripts/**/*.ts",
+    "*.config.ts"
+  ],
   "exclude": ["node_modules", "dist", "coverage"]
 }

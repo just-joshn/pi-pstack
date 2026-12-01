@@ -3,15 +3,15 @@ import { PassThrough } from 'node:stream'
 
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { runWorkerProcess, type WorkerRunOutcome } from '../../src/worker-process.ts'
+import { runWorkerProcess, type WorkerRunOutcome } from '../../src/internal/worker-process.ts'
 
 const spawnMock = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:child_process')>()),
   spawn: spawnMock
 }))
-vi.mock('../../src/worker-lease.mjs', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/worker-lease.mjs')>()),
+vi.mock('../../src/internal/worker-lease.mjs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/internal/worker-lease.mjs')>()),
   guardSupported: () => true
 }))
 

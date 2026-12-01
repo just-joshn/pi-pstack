@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 
-import { groupExists, groupStatus, guardStatus, processStart } from '../../src/worker-lease.mjs'
+import { groupExists, groupStatus, guardStatus, processStart } from '../../src/internal/worker-lease.mjs'
 
 const execFileMock = vi.hoisted(() => vi.fn())
 const proc = vi.hoisted(() => ({ stat: new Map<string, string>() }))

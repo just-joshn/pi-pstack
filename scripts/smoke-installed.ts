@@ -56,7 +56,7 @@ try {
 }
 process.stdout.write('Packed extension loaded through Pi and persisted both mode flags.\n')
 
-const scripts = resolve(packageDir, 'src/skills/statechart/scripts')
+const scripts = resolve(packageDir, 'skills/statechart/scripts')
 const nativeWindows = process.platform === 'win32'
 const program = nativeWindows ? process.execPath : resolve(scripts, 'statechart')
 const flags = nativeWindows

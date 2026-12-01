@@ -69,7 +69,7 @@ When you want to stop, type `/poteto-mode --off`.
 | `/pstack-pause`                           | Stop the loop and local workers and save a resume note.          |
 | `/setup-pstack`                           | Pick models. `/setup-pstack show` shows what you picked.         |
 
-Run a skill directly with Pi's `/skill:<name>` command. For example, use `/skill:arena` to compare implementations, `/skill:tdd` to follow test-driven development, or `/skill:why` to trace a decision. The [workflow guide](src/docs/guide/README.md) explains which skill to use.
+Run a skill directly with Pi's `/skill:<name>` command. For example, use `/skill:arena` to compare implementations, `/skill:tdd` to follow test-driven development, or `/skill:why` to trace a decision. The [workflow guide](docs/guide/README.md) explains which skill to use.
 
 ## The to-do list
 
@@ -112,7 +112,9 @@ Each worker saves a transcript, a bounded report, and private diagnostics. A fai
 
 Write workers can request named project MCP servers with `mcpServers`. Pi must trust the parent project, and you must approve the entries shown for this call. The worker's checkout stays untrusted. Read-only workers and Benny delegates cannot request these grants.
 
-A foreground worker has a 30-minute run deadline. A background worker has no deadline. A completed batch can wake the parent once. On Linux and macOS, an independent guard stops the local Pi process group if its parent dies. A saved worker can resume only after its prior writer is proven gone. Use `pstack_workers` to list, wait for or stop a worker. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue that worker after it exits. A delegate with an explicit `base` gets a detached checkout at that revision even when it is read-only. For read-only work on a separately provisioned machine, configure a [remote worker target](src/reference/REMOTE-WORKERS.md). Pstack never falls back to local execution when you request that target.
+Set `runtime: "sdk"` to run a local worker as an in-process Pi SDK session instead of a separate `pi` process. Remote workers and `mcpServers` grants need the default subprocess runtime.
+
+A foreground worker has a 30-minute run deadline. A background worker has no deadline. A completed batch can wake the parent once. On Linux and macOS, an independent guard stops the local Pi process group if its parent dies. A saved worker can resume only after its prior writer is proven gone. Use `pstack_workers` to list, wait for or stop a worker. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue that worker after it exits. A delegate with an explicit `base` gets a detached checkout at that revision even when it is read-only. For read-only work on a separately provisioned machine, configure a [remote worker target](docs/reference/REMOTE-WORKERS.md). Pstack never falls back to local execution when you request that target.
 
 ## Picking models
 
@@ -149,7 +151,7 @@ Benny is an extra you can set up. It watches a Slack channel for bug reports.
 2. If it is a real bug, a second job tries to make the bug happen again and records proof.
 3. If it can, it suggests a small fix as a draft pull request. It never merges anything.
 
-To set it up, point Pi at [`src/automations/benny/FOR_AGENTS.md`](src/automations/benny/FOR_AGENTS.md) and say which project to use. Pi walks you through the rest.
+To set it up, point Pi at [`automations/benny/FOR_AGENTS.md`](automations/benny/FOR_AGENTS.md) and say which project to use. Pi walks you through the rest.
 
 Benny's coordinator handles the work without delegates. The runner cannot prove that a local delegate has no Slack access, so it removes `pstack_delegate` from Benny jobs, including older job files. Use a dedicated computer or account if you leave Benny running alone. If the watcher reports an unconfirmed run, inspect its `runs/` directory before retrying. Benny does not replay a claim that may already have changed Slack or the tracker.
 
@@ -171,8 +173,8 @@ npm run verify
 - `npm run bench` measures todo initialization for Feature and Autopilot-full.
 - `npm run verify` also runs coverage, audits dependencies, inspects the package, and runs the package smoke test. It stops at the first failed check.
 - `npm run test:package` checks the tarball for nested installs and local credential or Pi state files. It then installs the tarball in a temporary directory and loads the extension without making model calls. The default host is the pinned Pi version. Use `npm run test:package -- 1.6.0` to check Pi 1.6.0.
-- Statechart draws TLA+ state graphs and Lean 4.34.1 proof charts. Live checks run trusted project code and need the matching toolchain. The root suite also tests both modes offline. From `src/skills/statechart/scripts`, `npm test` and `npm run test:coverage` run standalone Node tests.
-- The root Vitest suite includes the bundled `watch-pr` tests. To check that the same tests also pass under the standalone runtime, use Bun 1.4.5. In `src/skills/poteto-mode/scripts`, run `bun install --frozen-lockfile --ignore-scripts`, `bun run typecheck`, and `bun run test`.
+- Statechart draws TLA+ state graphs and Lean 4.34.1 proof charts. Live checks run trusted project code and need the matching toolchain. The root suite also tests both modes offline. From `skills/statechart/scripts`, `npm test` and `npm run test:coverage` run standalone Node tests.
+- The root Vitest suite includes the bundled `watch-pr` tests. To check that the same tests also pass under the standalone runtime, use Bun 1.4.5. In `skills/poteto-mode/scripts`, run `bun install --frozen-lockfile --ignore-scripts`, `bun run typecheck`, and `bun run test`.
 
 ### Release on npm
 
@@ -202,17 +204,18 @@ If any candidate fails provenance or changelog verification, the sync writes not
 
 | Folder                   | What is in it                                                 |
 | ------------------------ | ------------------------------------------------------------- |
-| `src/`                   | Everything the installed package uses.                        |
-| `src/skills/`            | The 77 skills and the 22 plans (in `poteto-mode/playbooks/`). |
-| `src/agents/`            | Instructions for the different kinds of workers.              |
-| `src/docs/guide/`        | The guide.                                                    |
-| `src/automations/benny/` | Benny.                                                        |
-| `src/jobs/`              | The parts that run Benny without you watching.                |
-| `src/reference/`         | Notes on what matches the original and what does not.         |
+| `extensions/pstack.ts`   | Pi extension entry point.                                     |
+| `src/`                   | Core extension modules (`mode`, `models`, `todos`, `workers`, `loop`, `state`, `verification`, `ui`) and internal helpers. |
+| `skills/`                | The 77 skills and the 22 plans (in `poteto-mode/playbooks/`). |
+| `agents/`                | Instructions for the different kinds of workers.              |
+| `upstream/`              | Pinned upstream revisions and Team Kit rules.                 |
+| `docs/guide/`            | The guide.                                                    |
+| `automations/benny/`     | Benny.                                                        |
+| `docs/reference/`        | Notes on what matches the original and what does not.         |
 | `test/`                  | Vitest suites and standalone Statechart checks.               |
 | `tests/`                 | Test fixtures and the release writer shell check.             |
 
-The bundled skills, plans, agents, guide and Benny come from the upstream projects. Preserve runtime-independent wording when making a port. The [flowchart audit](src/reference/FLOWCHART-CONFORMANCE.md) distinguishes shipped behavior from conditional and unverified parity.
+The bundled skills, plans, agents, guide and Benny come from the upstream projects. Preserve runtime-independent wording when making a port. The [flowchart audit](docs/reference/FLOWCHART-CONFORMANCE.md) distinguishes shipped behavior from conditional and unverified parity.
 
 ## Where it came from
 
@@ -225,4 +228,4 @@ This package is built from two projects in [cursor/plugins](https://github.com/c
 
 This package's own code uses the MIT License. See [`LICENSE`](LICENSE).
 
-The parts copied from pstack and Cursor Team Kit also use the MIT License. Their license notices are in [`src/licenses/`](src/licenses/README.md), with a list of which files came from where.
+The parts copied from pstack and Cursor Team Kit also use the MIT License. Their license notices are in [`licenses/`](licenses/README.md), with a list of which files came from where.

@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
-PLAYBOOKS = ROOT / "src/skills/poteto-mode/playbooks"
+PLAYBOOKS = ROOT / "skills/poteto-mode/playbooks"
 OUTPUT = Path("src/lib/playbook-steps.json")
 
 

@@ -33,7 +33,8 @@ test(
     expect(JSON.stringify(operator.entries), 'the session records digests, not the entry').not.toContain(marker)
     expect(operator.entries).toMatchObject([
       { customType: 'pstack.authorization', data: { action: 'mcp-worker', servers: [{ name: 'fixture' }] } },
-      { customType: 'pstack.worker', data: { workers: [expect.objectContaining({ sessionDir })] } }
+      { customType: 'pstack.worker', data: { workers: [expect.objectContaining({ sessionDir, status: 'queued' })] } },
+      { customType: 'pstack.worker', data: { workers: [expect.objectContaining({ sessionDir, status: 'done' })] } }
     ])
   }
 )

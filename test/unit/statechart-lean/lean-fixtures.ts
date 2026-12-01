@@ -1,9 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseFacts } from '../../../src/skills/statechart/scripts/lean/frontends/facts.ts'
-import type { Facts, LeanCompileOptions } from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { compileLean } from '../../../src/skills/statechart/scripts/lean/pipeline.ts'
+import { parseFacts } from '../../../skills/statechart/scripts/lean/frontends/facts.ts'
+import type { Facts, LeanCompileOptions } from '../../../skills/statechart/scripts/lean/ir.ts'
+import { compileLean } from '../../../skills/statechart/scripts/lean/pipeline.ts'
 
 /**
  * Lean runs recorded once against Lean v4.34.1. Each folder holds the facts as extracted and the files the

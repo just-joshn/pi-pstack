@@ -2,9 +2,9 @@ import { inspect } from 'node:util'
 
 import { describe, expect, test } from 'vitest'
 
-import { checkView } from '../../src/skills/statechart/scripts/frontends/view.ts'
-import type { CheckResult, Graph, Rule, Spec, State, Step, Vars } from '../../src/skills/statechart/scripts/ir.ts'
-import { compile } from '../../src/skills/statechart/scripts/pipeline.ts'
+import { checkView } from '../../skills/statechart/scripts/frontends/view.ts'
+import type { CheckResult, Graph, Rule, Spec, State, Step, Vars } from '../../skills/statechart/scripts/ir.ts'
+import { compile } from '../../skills/statechart/scripts/pipeline.ts'
 
 const SAFE: Rule = { kind: 'invariant', name: 'Safe' }
 const DEADLOCK: Rule = { kind: 'deadlock', name: 'NoDeadlock' }

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { BuildSystemPromptOptions } from '@earendil-works/pi-coding-agent'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
-import { potetoFileContext, srcDir } from '../../src/lib/resources.ts'
+import { packageRoot, potetoFileContext } from '../../src/lib/resources.ts'
 import { ROOT_WAKE_SECONDS } from '../../src/lib/state.ts'
 import { fixture } from './fixture.ts'
 import { type Host, host, planned, readResult, type ToolResponse } from './host.ts'
@@ -191,9 +191,23 @@ test('the native todo widget reflects plan updates and clears on a fresh task', 
   const h = host()
   h.ctx.ui.setWidget = vi.fn()
   await h.call('pstack_plan', { action: 'custom', goal: 'verify', steps: ['check'] })
-  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', ['[ ] 1. check'])
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', [
+    'pstack · figure-it-out · 0/1 steps',
+    '',
+    '[ ] 1. check',
+    '',
+    'Loop: inactive',
+    'Verification: pending'
+  ])
   await h.call('pstack_plan', { action: 'update', task: 1, status: 'done', evidence: 'verified' })
-  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', ['[x] 1. check'])
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', [
+    'pstack · figure-it-out · 1/1 steps',
+    '',
+    '[x] 1. check',
+    '',
+    'Loop: inactive',
+    'Verification: pending'
+  ])
   await h.cmd('poteto-mode', 'new task check model setup')
   expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-todos', undefined)
 })
@@ -221,8 +235,10 @@ test('command activation, explicit plan, native tool update and restore', async 
   expect(h.state().mode).toBe(true)
   const prompt = (await promptSection(h)).sections?.['pstack']
   assert(prompt)
-  expect(prompt.includes(`Persistent poteto-mode. File: ${join(srcDir, 'skills/poteto-mode/SKILL.md')}\n`)).toBeTruthy()
-  expect(prompt.includes(`other relative paths resolve from ${join(srcDir, 'skills/poteto-mode')}.`)).toBeTruthy()
+  expect(
+    prompt.includes(`Persistent poteto-mode. File: ${join(packageRoot, 'skills/poteto-mode/SKILL.md')}\n`)
+  ).toBeTruthy()
+  expect(prompt.includes(`other relative paths resolve from ${join(packageRoot, 'skills/poteto-mode')}.`)).toBeTruthy()
   expect(prompt.includes('## Subagents')).toBeTruthy()
   const started = await h.call('pstack_plan', { action: 'start', route: 'bug-fix', goal: 'repair' })
   expect(started.content[0]?.text).toContain('### Bug fix')
@@ -326,15 +342,15 @@ test('Team Kit rules appear in their own system-prompt section only while poteto
   expect(prompt).toMatch(/# Exhaustive TypeScript switches/)
   const [imports, switches, router] = await Promise.all(
     [
-      'reference/rules/no-inline-imports.md',
-      'reference/rules/typescript-exhaustive-switch.md',
+      'upstream/rules/no-inline-imports.md',
+      'upstream/rules/typescript-exhaustive-switch.md',
       'skills/poteto-mode/SKILL.md'
-    ].map((path) => readFile(join(srcDir, path), 'utf8'))
+    ].map((path) => readFile(join(packageRoot, path), 'utf8'))
   )
   expect(prompt).toBe(
     [
       ['Team Kit rules:', imports, switches].join('\n\n'),
-      `Persistent poteto-mode. ${potetoFileContext(join(srcDir, 'skills/poteto-mode/SKILL.md'))}\n\n${router}`
+      `Persistent poteto-mode. ${potetoFileContext(join(packageRoot, 'skills/poteto-mode/SKILL.md'))}\n\n${router}`
     ].join('\n\n')
   )
 })
@@ -496,7 +512,54 @@ test('starting a playbook plan returns where the playbook is, so its paths resol
   )
   expect(
     started.location.includes(
-      `File: ${join(srcDir, 'skills/poteto-mode/playbooks/babysit.md')}\nA path starting with ../`
+      `File: ${join(packageRoot, 'skills/poteto-mode/playbooks/babysit.md')}\nA path starting with ../`
     )
   ).toBeTruthy()
+})
+
+test('pause blocks pstack_ship and pstack_wake start at tool_call while allowing read-only wake show', async () => {
+  const h = host()
+  await h.call('pstack_plan', { action: 'start', route: 'feature', goal: 'hold' })
+  await h.cmd('pstack-pause')
+  expect(h.emit('tool_call', { toolName: 'pstack_ship', input: {} })).toMatchObject({ block: true })
+  expect(h.emit('tool_call', { toolName: 'pstack_wake', input: { action: 'start' } })).toMatchObject({ block: true })
+  expect(h.emit('tool_call', { toolName: 'pstack_wake', input: { action: 'show' } })).toBeUndefined()
+})
+
+test('compaction saves a workflow checkpoint and before_agent_start preserves active loop state', async () => {
+  const h = host({ confirm: true })
+  await h.emit('session_before_compact')
+  await expect(readFile(join(h.artifacts, 'compaction-checkpoint.json'), 'utf8')).rejects.toMatchObject({
+    code: 'ENOENT'
+  })
+  await h.call('pstack_plan', { action: 'start', route: 'bug-fix', goal: 'survive compaction' })
+  await h.cmd('loop', '30 3 tests pass')
+  await h.emit('session_before_compact')
+  const saved: unknown = JSON.parse(await readFile(join(h.artifacts, 'compaction-checkpoint.json'), 'utf8'))
+  expect(saved).toMatchObject({
+    plan: expect.objectContaining({ route: 'bug-fix', goal: 'survive compaction' }),
+    wake: expect.objectContaining({ seconds: 30, max: 3, predicate: 'tests pass', running: true })
+  })
+  const prompt = (await promptSection(h)).sections?.['pstack']
+  expect(prompt).toContain('Active wake loop')
+  expect(prompt).toContain('tests pass')
+})
+
+test('a due wake that cannot continue at agent_before_settle is delivered on agent_settled', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const h = host({ confirm: true })
+  h.ctx.isIdle = () => false
+  await h.cmd('loop', '5 2 green')
+  vi.advanceTimersByTime(WAKE_INTERVAL_MS)
+  expect(
+    h.emit('agent_before_settle', { entries: [], outcome: 'completed', context: { canContinue: false } })
+  ).toBeUndefined()
+  expect(h.messages).toStrictEqual([])
+  h.ctx.isIdle = () => true
+  h.emit('agent_settled', { aborted: false })
+  expect(h.messages).toHaveLength(1)
+  expect(h.messages[0]).toContain('Wake 1/2')
 })

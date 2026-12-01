@@ -3,17 +3,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
-import { LEAN_OUTPUT_LIMIT, runChild } from '../../../src/skills/statechart/scripts/lean/child.ts'
-import { SUPPORTED_LEAN } from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { findPackageRoot, resolveToolchain } from '../../../src/skills/statechart/scripts/lean/resolve.ts'
+import { LEAN_OUTPUT_LIMIT, runChild } from '../../../skills/statechart/scripts/lean/child.ts'
+import { SUPPORTED_LEAN } from '../../../skills/statechart/scripts/lean/ir.ts'
+import { findPackageRoot, resolveToolchain } from '../../../skills/statechart/scripts/lean/resolve.ts'
 import {
   assertSupportedLean,
   miseLeanTool,
   parseLeanToolchain,
   platformKeyOf,
   SUPPORTED_RELEASES
-} from '../../../src/skills/statechart/scripts/lean/toolchain.ts'
-import leanPin from '../../../src/skills/statechart/scripts/lean/lean-pin.json' with { type: 'json' }
+} from '../../../skills/statechart/scripts/lean/toolchain.ts'
+import leanPin from '../../../skills/statechart/scripts/lean/lean-pin.json' with { type: 'json' }
 import { type Call, fakeProcesses, type Reply, spawnMock } from './fake-spawn.ts'
 
 vi.mock('node:child_process', async (original) => {

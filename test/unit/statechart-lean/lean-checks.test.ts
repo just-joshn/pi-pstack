@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import type { Facts, Goal, ProofTree, Script } from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { checkAxioms, checkTree } from '../../../src/skills/statechart/scripts/lean/passes/check.ts'
-import { contract } from '../../../src/skills/statechart/scripts/lean/passes/contract.ts'
+import type { Facts, Goal, ProofTree, Script } from '../../../skills/statechart/scripts/lean/ir.ts'
+import { checkAxioms, checkTree } from '../../../skills/statechart/scripts/lean/passes/check.ts'
+import { contract } from '../../../skills/statechart/scripts/lean/passes/contract.ts'
 import { loadFacts } from './lean-fixtures.ts'
 
 describe('checkAxioms', () => {

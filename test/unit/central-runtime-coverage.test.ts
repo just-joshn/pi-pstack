@@ -3,10 +3,10 @@ import { Buffer } from 'node:buffer'
 import { DEFAULT_MAX_BYTES } from '@earendil-works/pi-coding-agent'
 import { expect, test } from 'vitest'
 
-import { backgroundWorkers } from '../../src/background.ts'
-import { verifiedPrefix } from '../../src/forge.ts'
-import { fail, hasErrorCode, result, text, tsvRow } from '../../src/support.ts'
-import { runWorkerProcess } from '../../src/worker-process.ts'
+import { backgroundWorkers } from '../../src/internal/background.ts'
+import { verifiedPrefix } from '../../src/internal/forge.ts'
+import { fail, hasErrorCode, result, text, tsvRow } from '../../src/internal/support.ts'
+import { runWorkerProcess } from '../../src/internal/worker-process.ts'
 
 const HEAD_LENGTH = 40
 const SHA = 'a'.repeat(HEAD_LENGTH)

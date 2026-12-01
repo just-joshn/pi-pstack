@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { workerMain } from '../../../src/skills/statechart/scripts/worker.ts'
+import { workerMain } from '../../../skills/statechart/scripts/worker.ts'
 import { corpusDir } from '../statechart-lean/lean-fixtures.ts'
 
 const dirs: string[] = []

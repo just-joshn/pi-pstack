@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import '../../src/index.ts'
+import '../../extensions/pstack.ts'
 import { host, readResult, sandbox } from './host.ts'
 
 test('an extension imported before the test host still uses only the sandbox', async () => {

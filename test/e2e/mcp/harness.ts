@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url'
 import { onTestFinished, vi } from 'vitest'
 
 import { piCli } from './pinned-pi.ts'
-import { workerArgs } from '../../../src/delegate.ts'
-import { hasErrorCode } from '../../../src/support.ts'
-import { runWorkerProcess } from '../../../src/worker-process.ts'
+import { workerArgs } from '../../../src/internal/delegate.ts'
+import { hasErrorCode } from '../../../src/internal/support.ts'
+import { runWorkerProcess } from '../../../src/internal/worker-process.ts'
 import { spawned } from '../../integration/support.ts'
 
 const WORKER_TIMEOUT_MS = 60_000

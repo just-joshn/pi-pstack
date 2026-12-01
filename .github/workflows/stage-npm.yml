@@ -102,12 +102,12 @@ jobs:
       - name: Check, test, audit, and inspect the package
         run: |
           npm run check
-          npm --prefix src/skills/statechart/scripts run test:coverage
+          npm --prefix skills/statechart/scripts run test:coverage
           npm run test:coverage
           npm run audit
           npm run pack:check
       - name: Test bundled watch-pr
-        working-directory: src/skills/poteto-mode/scripts
+        working-directory: skills/poteto-mode/scripts
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun run typecheck

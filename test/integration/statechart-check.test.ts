@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import { expect, test, vi } from 'vitest'
 
-import { check } from '../../src/skills/statechart/scripts/run.ts'
+import { check } from '../../skills/statechart/scripts/run.ts'
 
 const fixtures = fileURLToPath(new URL('../../tests/fixtures/statechart-check/', import.meta.url))
 

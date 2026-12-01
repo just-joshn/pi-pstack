@@ -2,8 +2,8 @@ import { inspect } from 'node:util'
 
 import { expect, test } from 'vitest'
 
-import { parseValue } from '../../src/skills/statechart/scripts/frontends/value.ts'
-import { checkView } from '../../src/skills/statechart/scripts/frontends/view.ts'
+import { parseValue } from '../../skills/statechart/scripts/frontends/value.ts'
+import { checkView } from '../../skills/statechart/scripts/frontends/view.ts'
 
 const three = 3
 const unknownColor = 7

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { scriptedModel, type workspace } from './harness.ts'
 import { piCli } from './pinned-pi.ts'
 
-const pstack = fileURLToPath(new URL('../../../src/index.ts', import.meta.url))
+const pstack = fileURLToPath(new URL('../../../extensions/pstack.ts', import.meta.url))
 const PARENT_TIMEOUT_MS = 90_000
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 

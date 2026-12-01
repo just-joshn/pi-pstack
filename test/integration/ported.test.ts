@@ -3,7 +3,7 @@ import { join, relative } from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { srcDir } from '../../src/lib/resources.ts'
+import { packageRoot, srcDir } from '../../src/lib/resources.ts'
 
 const minimumPortedFiles = 100
 
@@ -15,7 +15,7 @@ function markdown(dir: string): string[] {
   })
 }
 
-const ported = ['skills', 'agents', 'docs', 'automations'].flatMap((dir) => markdown(join(srcDir, dir)))
+const ported = ['skills', 'agents', 'docs/guide', 'automations'].flatMap((dir) => markdown(join(packageRoot, dir)))
 
 const cursorOnly = [
   /\.cursor\b/,
@@ -35,7 +35,7 @@ test('the ported files name Pi mechanisms, not Cursor ones', () => {
   for (const path of ported) {
     const text = readFileSync(path, 'utf8')
     for (const pattern of cursorOnly)
-      expect(text, `${relative(srcDir, path)} still says ${pattern}`).not.toMatch(pattern)
+      expect(text, `${relative(packageRoot, path)} still says ${pattern}`).not.toMatch(pattern)
   }
 })
 
@@ -58,11 +58,11 @@ const retiredCommands = [
 ]
 
 test('shipped runtime code does not reference retired commands or catalog tools', () => {
-  const files = sourceFiles(srcDir)
+  const files = [...sourceFiles(join(packageRoot, 'extensions')), ...sourceFiles(srcDir)]
   expect(files.length).toBeGreaterThan(0)
   for (const path of files) {
     const text = readFileSync(path, 'utf8')
     for (const pattern of retiredCommands)
-      expect(text, `${relative(srcDir, path)} still references retired ${pattern}`).not.toMatch(pattern)
+      expect(text, `${relative(packageRoot, path)} still references retired ${pattern}`).not.toMatch(pattern)
   }
 })

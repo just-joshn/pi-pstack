@@ -8,17 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { corpusDir, corpusNames, readFixture } from '../../unit/statechart-lean/lean-fixtures.ts'
 
-const ENTRY = path.join(
-  import.meta.dirname,
-  '..',
-  '..',
-  '..',
-  'src',
-  'skills',
-  'statechart',
-  'scripts',
-  'statechart.ts'
-)
+const ENTRY = path.join(import.meta.dirname, '..', '..', '..', 'skills', 'statechart', 'scripts', 'statechart.ts')
 const LAUNCHER = path.join(path.dirname(ENTRY), 'statechart')
 const TIMEOUT_MS = 30_000
 const POLL_MS = 50

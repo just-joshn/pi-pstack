@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { statechartMain, USAGE } from '../../../src/skills/statechart/scripts/statechart.ts'
+import { statechartMain, USAGE } from '../../../skills/statechart/scripts/statechart.ts'
 
 const fake = vi.hoisted(() => ({ spawn: vi.fn(), killGroup: vi.fn() }))
 
@@ -14,7 +14,7 @@ vi.mock('node:child_process', async (original) => ({
   spawn: fake.spawn
 }))
 
-vi.mock('../../../src/skills/statechart/scripts/kill.ts', () => ({ killGroup: fake.killGroup }))
+vi.mock('../../../skills/statechart/scripts/kill.ts', () => ({ killGroup: fake.killGroup }))
 
 class FakeChild extends EventEmitter {
   readonly pid = 6_100

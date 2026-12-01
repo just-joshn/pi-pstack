@@ -28,7 +28,7 @@ import {
   stripCasePrefix,
   summarizeDoc,
   trustStatusOf
-} from '../../../src/skills/statechart/scripts/lean/ir.ts'
+} from '../../../skills/statechart/scripts/lean/ir.ts'
 
 const ONE = 1
 const WIDTH = { eight: 8, ten: 10, eleven: 11, twelve: 12, thirty: 30, forty: 40 }

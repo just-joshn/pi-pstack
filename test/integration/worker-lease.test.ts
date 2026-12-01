@@ -16,7 +16,7 @@ import {
   type Receipt,
   receiptPath,
   writeLeaseSync
-} from '../../src/worker-lease.mjs'
+} from '../../src/internal/worker-lease.mjs'
 import { alive, killGroup, posix, scratch, sleeper } from './process-fixtures.ts'
 
 const receipt = (outcome: Receipt['outcome'], by: Receipt['by']): Receipt => ({

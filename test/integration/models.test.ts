@@ -35,7 +35,7 @@ import {
   sandbox,
   swarm
 } from './host.ts'
-import modelProbe from '../../src/model-probe.ts'
+import modelProbe from '../../src/internal/model-probe.ts'
 import { testContext, testPi, testRegistry } from './pi-fixture.ts'
 import { flag, nth } from './support.ts'
 
@@ -424,7 +424,7 @@ test("model families follow arena's prefixes", () => {
 })
 
 test('the file shape setup-pstack shows is one pstack_delegate accepts', async () => {
-  const skill = await readFile(new URL('../../src/skills/setup-pstack/SKILL.md', import.meta.url), 'utf8')
+  const skill = await readFile(new URL('../../skills/setup-pstack/SKILL.md', import.meta.url), 'utf8')
   const example = /```\n(\{[\s\S]*?\n\})\n```/.exec(skill)?.[1]
   if (example === undefined) throw new Error('the setup skill shows no configuration example')
   const config = parseModelConfig(JSON.parse(example))

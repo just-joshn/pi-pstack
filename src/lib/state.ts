@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import revisions from '../upstream/revisions.json' with { type: 'json' }
+import revisions from '../../upstream/revisions.json' with { type: 'json' }
 import { playbookSteps } from './playbooks.ts'
 import { isRecord } from './validation.ts'
 

@@ -10,7 +10,7 @@ import {
   settleWriter,
   summarizeWriter,
   type WriterTarget
-} from '../../src/worker-recovery.ts'
+} from '../../src/internal/worker-recovery.ts'
 import {
   type Lease,
   leasePath,
@@ -18,12 +18,12 @@ import {
   type Receipt,
   receiptPath,
   writeLeaseSync
-} from '../../src/worker-lease.mjs'
+} from '../../src/internal/worker-lease.mjs'
 import { scratch } from './process-fixtures.ts'
 
 const kernel = vi.hoisted(() => ({ guard: vi.fn(), group: vi.fn() }))
-vi.mock('../../src/worker-lease.mjs', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/worker-lease.mjs')>()),
+vi.mock('../../src/internal/worker-lease.mjs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/internal/worker-lease.mjs')>()),
   guardStatus: kernel.guard,
   groupStatus: kernel.group
 }))

@@ -55,7 +55,7 @@ jobs:
         run: npm run check
       - name: Test the bundled Statechart CLI
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.primary == true }}
-        working-directory: src/skills/statechart/scripts
+        working-directory: skills/statechart/scripts
         run: npm run test:coverage
       - name: Test with coverage
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.primary == true }}
@@ -82,7 +82,7 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: src/skills/poteto-mode/scripts
+        working-directory: skills/poteto-mode/scripts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

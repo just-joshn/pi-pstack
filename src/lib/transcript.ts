@@ -9,18 +9,27 @@ function sessionMessages(raw: string) {
       isRecord(entry) && entry['type'] === 'message' && isRecord(entry['message']) ? [entry['message']] : []
     )
 }
+const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function modelPatterns(model: string) {
+  const parts = [model, ...(model.includes('/') ? [model.slice(model.indexOf('/') + 1)] : [])].filter(Boolean)
+  return [...new Set(parts)].map((part) => new RegExp(escapePattern(part), 'gi'))
+}
+
 export function blindTranscript(raw: string, model: string) {
+  const patterns = modelPatterns(model)
   return sessionMessages(raw)
     .map((m) =>
-      JSON.stringify({
-        role: m['role'],
-        content: m['content'],
-        toolName: m['toolName'],
-        toolCallId: m['toolCallId'],
-        isError: m['isError']
-      })
-        .replaceAll(model, '[redacted-model]')
-        .replaceAll(model.split('/').slice(1).join('/'), '[redacted-model]')
+      patterns.reduce(
+        (text, pattern) => text.replace(pattern, '[redacted-model]'),
+        JSON.stringify({
+          role: m['role'],
+          content: m['content'],
+          toolName: m['toolName'],
+          toolCallId: m['toolCallId'],
+          isError: m['isError']
+        })
+      )
     )
     .join('\n')
 }

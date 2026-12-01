@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { expect, test } from 'vitest'
-import { hasErrorCode } from '../../src/support.ts'
+import { hasErrorCode } from '../../src/internal/support.ts'
 
 test('AGENTS.md links to the single repository rule set', async () => {
   const agents = await readFile(new URL('../../AGENTS.md', import.meta.url), 'utf8')

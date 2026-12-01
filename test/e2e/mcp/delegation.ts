@@ -6,9 +6,9 @@ import type { ExtensionToolContext } from '@earendil-works/pi-coding-agent'
 
 // The harness comes first: it pins the Pi binary before src/support.ts reads it.
 import { scriptedModel, type workspace } from './harness.ts'
-import { backgroundWorkers } from '../../../src/background.ts'
-import { registerDelegation } from '../../../src/delegate.ts'
-import { busyPaths } from '../../../src/worktrees.ts'
+import { backgroundWorkers } from '../../../src/internal/background.ts'
+import { registerDelegation } from '../../../src/internal/delegate.ts'
+import { busyPaths } from '../../../src/internal/worktrees.ts'
 import { fixture } from '../../integration/fixture.ts'
 import { model, testContext, testPi, testRegistry } from '../../integration/pi-fixture.ts'
 

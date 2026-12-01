@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { readConfig } from '../../src/skills/statechart/scripts/frontends/config.ts'
+import { readConfig } from '../../skills/statechart/scripts/frontends/config.ts'
 
 const read = (text: string) => readConfig({ file: 'M.cfg', text })
 

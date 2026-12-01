@@ -1,0 +1,112 @@
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { type Static, Type } from 'typebox'
+
+import { mergeRoutes } from './internal/forge.ts'
+import { fail, result, stringEnum, unreachable } from './internal/support.ts'
+import { hasPlaybook, readPlaybook } from './lib/playbooks.ts'
+import {
+  addTasks,
+  isTaskStatus,
+  planComplete,
+  startPlan,
+  stopped,
+  summary,
+  taskStatuses,
+  updateTask
+} from './lib/state.ts'
+import type { ModeSession } from './mode.ts'
+import { planCall, planResult } from './ui.ts'
+
+const planParameters = Type.Object({
+  action: stringEnum(['start', 'custom', 'add', 'show', 'update', 'finish', 'resume']),
+  route: Type.Optional(Type.String()),
+  goal: Type.Optional(Type.String()),
+  steps: Type.Optional(Type.Array(Type.String())),
+  task: Type.Optional(Type.Integer()),
+  status: Type.Optional(stringEnum(taskStatuses)),
+  evidence: Type.Optional(Type.String())
+})
+
+async function approveRun(ctx: ExtensionContext, route: string, goal: string) {
+  const canMerge = mergeRoutes.includes(route)
+  if (!canMerge && route !== 'autopilot-stack') return false
+  const scope = canMerge ? 'Merges still need exact-head approval.' : 'This route cannot merge.'
+  if (!ctx.hasUI || !(await ctx.ui.confirm(`Start ${route}?`, `${goal}\n${scope}`)))
+    fail(`Starting ${route} requires operator approval`)
+  return true
+}
+
+async function runPlanAction(
+  pi: ExtensionAPI,
+  session: ModeSession,
+  ctx: ExtensionContext,
+  p: Static<typeof planParameters>
+) {
+  const { plan, wake } = session.state()
+  if (p.action === 'show') return summary(session.state())
+  if (p.action === 'resume') {
+    if (plan?.phase !== 'paused') fail('No paused run to resume')
+    if (!ctx.hasUI || !(await ctx.ui.confirm(`Resume ${plan.route}?`, plan.goal))) fail('Resume not authorized')
+    if (session.state().plan !== plan) fail('The paused run changed before confirmation')
+    pi.appendEntry('pstack.authorization', {
+      action: 'resume-run',
+      route: plan.route,
+      runId: plan.runId,
+      goal: plan.goal
+    })
+    session.commit(ctx, { plan: { ...plan, phase: 'active' } })
+    return { state: summary(session.state()) }
+  }
+  if (plan?.phase === 'paused') fail('The run is paused. Resume it or use /poteto-mode new task.')
+  switch (p.action) {
+    case 'start': {
+      const route = p.route
+      const goal = p.goal ?? ''
+      if (!route || !hasPlaybook(route)) fail('Choose a known playbook or use action custom')
+      const next = startPlan(route, goal)
+      const approved = await approveRun(ctx, route, goal)
+      const playbook = await readPlaybook(route)
+      session.commit(ctx, { plan: next })
+      if (approved) pi.appendEntry('pstack.authorization', { action: 'start-run', route, runId: next.runId, goal })
+      return { state: summary(session.state()), ...playbook }
+    }
+    case 'custom':
+      session.commit(ctx, { plan: startPlan('figure-it-out', p.goal ?? '', p.steps) })
+      break
+    case 'add':
+      session.commit(ctx, { plan: addTasks(plan, p.steps, p.task) })
+      break
+    case 'update':
+      if (p.task === undefined || !isTaskStatus(p.status)) fail('Specify task and status')
+      session.commit(ctx, { plan: updateTask(plan, p.task, p.status, p.evidence) })
+      break
+    case 'finish':
+      if (!plan || !planComplete(plan) || !p.evidence?.trim()) fail('Incomplete plan or missing final evidence')
+      session.commit(ctx, { plan: { ...plan, phase: 'finished', finishedEvidence: p.evidence }, wake: stopped(wake) })
+      break
+    default:
+      unreachable(p.action)
+  }
+  return { state: summary(session.state()) }
+}
+
+export function registerTodos(pi: ExtensionAPI, session: ModeSession, pauseWorkers: () => Promise<boolean>) {
+  pi.registerCommand('pstack-pause', {
+    description: 'Pause wakes and preserve a session resume note',
+    handler: async (_args, ctx) => session.pause(ctx, pauseWorkers)
+  })
+  pi.registerTool({
+    name: 'pstack_plan',
+    label: 'Pstack plan',
+    description:
+      'Maintain a branch-local plan. Start with a route and goal or custom steps for figure-it-out. Add tasks after task `task` or at the end. Mark tasks with real evidence. Finish only when all are done or justified skips. Resume a paused run with operator confirmation.',
+    executionMode: 'sequential',
+    parameters: planParameters,
+    async execute(_id, p, _signal, _update, ctx) {
+      const outcome = await runPlanAction(pi, session, ctx, p)
+      return { ...result(outcome), details: session.state().plan }
+    },
+    renderCall: planCall,
+    renderResult: (output, _options, theme, context) => planResult(output, context.isError, theme)
+  })
+}

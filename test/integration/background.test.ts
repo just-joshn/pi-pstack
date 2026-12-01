@@ -7,9 +7,9 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { expect, test, vi } from 'vitest'
 
-import { backgroundWorkers, listWorkers } from '../../src/background.ts'
-import * as support from '../../src/support.ts'
-import { busyPaths } from '../../src/worktrees.ts'
+import { backgroundWorkers, listWorkers } from '../../src/internal/background.ts'
+import * as support from '../../src/internal/support.ts'
+import { busyPaths } from '../../src/internal/worktrees.ts'
 import { host, noRepository, readResult } from './host.ts'
 import { flag } from './support.ts'
 
@@ -739,4 +739,31 @@ test('cancelling a foreground swarm stops the workers still waiting for a slot',
   cancel.abort()
   await call
   expect((await listed()).map((w) => w.state)).toStrictEqual(['stopped', 'stopped'])
+})
+
+test('stopping one worker in a multi-worker background batch still wakes the parent when the rest settle', async () => {
+  const { h, call, list, finish, waiting } = longRunningWorkers()
+  const started = await call(startedShape, 'pstack_delegate', {
+    mode: 'swarm',
+    tasks: ['first', 'second'],
+    background: true
+  })
+  const [one = '', two = ''] = started.background.map((w) => w.id)
+  await vi.waitFor(() => expect(waiting(one) && waiting(two)).toBe(true))
+  await list('stop', one)
+  await finish(two)
+  await vi.waitFor(() => expect(h.messages).toHaveLength(1))
+  expect(h.messages[0]).toContain(`${one}: stopped`)
+  expect(h.messages[0]).toContain(`${two}: done`)
+  expect(h.entries).toContainEqual(
+    expect.objectContaining({
+      customType: 'pstack.worker',
+      data: expect.objectContaining({
+        workers: expect.arrayContaining([
+          expect.objectContaining({ id: one, status: 'stopped' }),
+          expect.objectContaining({ id: two, status: 'done' })
+        ])
+      })
+    })
+  )
 })

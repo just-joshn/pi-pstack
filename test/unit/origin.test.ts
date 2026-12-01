@@ -10,7 +10,7 @@ import {
   originWatchArgv,
   parseOriginPr,
   summarizeChecks
-} from '../../src/origin.ts'
+} from '../../src/internal/origin.ts'
 
 const HEADER = 'Refreshing checks status every 10 seconds. Press Ctrl+C to quit.'
 const PR = 7

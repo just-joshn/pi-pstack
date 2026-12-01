@@ -3,18 +3,17 @@ import { once } from 'node:events'
 import { type FileHandle, lstat, mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { finished } from 'node:stream/promises'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { bennyRunEnv } from '../lib/jobs.ts'
 import { mcpExtensions, mcpTools } from '../lib/mcp-access.ts'
 import { aliases } from '../lib/models.ts'
+import { packageRoot } from '../lib/resources.ts'
 import { isRecord } from '../lib/validation.ts'
 import { deleteRef, fetchBranch, projectSkills } from './job-check.ts'
 import { type Job, isMcp, planRun, readEvent, readJob } from './job-input.ts'
 import { piCommand } from './pi-command.ts'
 
-const srcDir = fileURLToPath(new URL('../', import.meta.url))
 const privateDirectoryMode = 0o700
 const privateFileMode = 0o600
 const stopGraceMs = 5000
@@ -164,13 +163,13 @@ async function openSession(request: JobRun, runtime: Runtime): Promise<Opened> {
     '--approve',
     '--no-extensions',
     ...(mcp ? mcpExtensions.flatMap((extension) => ['-e', extension]) : ['--no-mcp']),
-    ...(benny ? [] : ['--skill', join(srcDir, 'skills')]),
+    ...(benny ? [] : ['--skill', join(packageRoot, 'skills')]),
     '--tools',
     [...new Set([...tools, ...(mcp ? mcpTools : [])])].join(','),
     '--session-dir',
     runDir
   ]
-  if (tools.some((tool) => tool.startsWith('pstack_'))) args.push('-e', join(srcDir, 'index.ts'))
+  if (tools.some((tool) => tool.startsWith('pstack_'))) args.push('-e', join(packageRoot, 'extensions', 'pstack.ts'))
   if (job.model && !aliases.includes(job.model)) args.push('--model', job.model)
   if (job.thinking) args.push('--thinking', job.thinking)
   const session: Session = {

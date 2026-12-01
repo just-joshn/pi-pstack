@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { encodeLines, encodeText, renderFlow } from '../../../src/skills/statechart/scripts/lean/backends/mermaid.ts'
-import type { Flow, FlowNode } from '../../../src/skills/statechart/scripts/lean/ir.ts'
+import { encodeLines, encodeText, renderFlow } from '../../../skills/statechart/scripts/lean/backends/mermaid.ts'
+import type { Flow, FlowNode } from '../../../skills/statechart/scripts/lean/ir.ts'
 
 const FIRST = 'n0'
 const SECOND = 'n1'

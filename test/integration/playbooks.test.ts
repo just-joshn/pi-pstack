@@ -5,10 +5,10 @@ import { join } from 'node:path'
 import { expect, test } from 'vitest'
 
 import { hasPlaybook, playbookRoutes, playbookSteps, readPlaybook } from '../../src/lib/playbooks.ts'
-import { srcDir } from '../../src/lib/resources.ts'
+import { packageRoot } from '../../src/lib/resources.ts'
 import { startPlan } from '../../src/lib/state.ts'
 
-const skillsDir = join(srcDir, 'skills')
+const skillsDir = join(packageRoot, 'skills')
 const playbooksDir = join(skillsDir, 'poteto-mode/playbooks')
 const SKILL_COUNT = 77
 const PRINCIPLE_COUNT = 24

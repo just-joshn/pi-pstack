@@ -1,7 +1,18 @@
 import { expect, test, vi } from 'vitest'
 
-import { type Lease, publishReceipt, type Receipt, processStart, writeLeaseSync } from '../../src/worker-lease.mjs'
-import { assertWriterSettled, inspectWriter, settleWriter, type WriterTarget } from '../../src/worker-recovery.ts'
+import {
+  type Lease,
+  publishReceipt,
+  type Receipt,
+  processStart,
+  writeLeaseSync
+} from '../../src/internal/worker-lease.mjs'
+import {
+  assertWriterSettled,
+  inspectWriter,
+  settleWriter,
+  type WriterTarget
+} from '../../src/internal/worker-recovery.ts'
 import { deadGuard, identity, killGroup, posix, scratch, sleeper } from './process-fixtures.ts'
 import { join } from 'node:path'
 

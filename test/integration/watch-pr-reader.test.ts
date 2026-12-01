@@ -18,15 +18,15 @@ import {
   resolveContext,
   resolveReviewThreads,
   WatcherQueryError
-} from '../../src/skills/poteto-mode/scripts/watch-pr/github.ts'
+} from '../../skills/poteto-mode/scripts/watch-pr/github.ts'
 import type {
   PrContext,
   ReviewComment,
   ReviewThread,
   ReviewThreadPage,
   RollupPage
-} from '../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const prNumbers = {
   current: 42,

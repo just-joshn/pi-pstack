@@ -4,11 +4,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { parseFacts } from '../../src/skills/statechart/scripts/lean/frontends/facts.ts'
-import { compileLean } from '../../src/skills/statechart/scripts/lean/pipeline.ts'
+import { parseFacts } from '../../skills/statechart/scripts/lean/frontends/facts.ts'
+import { compileLean } from '../../skills/statechart/scripts/lean/pipeline.ts'
 
 const ROOT = path.join(import.meta.dirname, '..', '..')
-const ENTRY = path.join(ROOT, 'src', 'skills', 'statechart', 'scripts', 'statechart.ts')
+const ENTRY = path.join(ROOT, 'skills', 'statechart', 'scripts', 'statechart.ts')
 const CORPUS = path.join(ROOT, 'tests', 'fixtures', 'statechart-lean')
 const names = fs
   .readdirSync(CORPUS, { withFileTypes: true })

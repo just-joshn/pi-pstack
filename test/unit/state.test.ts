@@ -11,7 +11,7 @@ import {
   updateTask,
   wakeConfig
 } from '../../src/lib/state.ts'
-import { tsvRow } from '../../src/support.ts'
+import { tsvRow } from '../../src/internal/support.ts'
 
 const wakeSeconds = 5
 const wakeIterations = 3

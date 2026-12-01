@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SHIPPED = ROOT / "src"
+SHIPPED = ROOT
 REVISIONS = json.loads((SHIPPED / "upstream/revisions.json").read_text())
 
 

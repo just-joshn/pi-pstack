@@ -26,8 +26,20 @@ test('only workflow commands and orchestration tools are registered by the exten
     'pstack_workers',
     'pstack_worktree'
   ])
-  expect(h.events.has('before_agent_start')).toBeTruthy()
-  expect(h.events.has('session_shutdown')).toBeTruthy()
+  for (const event of [
+    'session_start',
+    'before_agent_start',
+    'tool_call',
+    'tool_result',
+    'turn_end',
+    'agent_before_settle',
+    'agent_settled',
+    'session_before_compact',
+    'session_tree',
+    'session_shutdown'
+  ]) {
+    expect(h.events.has(event), `missing lifecycle handler for ${event}`).toBeTruthy()
+  }
 })
 
 test('the package allowlists source and docs, but not nested dependency installs', async () => {
@@ -35,6 +47,20 @@ test('the package allowlists source and docs, but not nested dependency installs
     '{ files: string[]; pi: { extensions: string[]; skills: string[] } }',
     JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
   )
-  expect(manifest.files).toStrictEqual(['src/', '!src/**/node_modules', 'README.md', 'CHANGELOG.md', 'LICENSE'])
-  for (const path of [...manifest.pi.extensions, ...manifest.pi.skills]) expect(path).toMatch(/^src\//)
+  expect(manifest.files).toStrictEqual([
+    'extensions/',
+    'src/',
+    'skills/',
+    'agents/',
+    'upstream/',
+    'automations/',
+    'licenses/',
+    'docs/guide/',
+    '!**/node_modules',
+    'README.md',
+    'CHANGELOG.md',
+    'LICENSE'
+  ])
+  expect(manifest.pi.extensions).toStrictEqual(['extensions/pstack.ts'])
+  expect(manifest.pi.skills).toStrictEqual(['skills'])
 })

@@ -21,7 +21,7 @@ async function generatorCopy() {
       copyFile(join(packageRoot, p), join(dir, p))
     )
   )
-  const playbooks = 'src/skills/poteto-mode/playbooks'
+  const playbooks = 'skills/poteto-mode/playbooks'
   await cp(join(packageRoot, playbooks), join(dir, playbooks), { recursive: true })
   await symlink(join(packageRoot, 'node_modules'), join(dir, 'node_modules'), 'junction')
   const python = process.platform === 'win32' ? 'python' : 'python3'
@@ -56,7 +56,7 @@ test('generated checks are read-only, detect drift, and never write the ported f
   const steps = join(dir, 'src/lib/playbook-steps.json')
   const original = await readFile(steps, 'utf8')
 
-  const playbook = join(dir, 'src/skills/poteto-mode/playbooks/investigation.md')
+  const playbook = join(dir, 'skills/poteto-mode/playbooks/investigation.md')
   const text = await readFile(playbook, 'utf8')
   const edited = text.replace('1. Trace the code', '1. **Read the code first.** Trace the code')
   await writeFile(playbook, edited)

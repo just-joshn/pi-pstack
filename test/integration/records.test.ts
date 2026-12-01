@@ -6,8 +6,8 @@ import { type ExtensionAPI, initTheme } from '@earendil-works/pi-coding-agent'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { expect, test, vi } from 'vitest'
 
-import { srcDir } from '../../src/lib/resources.ts'
-import { registerRecords } from '../../src/records.ts'
+import { packageRoot } from '../../src/lib/resources.ts'
+import { registerAuditCards } from '../../src/ui.ts'
 import { testContext, testPi } from './pi-fixture.ts'
 import { host, resultText, sandbox } from './host.ts'
 import { spawned } from './support.ts'
@@ -62,7 +62,7 @@ test('later decisions are appended under the one header', async () => {
   const again = resultText(await h.call('pstack_log', { ...decision, decision: 'second' }))
   expect(again).toBe(path)
   expect(path).toBe(join(h.artifacts, 'decisions.tsv'))
-  const skill = join(srcDir, 'skills/show-me-your-work')
+  const skill = join(packageRoot, 'skills/show-me-your-work')
   const script = await spawned('bash', [join(skill, 'scripts/log.sh'), path, 'check', 'third', 'why', 'proof', 'ok'])
   expect(script.status).toBe(0)
   const [header, ...rows] = (await readFile(path, 'utf8')).trimEnd().split('\n')
@@ -97,7 +97,7 @@ test('the native decision card reads saved entries, sanitizes terminal text, and
   initTheme('dark', false)
   const registerEntryRenderer = vi.fn<ExtensionAPI['registerEntryRenderer']>()
   const pi = testPi({ registerEntryRenderer, registerTool: () => undefined, registerCommand: () => undefined })
-  registerRecords(pi, () => undefined)
+  registerAuditCards(pi)
   const registration = registerEntryRenderer.mock.calls.find(([name]) => name === 'pstack.decision')
   expect(registration).toBeDefined()
   const h = host()
@@ -120,7 +120,7 @@ function entryRenderer(name: string) {
   initTheme('dark', false)
   const registerEntryRenderer = vi.fn<ExtensionAPI['registerEntryRenderer']>()
   const pi = testPi({ registerEntryRenderer, registerTool: () => undefined, registerCommand: () => undefined })
-  registerRecords(pi, () => undefined)
+  registerAuditCards(pi)
   const renderer = registerEntryRenderer.mock.calls.find(([registered]) => registered === name)?.[1]
   if (!renderer) throw Error(`Missing renderer for ${name}`)
   const theme = testContext().ui.theme
@@ -144,6 +144,12 @@ test('the verdict audit card formats valid entries, strips escapes, and ignores 
   const raw = render({ number: TEST_PR_NUMBER, head, verdict: `PASS${clear}` })
   expect(stripTerminalSequences(raw ?? '')).toContain('verdict | #42 aaaaaaaa | PASS')
   expect(raw).not.toContain(clear)
+  const watchRaw = render({ source: 'watch-pr', forge: 'github', pr: TEST_PR_NUMBER, verdict: `READY${clear}` })
+  expect(stripTerminalSequences(watchRaw ?? '')).toContain('watch-pr | github #42 | READY')
+  expect(watchRaw).not.toContain(clear)
+  expect(
+    stripTerminalSequences(render({ source: 'watch-pr', forge: 'github', verdict: 'COMPLETE 2 PRs' }) ?? '')
+  ).toContain('watch-pr | github | COMPLETE 2 PRs')
   for (const data of [
     null,
     { number: '42', head, verdict: 'PASS' },
@@ -196,7 +202,10 @@ test("a Benny draft is upstream's prompt template in a disabled job, and runs no
   expect(draft.config).toStrictEqual({ sourceChannel: '', defaultBranch: '' })
   expect(draft.tools).toContain('edit')
   expect(draft.tools).not.toContain('pstack_delegate')
-  const template = await readFile(join(srcDir, 'automations/benny/templates/reproduce-automation-prompt.md'), 'utf8')
+  const template = await readFile(
+    join(packageRoot, 'automations/benny/templates/reproduce-automation-prompt.md'),
+    'utf8'
+  )
   expect(
     draft.instructions.startsWith('Read and follow `.pi/automations/benny/skills/reproduce-and-fix-issues/SKILL.md`')
   ).toBeTruthy()

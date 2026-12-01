@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { renderJson, renderPretty, renderStatusTable } from '../../../src/skills/poteto-mode/scripts/watch-pr/render.ts'
-import type * as T from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+import { renderJson, renderPretty, renderStatusTable } from '../../../skills/poteto-mode/scripts/watch-pr/render.ts'
+import type * as T from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const firstPrNumber = 1
 const secondPrNumber = 2

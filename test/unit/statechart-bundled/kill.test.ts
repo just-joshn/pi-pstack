@@ -2,7 +2,7 @@ import type * as childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
-import { killGroup } from '../../../src/skills/statechart/scripts/kill.ts'
+import { killGroup } from '../../../skills/statechart/scripts/kill.ts'
 
 const spawnMock = vi.hoisted(() => vi.fn())
 

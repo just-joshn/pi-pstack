@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, test } from 'vitest'
 
-const scripts = fileURLToPath(new URL('../../../src/skills/statechart/scripts/', import.meta.url))
+const scripts = fileURLToPath(new URL('../../../skills/statechart/scripts/', import.meta.url))
 
 /** The pinned toolchain release is data, so the one non-TypeScript file pure modules may reach. */
 const ALLOWED_DATA = ['lean/lean-pin.json']

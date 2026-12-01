@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { isRecord, parseJson } from '../lib/validation.ts'
-import { atomicWrite, hasErrorCode } from '../support.ts'
+import { atomicWrite, hasErrorCode } from '../internal/support.ts'
 import { readJob, slackTrigger, type SlackTrigger } from './job-input.ts'
 
 /** Slack's own field names: they arrive in the conversations.history payload verbatim. */

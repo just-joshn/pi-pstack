@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
-import type { Event, Goal, Script, Step } from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { attribute } from '../../../src/skills/statechart/scripts/lean/passes/attribute.ts'
-import { checkTree } from '../../../src/skills/statechart/scripts/lean/passes/check.ts'
+import type { Event, Goal, Script, Step } from '../../../skills/statechart/scripts/lean/ir.ts'
+import { attribute } from '../../../skills/statechart/scripts/lean/passes/attribute.ts'
+import { checkTree } from '../../../skills/statechart/scripts/lean/passes/check.ts'
 import { n3, n4 } from './lean-helpers.ts'
 
 const goal = (id: number, overrides: Partial<Goal> = {}): Goal => ({

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
 import { restore, startPlan } from '../../src/lib/state.ts'
-import { createSession } from '../../src/session.ts'
+import { createMode } from '../../src/mode.ts'
 import { testContext, testPi } from '../integration/pi-fixture.ts'
 import { nth } from '../integration/support.ts'
 
@@ -14,7 +14,7 @@ test('branch state can change only through commit, which saves and shows it', ()
     appendEntry: (customType, data) => saved.push({ type: 'custom', customType, data })
   })
   const ctx = testContext({ [hasUiMember]: false })
-  const session = createSession(pi)
+  const session = createMode(pi)
   const plan = startPlan('bug-fix', 'repair')
   session.commit(ctx, { plan })
   const state = session.state()

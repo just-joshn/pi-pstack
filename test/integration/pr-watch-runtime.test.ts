@@ -9,7 +9,7 @@ import { Value } from 'typebox/value'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { isRecord } from '../../src/lib/validation.ts'
-import { registerWatchPr, watchPrParameters, type WatchPrOptions } from '../../src/pr-watch.ts'
+import { registerWatchPr, watchPrParameters, type WatchPrOptions } from '../../src/internal/pr-watch.ts'
 import { checkedPayload } from './checked-payload.ts'
 import { type Content, fakeHost, toolCaller } from './watch-host.ts'
 
@@ -160,8 +160,8 @@ async function harness(options: WatchPrOptions = {}, { ui = true, agentDir, wake
     return listed
   }
   const evidenceDir = join(agent, 'pstack', 'sessions', 'session-1', 'watch-pr')
-  const { sent, statuses, wake, shutdown } = host
-  return { root, call, run, calls, list, sent, wake, statuses, shutdown, evidenceDir }
+  const { entries, sent, statuses, wake, shutdown } = host
+  return { root, call, run, calls, list, entries, sent, wake, statuses, shutdown, evidenceDir }
 }
 
 const reportSchema = Type.Object({
@@ -424,6 +424,19 @@ test('a background watch wakes the parent once with a bounded pointer to its evi
   expect(String(message.content)).toContain(join(h.evidenceDir, `${id}.ndjson`))
   expect(String(message.content).length).toBeLessThanOrEqual(CONTINUATION_LIMIT)
   expect(await readJson(join(h.evidenceDir, `${id}.status.json`))).toMatchObject({ state: 'verdict', exitCode: 0 })
+  expect(h.entries).toContainEqual(
+    expect.objectContaining({
+      customType: 'pstack.verdict',
+      data: expect.objectContaining({
+        source: 'watch-pr',
+        id,
+        forge: 'github',
+        pr: 1,
+        verdict: 'READY',
+        exitCode: 0
+      })
+    })
+  )
   expect(h.sent).toHaveLength(1)
 })
 

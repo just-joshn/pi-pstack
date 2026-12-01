@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import type { Event, Goal, Script } from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { attribute } from '../../../src/skills/statechart/scripts/lean/passes/attribute.ts'
+import type { Event, Goal, Script } from '../../../skills/statechart/scripts/lean/ir.ts'
+import { attribute } from '../../../skills/statechart/scripts/lean/passes/attribute.ts'
 import { n3 } from './lean-helpers.ts'
 
 const goal = (id: number): Goal => ({

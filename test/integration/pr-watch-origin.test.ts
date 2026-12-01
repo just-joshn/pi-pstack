@@ -8,7 +8,7 @@ import { Value } from 'typebox/value'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { isRecord } from '../../src/lib/validation.ts'
-import { registerWatchPr, type WatchPrOptions, watchPrParameters } from '../../src/pr-watch.ts'
+import { registerWatchPr, type WatchPrOptions, watchPrParameters } from '../../src/internal/pr-watch.ts'
 import { checkedPayload } from './checked-payload.ts'
 import { FAKE_ORIGIN } from './fake-origin.ts'
 import { type Content, fakeHost, toolCaller } from './watch-host.ts'

@@ -6,10 +6,10 @@ import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { expect, onTestFinished, test } from 'vitest'
 
 import { initTheme } from '@earendil-works/pi-coding-agent'
-import { srcDir } from '../../src/lib/resources.ts'
+import { packageRoot } from '../../src/lib/resources.ts'
 import { isRecord } from '../../src/lib/validation.ts'
 import type { WorkerUsage } from '../../src/lib/usage.ts'
-import type { WorkerDetail } from '../../src/worker-view.ts'
+import type { WorkerDetail } from '../../src/ui.ts'
 import {
   configFile,
   delegated,
@@ -29,7 +29,7 @@ import { flag, loadedExtensions, nth } from './support.ts'
 
 initTheme('dark', false)
 // The fake host must register its worker-process mock before loading delegation.
-const { workerArgs, workerRoles } = await import('../../src/delegate.ts')
+const { workerArgs, workerRoles } = await import('../../src/internal/delegate.ts')
 
 const agentContractCount = 4
 const defaultReviewerSeats = 3
@@ -203,7 +203,7 @@ test('worker flags disable nested extensions, MCP for readers, and writes for re
 test('every worker role with a contract has its file in agents/', async () => {
   const contracts = [...workerRoles.values()].flatMap((role) => role.contract ?? [])
   expect(contracts.length).toBe(agentContractCount)
-  await Promise.all(contracts.map((contract) => access(join(srcDir, 'agents', contract))))
+  await Promise.all(contracts.map((contract) => access(join(packageRoot, 'agents', contract))))
 })
 
 function recordingHost() {
@@ -223,10 +223,11 @@ test('the kickoff starts with worker.md and adds no rule that overrides it', asy
   const { h, runs } = recordingHost()
   await h.call('pstack_delegate', { mode: 'single', tasks: ['open the PR'] })
   const prompt = nth(runs, 0).args.at(-1) ?? ''
-  const worker = join(srcDir, 'skills', 'poteto-mode', 'worker.md')
+  const worker = join(packageRoot, 'skills', 'poteto-mode', 'worker.md')
   expect(prompt.startsWith(`Read ${worker} before anything else.\n`)).toBeTruthy()
   expect(prompt.includes(await readFile(worker, 'utf8'))).toBeTruthy()
-  expect(prompt.includes(await readFile(join(srcDir, 'skills', 'poteto-mode', 'SKILL.md'), 'utf8'))).toBeTruthy()
+  expect(prompt.includes(`File: ${join(packageRoot, 'skills', 'poteto-mode', 'SKILL.md')}\n`)).toBeTruthy()
+  expect(prompt.includes(await readFile(join(packageRoot, 'skills', 'poteto-mode', 'SKILL.md'), 'utf8'))).toBeTruthy()
   expect(prompt).not.toMatch(/external side effects/)
 })
 
@@ -755,7 +756,22 @@ test('the registered renderer draws usage and a Markdown report for the final re
     expect.objectContaining({
       customType: 'pstack.worker',
       data: expect.objectContaining({
-        workers: [expect.objectContaining({ model: expect.any(String), role: 'poteto-agent' })]
+        workers: [expect.objectContaining({ model: expect.any(String), role: 'poteto-agent', status: 'queued' })]
+      })
+    })
+  )
+  expect(h.entries).toContainEqual(
+    expect.objectContaining({
+      customType: 'pstack.worker',
+      data: expect.objectContaining({
+        workers: [
+          expect.objectContaining({
+            model: expect.any(String),
+            role: 'poteto-agent',
+            status: 'done',
+            report: expect.stringMatching(/\.txt$/)
+          })
+        ]
       })
     })
   )

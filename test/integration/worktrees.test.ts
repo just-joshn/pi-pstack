@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { busyPaths, parseWorktrees } from '../../src/worktrees.ts'
+import { busyPaths, parseWorktrees } from '../../src/internal/worktrees.ts'
 import { type Host, host, sandbox } from './host.ts'
 import { audited, audits, commit, created, git, removed, repo } from './repo.ts'
 import { nth } from './support.ts'

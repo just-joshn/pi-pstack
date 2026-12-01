@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { buildProofChart } from '../../../src/skills/statechart/scripts/lean/backends/proof-chart.ts'
-import { renderFlow } from '../../../src/skills/statechart/scripts/lean/backends/mermaid.ts'
+import { buildProofChart } from '../../../skills/statechart/scripts/lean/backends/proof-chart.ts'
+import { renderFlow } from '../../../skills/statechart/scripts/lean/backends/mermaid.ts'
 import {
   type Decl,
   type Event,
@@ -10,17 +10,17 @@ import {
   type Script,
   type Step,
   SUPPORTED_LEAN
-} from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { attribute } from '../../../src/skills/statechart/scripts/lean/passes/attribute.ts'
-import { buildBlocks } from '../../../src/skills/statechart/scripts/lean/passes/blocks.ts'
-import { budgetBlocks } from '../../../src/skills/statechart/scripts/lean/passes/budget.ts'
-import { checkTree } from '../../../src/skills/statechart/scripts/lean/passes/check.ts'
-import { contract } from '../../../src/skills/statechart/scripts/lean/passes/contract.ts'
-import { foldSiblings } from '../../../src/skills/statechart/scripts/lean/passes/fold.ts'
-import { inlineBlocks } from '../../../src/skills/statechart/scripts/lean/passes/inline.ts'
-import { markBlocks } from '../../../src/skills/statechart/scripts/lean/passes/mark.ts'
-import { analyzeTrust } from '../../../src/skills/statechart/scripts/lean/passes/trust.ts'
-import { compileLean } from '../../../src/skills/statechart/scripts/lean/pipeline.ts'
+} from '../../../skills/statechart/scripts/lean/ir.ts'
+import { attribute } from '../../../skills/statechart/scripts/lean/passes/attribute.ts'
+import { buildBlocks } from '../../../skills/statechart/scripts/lean/passes/blocks.ts'
+import { budgetBlocks } from '../../../skills/statechart/scripts/lean/passes/budget.ts'
+import { checkTree } from '../../../skills/statechart/scripts/lean/passes/check.ts'
+import { contract } from '../../../skills/statechart/scripts/lean/passes/contract.ts'
+import { foldSiblings } from '../../../skills/statechart/scripts/lean/passes/fold.ts'
+import { inlineBlocks } from '../../../skills/statechart/scripts/lean/passes/inline.ts'
+import { markBlocks } from '../../../skills/statechart/scripts/lean/passes/mark.ts'
+import { analyzeTrust } from '../../../skills/statechart/scripts/lean/passes/trust.ts'
+import { compileLean } from '../../../skills/statechart/scripts/lean/pipeline.ts'
 import { at, n3, n4, n5, n6, n7, n8, n9 } from './lean-helpers.ts'
 
 const goal = (id: number, overrides: Partial<Goal> = {}): Goal => ({

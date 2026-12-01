@@ -13,17 +13,13 @@ import {
   timeoutVerdict,
   type WatchDeadline,
   watchDeadline
-} from '../../../src/skills/poteto-mode/scripts/watch-pr/cli.ts'
-import { GhGitHubReader, WatcherQueryError } from '../../../src/skills/poteto-mode/scripts/watch-pr/github.ts'
-import { verdictFactory, type WatchClock } from '../../../src/skills/poteto-mode/scripts/watch-pr/policy.ts'
+} from '../../../skills/poteto-mode/scripts/watch-pr/cli.ts'
+import { GhGitHubReader, WatcherQueryError } from '../../../skills/poteto-mode/scripts/watch-pr/github.ts'
+import { verdictFactory, type WatchClock } from '../../../skills/poteto-mode/scripts/watch-pr/policy.ts'
 import { fakeReader, passingCheck } from './fakes.test-helper.ts'
-import { renderJson, renderPretty } from '../../../src/skills/poteto-mode/scripts/watch-pr/render.ts'
-import type {
-  GitHubReader,
-  Repository,
-  WatcherVerdict
-} from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+import { renderJson, renderPretty } from '../../../skills/poteto-mode/scripts/watch-pr/render.ts'
+import type { GitHubReader, Repository, WatcherVerdict } from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const silentIo = { stdout: () => undefined, stderr: () => undefined }
 const defaultIntervalSeconds = 60
@@ -252,7 +248,7 @@ describe('CLI deadline', () => {
         writeFileSync(join(directory, 'package.json'), '{"type":"commonjs"}')
         writeFileSync(join(directory, 'pr'), 'process.on("SIGTERM", () => {}); setTimeout(() => {}, 30_000);')
         const args = ['--owner', 'owner', '--repo', 'repo', '--pr', '1', '--timeout', '1.5', ...flags]
-        const cliModuleUrl = new URL('../../../src/skills/poteto-mode/scripts/watch-pr/cli.ts', import.meta.url).href
+        const cliModuleUrl = new URL('../../../skills/poteto-mode/scripts/watch-pr/cli.ts', import.meta.url).href
         writeFileSync(
           join(directory, 'runner.mjs'),
           `import { ChildProcess } from 'node:child_process'

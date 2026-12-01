@@ -1,6 +1,6 @@
 import { type Static, Type } from 'typebox'
 
-import { stringEnum } from '../support.ts'
+import { stringEnum } from '../internal/support.ts'
 
 const modes = ['single', 'swarm', 'arena', 'interrogate'] as const
 export const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
@@ -56,6 +56,7 @@ export const parameters = Type.Object({
   ),
   rubric: Type.Optional(Type.String()),
   base: Type.Optional(Type.String()),
-  concurrency: Type.Optional(Type.Integer({ minimum: 1, maximum: 8 }))
+  concurrency: Type.Optional(Type.Integer({ minimum: 1, maximum: 8 })),
+  runtime: Type.Optional(stringEnum(['rpc', 'sdk']))
 })
 export type DelegateParams = Static<typeof parameters>

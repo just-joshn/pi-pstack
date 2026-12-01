@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest'
 
-import type { Graph, Rule, State, Step, Vars } from '../../src/skills/statechart/scripts/ir.ts'
-import { pastState } from '../../src/skills/statechart/scripts/ir.ts'
-import { addPast, deadEnds, lasso, mark } from '../../src/skills/statechart/scripts/passes/annotate.ts'
+import type { Graph, Rule, State, Step, Vars } from '../../skills/statechart/scripts/ir.ts'
+import { pastState } from '../../skills/statechart/scripts/ir.ts'
+import { addPast, deadEnds, lasso, mark } from '../../skills/statechart/scripts/passes/annotate.ts'
 
 const SAFE: Rule = { kind: 'invariant', name: 'Safe' }
 const DEADLOCK: Rule = { kind: 'deadlock', name: 'NoDeadlock' }

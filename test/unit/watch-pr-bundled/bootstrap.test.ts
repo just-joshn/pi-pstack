@@ -13,7 +13,7 @@ import {
   type RunCommand,
   type RunOptions,
   type SpawnedProcess
-} from '../../../src/skills/poteto-mode/scripts/bootstrap.ts'
+} from '../../../skills/poteto-mode/scripts/bootstrap.ts'
 
 const installFailureStatus = 2
 const restartExitCode = 7

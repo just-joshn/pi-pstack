@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { expect, test } from 'vitest'
 
-import { verifiedPrefix } from '../../src/forge.ts'
+import { verifiedPrefix } from '../../src/internal/forge.ts'
 import { type Host, type HostOptions, host, type Run, readResult, shipped } from './host.ts'
 
 const readyProof = (n: number) => ({

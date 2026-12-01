@@ -13,7 +13,7 @@ import { checkpoints, ROOT_WAKE_SECONDS, rootWake, startPlan } from '../../src/l
 import { isRecord } from '../../src/lib/validation.ts'
 
 const cli = fileURLToPath(new URL('cli.js', import.meta.resolve('@earendil-works/pi-coding-agent')))
-const extension = fileURLToPath(new URL('../../src/index.ts', import.meta.url))
+const extension = fileURLToPath(new URL('../../extensions/pstack.ts', import.meta.url))
 const MILLISECONDS_PER_SECOND = 1000
 const HOUR_MS = ROOT_WAKE_SECONDS * MILLISECONDS_PER_SECOND
 const CASE_TIMEOUT_MS = 20_000

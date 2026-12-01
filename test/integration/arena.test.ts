@@ -249,4 +249,39 @@ test('blinded transcript removes model metadata and read audit finds actual read
   expect(!blind.includes('claude')).toBeTruthy()
   expect(blind.includes('actual artifact')).toBeTruthy()
   expect(readPaths(raw)).toStrictEqual(['/tmp/candidate.jsonl'])
+
+  const bare = blindTranscript(
+    JSON.stringify({
+      type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'CLAUDE answered clearly' }] }
+    }),
+    'claude'
+  )
+  expect(bare).toContain('[redacted-model] answered clearly')
+  expect(bare.toLowerCase()).not.toContain('claude')
+})
+
+test('arena persists pstack.worker entries for candidates and the cross-judge', async () => {
+  onTestFinished(() => rm(configFile, { force: true }))
+  const judged: string[] = []
+  const h = host({ confirm: true, execute: judgingWorkers(judged) })
+  await h.cmd(
+    'setup-pstack',
+    JSON.stringify({
+      roles: {
+        'arena runners': ['anthropic/claude', 'google/gemini'],
+        'arena cross-judge pool': ['openai/gpt']
+      }
+    })
+  )
+  await h.call('pstack_delegate', { mode: 'arena', tasks: ['compare'], rubric: 'quality' })
+  const workerEntries = h.entries.filter((entry) => entry.customType === 'pstack.worker')
+  expect(workerEntries).toContainEqual(
+    expect.objectContaining({
+      customType: 'pstack.worker',
+      data: expect.objectContaining({
+        workers: expect.arrayContaining([expect.objectContaining({ model: 'openai/gpt', status: 'done' })])
+      })
+    })
+  )
 })

@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 
 import { isBennyRun } from '../lib/jobs.ts'
 import { type McpGrant, mcpDigest, mcpGrantFile, readMcpJson, selectProjectServers } from '../lib/mcp-access.ts'
-import { agentDir, atomicWrite, fail, hasErrorCode } from '../support.ts'
+import { agentDir, atomicWrite, fail, hasErrorCode } from '../internal/support.ts'
 
 const REVIEW_LIMIT_CHARS = 8_000
 const HEX_RADIX = 16

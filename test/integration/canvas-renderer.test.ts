@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import { beforeAll, expect, test } from 'vitest'
 
-const rendererFile = new URL('../../src/skills/pr-review-canvas/renderer.js', import.meta.url)
+const rendererFile = new URL('../../skills/pr-review-canvas/renderer.js', import.meta.url)
 const scriptTimeoutMs = 1_000
 const moveBlockSize = 3
 const longMoveSize = 45

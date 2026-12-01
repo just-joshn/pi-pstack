@@ -20,6 +20,7 @@ export type Sent = { message: Record<string, unknown>; options: unknown }
 export function fakeHost(root: string, { ui, wakeFails }: { ui: boolean; wakeFails: boolean }) {
   const tools = new Map<string, Tool>()
   const events = new Map<string, Handler>()
+  const entries: { customType: string; data: unknown }[] = []
   const sent: Sent[] = []
   const statuses: [key: string, text: string | undefined][] = []
   const wake = Promise.withResolvers<Sent>()
@@ -30,6 +31,9 @@ export function fakeHost(root: string, { ui, wakeFails }: { ui: boolean; wakeFai
     on: (name: string, handler: Handler) => {
       events.set(name, handler)
       return () => events.delete(name)
+    },
+    appendEntry: (customType, data) => {
+      entries.push({ customType, data })
     },
     sendMessage: (message, options) => {
       const entry = { message: { ...message }, options }
@@ -51,7 +55,7 @@ export function fakeHost(root: string, { ui, wakeFails }: { ui: boolean; wakeFai
     const handler = events.get('session_shutdown')
     if (handler) await Reflect.apply(handler, undefined, [])
   }
-  return { pi, ctx, tools, sent, statuses, wake: wake.promise, shutdown }
+  return { pi, ctx, tools, entries, sent, statuses, wake: wake.promise, shutdown }
 }
 
 export function toolCaller(tool: Tool, ctx: Context) {

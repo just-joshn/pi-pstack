@@ -16,7 +16,7 @@ import {
   type WatchIo,
   watchedJobs
 } from '../../src/jobs/slack-watch.ts'
-import * as support from '../../src/support.ts'
+import * as support from '../../src/internal/support.ts'
 import { sandbox } from './host.ts'
 
 const watchModule = new URL('../../src/jobs/slack-watch.ts', import.meta.url).href

@@ -6,8 +6,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { parseJson } from '../../src/lib/validation.ts'
-import { guardSupported } from '../../src/worker-lease.mjs'
-import { assertWriterSettled, inspectWriter } from '../../src/worker-recovery.ts'
+import { guardSupported } from '../../src/internal/worker-lease.mjs'
+import { assertWriterSettled, inspectWriter } from '../../src/internal/worker-recovery.ts'
 import {
   alive,
   groupAlive,
@@ -19,8 +19,10 @@ import {
 } from '../integration/process-fixtures.ts'
 
 const id = 'worker-1-e2e'
-const workerProcess = pathToFileURL(fileURLToPath(new URL('../../src/worker-process.ts', import.meta.url))).href
-const guardScript = fileURLToPath(new URL('../../src/worker-guard.mjs', import.meta.url))
+const workerProcess = pathToFileURL(
+  fileURLToPath(new URL('../../src/internal/worker-process.ts', import.meta.url))
+).href
+const guardScript = fileURLToPath(new URL('../../src/internal/worker-guard.mjs', import.meta.url))
 const testTimeoutMs = 30_000
 const settleGraceMs = 250
 

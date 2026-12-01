@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import type { Chart, ChartState, ChartStep, Region, Rule, Spec, Value } from '../../src/skills/statechart/scripts/ir.ts'
+import type { Chart, ChartState, ChartStep, Region, Rule, Spec, Value } from '../../skills/statechart/scripts/ir.ts'
 import {
   count,
   defaultState,
@@ -18,8 +18,8 @@ import {
   tupleKey,
   unkey,
   valuesOf
-} from '../../src/skills/statechart/scripts/ir.ts'
-import { lift, liftToParents } from '../../src/skills/statechart/scripts/passes/lift.ts'
+} from '../../skills/statechart/scripts/ir.ts'
+import { lift, liftToParents } from '../../skills/statechart/scripts/passes/lift.ts'
 
 const SAFE: Rule = { kind: 'invariant', name: 'Safe' }
 

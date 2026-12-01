@@ -3,8 +3,8 @@ import { join } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
 
-import { type Channel, main, runGuard } from '../../src/worker-guard.mjs'
-import { guardSupported, receiptPath } from '../../src/worker-lease.mjs'
+import { type Channel, main, runGuard } from '../../src/internal/worker-guard.mjs'
+import { guardSupported, receiptPath } from '../../src/internal/worker-lease.mjs'
 import {
   alive,
   groupAlive,

@@ -5,7 +5,7 @@ import { hostname } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import type { Git } from '../git.ts'
+import type { Git } from '../internal/git.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import {
   checkProbe,
@@ -27,9 +27,9 @@ import {
   transportEnv
 } from '../lib/remote-workers.ts'
 import { errorMessage, isRecord, parseJson } from '../lib/validation.ts'
-import { agentDir, atomicWrite, fail, hasErrorCode } from '../support.ts'
-import { runWorkerProcess, type WorkerActivity, type WorkerRunOutcome } from '../worker-process.ts'
-import { resolveWorktreeCommit } from '../worktrees.ts'
+import { agentDir, atomicWrite, fail, hasErrorCode } from '../internal/support.ts'
+import { runWorkerProcess, type WorkerActivity, type WorkerRunOutcome } from '../internal/worker-process.ts'
+import { resolveWorktreeCommit } from '../internal/worktrees.ts'
 import { piCommand } from './pi-command.ts'
 
 const MAX_CONFIG_BYTES = 65_536
@@ -220,6 +220,7 @@ export async function runRemoteWorker(remote: AuthorizedRemote, run: RemoteRun) 
     input: `${JSON.stringify(request)}\n`,
     timeoutMs: target.timeoutMs,
     expectedModel: run.model,
+    expectedThinking: run.thinking,
     onRecord: gate.onRecord,
     signal: run.signal,
     onActivity: run.onActivity

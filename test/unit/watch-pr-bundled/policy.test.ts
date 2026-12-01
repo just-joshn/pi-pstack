@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { failedCheck, fakeReader, passingCheck, pendingCheck } from './fakes.test-helper.ts'
-import { WatcherQueryError } from '../../../src/skills/poteto-mode/scripts/watch-pr/github.ts'
+import { WatcherQueryError } from '../../../skills/poteto-mode/scripts/watch-pr/github.ts'
 import {
   applyQueueSnapshot,
   assessGitHubMerge,
@@ -13,8 +13,8 @@ import {
   runQueued,
   runSimple,
   selectTierMajorStackDecision
-} from '../../../src/skills/poteto-mode/scripts/watch-pr/policy.ts'
-import type { WatchClock } from '../../../src/skills/poteto-mode/scripts/watch-pr/policy.ts'
+} from '../../../skills/poteto-mode/scripts/watch-pr/policy.ts'
+import type { WatchClock } from '../../../skills/poteto-mode/scripts/watch-pr/policy.ts'
 import type {
   GitHubReader,
   NonEmpty,
@@ -23,8 +23,8 @@ import type {
   ProgressVerdict,
   PullRequestFacts,
   RollupState
-} from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const context = (number: number): PrContext => ({
   owner: 'owner',

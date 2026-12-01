@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 
 import { piArguments, probe, serve, validateRequest } from '../../src/jobs/remote-runner.mjs'
-import { workerArgs } from '../../src/delegate.ts'
+import { workerArgs } from '../../src/internal/delegate.ts'
 import { isRecord } from '../../src/lib/validation.ts'
 import { absentCommit, environmentOf, oversizedPrompt, pushedRepo, scratch, fakePiPath } from './remote-fixture.ts'
 

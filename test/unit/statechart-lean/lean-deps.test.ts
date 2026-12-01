@@ -1,23 +1,23 @@
 import { expect, test } from 'vitest'
-import { parseFacts } from '../../../src/skills/statechart/scripts/lean/frontends/facts.ts'
+import { parseFacts } from '../../../skills/statechart/scripts/lean/frontends/facts.ts'
 import {
   type Decl,
   type Facts,
   FORMAT_VERSION,
   type Outside,
   SUPPORTED_LEAN
-} from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { budgetLemmas } from '../../../src/skills/statechart/scripts/lean/passes/budget.ts'
-import { checkAxioms } from '../../../src/skills/statechart/scripts/lean/passes/check.ts'
-import { contract } from '../../../src/skills/statechart/scripts/lean/passes/contract.ts'
-import { reduceLemmas } from '../../../src/skills/statechart/scripts/lean/passes/reduce.ts'
-import { analyzeTrust } from '../../../src/skills/statechart/scripts/lean/passes/trust.ts'
-import { compileLean } from '../../../src/skills/statechart/scripts/lean/pipeline.ts'
+} from '../../../skills/statechart/scripts/lean/ir.ts'
+import { budgetLemmas } from '../../../skills/statechart/scripts/lean/passes/budget.ts'
+import { checkAxioms } from '../../../skills/statechart/scripts/lean/passes/check.ts'
+import { contract } from '../../../skills/statechart/scripts/lean/passes/contract.ts'
+import { reduceLemmas } from '../../../skills/statechart/scripts/lean/passes/reduce.ts'
+import { analyzeTrust } from '../../../skills/statechart/scripts/lean/passes/trust.ts'
+import { compileLean } from '../../../skills/statechart/scripts/lean/pipeline.ts'
 import {
   assertSupportedLean,
   miseLeanTool,
   parseLeanToolchain
-} from '../../../src/skills/statechart/scripts/lean/toolchain.ts'
+} from '../../../skills/statechart/scripts/lean/toolchain.ts'
 import { n3, n4, n5, need } from './lean-helpers.ts'
 
 const makeDecl = (name: string, overrides: Partial<Decl> = {}): Decl => ({

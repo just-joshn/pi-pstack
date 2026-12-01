@@ -16,8 +16,8 @@ import {
   resolveContext,
   resolveReviewThreads,
   WatcherQueryError
-} from '../../../src/skills/poteto-mode/scripts/watch-pr/github.ts'
-import { parsePrNumber } from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../../skills/poteto-mode/scripts/watch-pr/github.ts'
+import { parsePrNumber } from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const contextNumber = 42
 const basePrNumber = 41
@@ -459,8 +459,7 @@ describe('fork cycle termination', () => {
   it('terminates when an unrelated fork opens main against main', () => {
     const directory = mkdtempSync(join(tmpdir(), 'watch-pr-cycle-'))
     try {
-      const githubModuleUrl = new URL('../../../src/skills/poteto-mode/scripts/watch-pr/github.ts', import.meta.url)
-        .href
+      const githubModuleUrl = new URL('../../../skills/poteto-mode/scripts/watch-pr/github.ts', import.meta.url).href
       writeFileSync(
         join(directory, 'runner.mjs'),
         `import { orderStack } from ${JSON.stringify(githubModuleUrl)}\nconsole.log(JSON.stringify(orderStack(${JSON.stringify(context)}, [\n  { number: 41, headRefName: "main", baseRefName: "main", isCrossRepository: true },\n  { number: 42, headRefName: "feature", baseRefName: "main", isCrossRepository: false }\n])))\n`
@@ -494,8 +493,7 @@ if (args[0] !== "list" || args[args.indexOf("--json") + 1] !== "number,headRefNa
 process.stdout.write('[{"number":42,"headRefName":"feature","baseRefName":"main","isCrossRepository":true}]');
 `
       )
-      const githubModuleUrl = new URL('../../../src/skills/poteto-mode/scripts/watch-pr/github.ts', import.meta.url)
-        .href
+      const githubModuleUrl = new URL('../../../skills/poteto-mode/scripts/watch-pr/github.ts', import.meta.url).href
       const runner = join(directory, 'runner.mjs')
       writeFileSync(
         runner,

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { inspect } from 'node:util'
-import { checkLeanView } from '../../../src/skills/statechart/scripts/lean/frontends/view.ts'
+import { checkLeanView } from '../../../skills/statechart/scripts/lean/frontends/view.ts'
 import {
   clipLine,
   type Decl,
@@ -10,8 +10,8 @@ import {
   stripCasePrefix,
   summarizeDoc,
   SUPPORTED_LEAN
-} from '../../../src/skills/statechart/scripts/lean/ir.ts'
-import { compileLean } from '../../../src/skills/statechart/scripts/lean/pipeline.ts'
+} from '../../../skills/statechart/scripts/lean/ir.ts'
+import { compileLean } from '../../../skills/statechart/scripts/lean/pipeline.ts'
 import { n3, n4, n5, n6, n7, n9 } from './lean-helpers.ts'
 
 const makeDecl = (name: string, overrides: Partial<Decl> = {}): Decl => ({

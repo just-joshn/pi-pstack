@@ -16,8 +16,15 @@
     "pi-package"
   ],
   "files": [
+    "extensions/",
     "src/",
-    "!src/**/node_modules",
+    "skills/",
+    "agents/",
+    "upstream/",
+    "automations/",
+    "licenses/",
+    "docs/guide/",
+    "!**/node_modules",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -31,7 +38,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "dev": "pi -e ./src/index.ts",
+    "dev": "pi -e ./extensions/pstack.ts",
     "check": "biome ci --error-on-warnings . && tsc --noEmit",
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
@@ -68,10 +75,10 @@
   },
   "pi": {
     "extensions": [
-      "src/index.ts"
+      "extensions/pstack.ts"
     ],
     "skills": [
-      "src/skills"
+      "skills"
     ]
   }
 }
