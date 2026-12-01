@@ -2,13 +2,14 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { renameSync, rmSync, writeFileSync } from 'node:fs'
-import { link, readFile, rm, writeFile } from 'node:fs/promises'
+import { link, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 /**
  * @typedef {{ pid: number, start: string | null }} GuardIdentity
  * @typedef {{ pgid: number, start: string | null }} GroupIdentity
+ * @typedef {{ status: 'found', token: string } | { status: 'gone' } | { status: 'unknown' }} ProcessStart
  * @typedef {{
  *   v: 1,
  *   id: string,
@@ -18,6 +19,14 @@ import { promisify } from 'node:util'
  *   group: GroupIdentity | null,
  *   at: string
  * }} Lease
+ * @typedef {{
+ *   v: 1,
+ *   id: string,
+ *   run: string,
+ *   gen: number,
+ *   kind: 'guard' | 'sdk',
+ *   owner: GuardIdentity | null
+ * }} Claim
  * @typedef {'exited' | 'cancelled' | 'supervisor-lost' | 'launch-failed' | 'recovered'} Outcome
  * @typedef {{
  *   v: 1,
@@ -25,11 +34,13 @@ import { promisify } from 'node:util'
  *   run: string,
  *   outcome: Outcome,
  *   exit: { code: number | null, signal: string | null } | null,
- *   by: 'guard' | 'recovery',
+ *   by: 'guard' | 'recovery' | 'sdk',
  *   at: string
  * }} Receipt
  */
 
+const claimOutcomes = /** @type {const} */ (['exited', 'cancelled', 'supervisor-lost', 'launch-failed', 'recovered'])
+const MAX_GENERATION = 999_999_999
 const PRIVATE_FILE_MODE = 0o600
 const PS_TIMEOUT_MS = 2000
 /** Zero-based index of `starttime` after the command name in `/proc/<pid>/stat` (field 22, counted from field 3). */
@@ -53,8 +64,6 @@ export const guardSupported = () => process.platform !== 'win32'
 export const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
- * Signal a process group. Returns undefined on success or when the group is already gone
- * (including macOS EPERM for zombie-only groups), or the unexpected error otherwise.
  * @param {number} pgid
  * @param {NodeJS.Signals} signal
  * @returns {unknown}
@@ -83,8 +92,22 @@ function token(id) {
 /**
  * @param {string} dir
  * @param {string} id
+ * @param {string} [run]
  */
-export const leasePath = (dir, id) => join(dir, `${token(id)}.guard.json`)
+export const leasePath = (dir, id, run) =>
+  join(dir, `${token(id)}${run === undefined ? '' : `.${token(run)}`}.guard.json`)
+/**
+ * @param {string} dir
+ * @param {string} id
+ * @param {number} gen
+ */
+export const claimPath = (dir, id, gen) => join(dir, `${token(id)}.claim.${gen}.json`)
+/**
+ * Claims written before generations existed: one mutable file holding the run ID, read as generation 0.
+ * @param {string} dir
+ * @param {string} id
+ */
+const legacyClaimPath = (dir, id) => join(dir, `${token(id)}.guard.lock`)
 /**
  * @param {string} dir
  * @param {string} id
@@ -95,9 +118,10 @@ export const receiptPath = (dir, id, run) => join(dir, `${token(id)}.${token(run
 /**
  * @param {string} dir
  * @param {Lease} lease
+ * @param {boolean} [legacy]
  */
-export function writeLeaseSync(dir, lease) {
-  const path = leasePath(dir, lease.id)
+export function writeLeaseSync(dir, lease, legacy = false) {
+  const path = leasePath(dir, lease.id, legacy ? undefined : lease.run)
   const temporary = `${path}.${randomUUID()}.tmp`
   writeFileSync(temporary, JSON.stringify(lease), { mode: PRIVATE_FILE_MODE, flag: 'wx' })
   try {
@@ -109,20 +133,127 @@ export function writeLeaseSync(dir, lease) {
 }
 
 /**
+ * @param {string} path
+ * @param {string} content
+ * @returns {Promise<boolean>} false when the file already exists
+ */
+async function publishFileOnce(path, content) {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  await writeFile(temporary, content, { mode: PRIVATE_FILE_MODE, flag: 'wx' })
+  try {
+    await link(temporary, path)
+    return true
+  } catch (error) {
+    if (!hasCode(error, 'EEXIST')) throw error
+    return false
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
+
+/**
  * @param {string} dir
  * @param {Receipt} receipt
  */
 export async function publishReceipt(dir, receipt) {
-  const path = receiptPath(dir, receipt.id, receipt.run)
-  const temporary = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporary, JSON.stringify(receipt), { mode: PRIVATE_FILE_MODE, flag: 'wx' })
+  await publishFileOnce(receiptPath(dir, receipt.id, receipt.run), JSON.stringify(receipt))
+}
+
+/**
+ * @param {string} dir
+ * @param {string} id
+ * @param {string} run
+ */
+export async function readReceipt(dir, id, run) {
   try {
-    await link(temporary, path)
+    const value = JSON.parse(await readFile(receiptPath(dir, id, run), 'utf8'))
+    if (!isObject(value) || value.v !== 1 || value.id !== id || value.run !== run) return undefined
+    const outcome = claimOutcomes.find((known) => known === value.outcome)
+    const { by, at, exit } = value
+    if (!outcome || (by !== 'guard' && by !== 'sdk' && by !== 'recovery') || typeof at !== 'string') return undefined
+    const parsedExit = isObject(exit)
+      ? {
+          code: typeof exit.code === 'number' ? exit.code : null,
+          signal: typeof exit.signal === 'string' ? exit.signal : null
+        }
+      : null
+    return { v: /** @type {const} */ (1), id, run, outcome, by, at, exit: parsedExit }
   } catch (error) {
-    if (!hasCode(error, 'EEXIST')) throw error
-  } finally {
-    await rm(temporary, { force: true })
+    if (hasCode(error, 'ENOENT') || error instanceof SyntaxError) return undefined
+    throw error
   }
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} id
+ * @returns {Claim | undefined}
+ */
+function parseClaim(value, id) {
+  if (!isObject(value) || value.v !== 1 || value.id !== id || !isToken(value.run)) return undefined
+  const { gen, kind, owner } = value
+  if (!Number.isSafeInteger(gen) || Number(gen) < 1 || (kind !== 'guard' && kind !== 'sdk')) return undefined
+  if (owner === null) return { v: 1, id, run: value.run, gen: Number(gen), kind, owner: null }
+  if (!isObject(owner) || !Number.isInteger(owner.pid) || Number(owner.pid) < 1) return undefined
+  const start = typeof owner.start === 'string' ? owner.start : null
+  return { v: 1, id, run: value.run, gen: Number(gen), kind, owner: { pid: Number(owner.pid), start } }
+}
+
+/**
+ * @param {string} dir
+ * @param {string} id
+ * @returns {Promise<Claim | 'invalid' | undefined>} the highest-generation claim; `invalid` when it cannot be read
+ */
+export async function latestClaim(dir, id) {
+  const pattern = new RegExp(`^${token(id)}\\.claim\\.([1-9][0-9]{0,8})\\.json$`)
+  /** @type {string[]} */
+  let names = []
+  try {
+    names = await readdir(dir)
+  } catch (error) {
+    if (!hasCode(error, 'ENOENT')) throw error
+  }
+  let gen = 0
+  for (const name of names) {
+    const match = pattern.exec(name)
+    if (match) gen = Math.max(gen, Number(match[1]))
+  }
+  try {
+    if (gen > 0) {
+      const claim = parseClaim(JSON.parse(await readFile(claimPath(dir, id, gen), 'utf8')), id)
+      return claim?.gen === gen ? claim : 'invalid'
+    }
+    const run = (await readFile(legacyClaimPath(dir, id), 'utf8')).trim()
+    return isToken(run) ? { v: 1, id, run, gen: 0, kind: 'guard', owner: null } : 'invalid'
+  } catch (error) {
+    if (error instanceof SyntaxError) return 'invalid'
+    if (hasCode(error, 'ENOENT') && gen === 0) return undefined
+    throw error
+  }
+}
+
+/** @param {string} message */
+const held = (message) => Object.assign(new Error(message), { code: 'EEXIST' })
+
+/**
+ * Become the writer of a worker by atomically creating the next claim generation. Fails closed while the highest
+ * generation has no receipt, so two owners racing for one worker cannot both win.
+ * @param {string} dir
+ * @param {{ id: string, run: string, kind: Claim['kind'], owner: GuardIdentity | null }} owner
+ * @returns {Promise<Claim>}
+ */
+export async function acquireClaim(dir, { id, run, kind, owner }) {
+  const latest = await latestClaim(dir, id)
+  if (latest === 'invalid') throw held(`The writer claim of worker ${id} is unreadable`)
+  if (latest?.run === run || (await readReceipt(dir, id, run)))
+    throw held(`Run ${token(run)} of worker ${id} already had a writer`)
+  if (latest && !(await readReceipt(dir, id, latest.run))) throw held(`Worker ${id} is claimed by run ${latest.run}`)
+  /** @type {Claim} */
+  const claim = { v: 1, id, run, gen: (latest?.gen ?? 0) + 1, kind, owner }
+  if (claim.gen > MAX_GENERATION) throw held(`Worker ${id} has no remaining claim generations`)
+  if (!(await publishFileOnce(claimPath(dir, id, claim.gen), JSON.stringify(claim))))
+    throw held(`Worker ${id} was claimed by another run`)
+  return claim
 }
 
 const execFileAsync = promisify(execFile)
@@ -150,13 +281,12 @@ async function procStart(pid) {
 
 /**
  * @param {number} pid
- * @returns {Promise<string | null | undefined>} the start token, `null` when no such process exists, or `undefined`
- * when this host cannot tell
+ * @returns {Promise<ProcessStart>}
  */
 export async function processStart(pid) {
-  if (!exists(pid)) return null
+  if (!exists(pid)) return { status: 'gone' }
   const proc = process.platform === 'linux' ? await procStart(pid) : undefined
-  if (proc) return proc
+  if (proc) return { status: 'found', token: proc }
   try {
     const { stdout } = await execFileAsync('ps', ['-o', 'lstart=', '-p', String(pid)], {
       env: Object.fromEntries([
@@ -166,21 +296,27 @@ export async function processStart(pid) {
       timeout: PS_TIMEOUT_MS
     })
     const start = stdout.trim()
-    return start ? `ps:${start}` : null
+    return start ? { status: 'found', token: `ps:${start}` } : { status: 'gone' }
   } catch (error) {
-    return isObject(error) && error.code === 1 ? null : undefined
+    return isObject(error) && error.code === 1 ? { status: 'gone' } : { status: 'unknown' }
   }
+}
+
+/** @returns {Promise<GuardIdentity>} */
+export async function selfIdentity() {
+  const start = await processStart(process.pid)
+  return { pid: process.pid, start: start.status === 'found' ? start.token : null }
 }
 
 /**
  * @param {string | null} recorded
- * @param {string | null | undefined} current
+ * @param {ProcessStart} current
  */
 function sameIncarnation(recorded, current) {
-  if (current === null) return false
-  if (recorded === null || current === undefined) return true
+  if (current.status === 'gone') return false
+  if (recorded === null || current.status === 'unknown') return true
   const [kind] = recorded.split(':')
-  return !current.startsWith(`${kind}:`) || recorded === current
+  return !current.token.startsWith(`${kind}:`) || recorded === current.token
 }
 
 /**
@@ -200,13 +336,13 @@ export async function groupStatus({ pgid, start }) {
   if (!groupExists(pgid)) return 'gone'
   const leader = await processStart(pgid)
   // A missing leader with live members is still the original group: a group ID cannot be reused while it is populated.
-  if (leader === null) return 'alive'
+  if (leader.status === 'gone') return 'alive'
   return sameIncarnation(start, leader) ? 'alive' : 'gone'
 }
 
 /**
  * @param {number} pgid
- * @returns {boolean} whether the group has a member; ESRCH is the kernel's proof that none remains
+ * @returns {boolean}
  */
 export function groupExists(pgid) {
   if (!Number.isInteger(pgid) || pgid < FIRST_SIGNALLABLE_GROUP) throw RangeError('Invalid process group')

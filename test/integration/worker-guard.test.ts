@@ -264,7 +264,6 @@ test.each(['ESRCH', 'EPERM'])(
         if (!w.state.members) throw Object.assign(new Error('no such process'), { code: 'ESRCH' })
         return true
       }
-      // The group emptied between the check and the signal; macOS reports a zombie-only group as EPERM.
       w.state.members = 0
       queueMicrotask(() => w.child.emit('exit', null, 'SIGTERM'))
       throw Object.assign(new Error(code), { code })
@@ -334,6 +333,23 @@ test('main runs a guard from its arguments and leaves no signal handler behind',
   expect(await finished).toBe(0)
   expect(names.map((name) => process.listenerCount(name))).toStrictEqual(before)
   expect(await readReceipt(dir)).toMatchObject({ outcome: 'exited' })
+})
+
+test('a guard that fails before spawning releases its claim with a receipt, so the worker can start again', async () => {
+  const dir = await scratch()
+  const argv = ['--dir', dir, '--id', id, '--run', run, '--', 'pi']
+  spawnMock.mockImplementationOnce(() => {
+    throw new Error('EAGAIN: cannot fork')
+  })
+  await expect(main(argv, supervisor().channel)).rejects.toThrow('EAGAIN')
+  expect(await readReceipt(dir)).toMatchObject({ outcome: 'launch-failed', by: 'guard' })
+
+  const w = world()
+  const retry = main(['--dir', dir, '--id', id, '--run', 'run-2', '--', 'pi'], supervisor().channel)
+  w.state.members = 0
+  await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(2))
+  w.leaderExits(0)
+  expect(await retry).toBe(0)
 })
 
 test('the process channel speaks over the IPC channel this process was started with', async () => {

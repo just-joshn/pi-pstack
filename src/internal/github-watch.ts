@@ -105,6 +105,45 @@ export interface GithubWatchRun {
   onProgress: (summary: string) => void
 }
 
+export interface GithubWatchParams {
+  mode?: 'single' | 'stack' | 'queued-stack' | undefined
+  pr?: number | undefined
+  stackPrs?: readonly number[] | undefined
+  owner?: string | undefined
+  repo?: string | undefined
+  statusOnly?: boolean | undefined
+  intervalSeconds?: number | undefined
+  sweepIntervalSeconds?: number | undefined
+  timeoutSeconds?: number | undefined
+  maxQueryErrors?: number | undefined
+  allowDraft?: boolean | undefined
+}
+
+export function githubWatchArgv(p: GithubWatchParams) {
+  const mode = p.mode ?? 'single'
+  if (p.stackPrs && mode !== 'queued-stack') fail('stackPrs requires mode queued-stack')
+  return {
+    mode,
+    argv: [
+      ...(p.owner ? [`--owner=${p.owner}`] : []),
+      ...(p.repo ? [`--repo=${p.repo}`] : []),
+      ...(p.pr ? [`--pr=${p.pr}`] : []),
+      ...(mode === 'stack' ? ['--stack'] : []),
+      ...(mode === 'queued-stack' ? ['--queued-stack'] : []),
+      ...(p.stackPrs ? [`--stack-prs=${p.stackPrs.join(',')}`] : []),
+      ...(p.intervalSeconds ? [`--interval=${p.intervalSeconds}`] : []),
+      ...(p.sweepIntervalSeconds ? [`--sweep-interval=${p.sweepIntervalSeconds}`] : []),
+      ...(p.timeoutSeconds && !p.statusOnly ? [`--timeout=${p.timeoutSeconds}`] : []),
+      ...(p.maxQueryErrors ? [`--max-query-errors=${p.maxQueryErrors}`] : []),
+      ...(p.allowDraft ? ['--allow-draft'] : []),
+      ...(p.statusOnly ? ['--status-only'] : [])
+    ]
+  }
+}
+
+export const githubContinuationNote = (evidence: string) =>
+  `Verdict lines and status are in ${evidence}. Read the terminal verdict there, apply the babysit or shipping policy to it, and re-read live PR state before acting.`
+
 export function runGithubWatch(run: GithubWatchRun): Promise<WatcherExit<GithubDone>> {
   return runWatcher({
     executable: run.executable,

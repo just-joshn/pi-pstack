@@ -30,7 +30,9 @@
   "include": [
     "extensions/**/*.ts",
     "src/**/*.ts",
+    "src/**/*.mjs",
     "skills/statechart/scripts/**/*.ts",
+    "skills/statechart/scripts/**/*.mjs",
     "skills/poteto-mode/scripts/watch-pr/**/*.ts",
     "test/**/*.ts",
     "benchmarks/**/*.ts",

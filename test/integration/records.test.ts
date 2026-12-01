@@ -13,6 +13,8 @@ import { host, resultText, sandbox } from './host.ts'
 import { spawned } from './support.ts'
 
 const CARD_WIDTH = 80
+const CLEAR_SCREEN = '\u001b[2J'
+const plainCard = (rendered: string | undefined) => stripTerminalSequences(rendered ?? '')
 const decision = {
   phase: 'plan',
   decision: 'first',
@@ -94,25 +96,16 @@ test('the decision log escapes tabs and spreadsheet formulas into one TSV row', 
 })
 
 test('the native decision card reads saved entries, sanitizes terminal text, and ignores invalid history', async () => {
-  initTheme('dark', false)
-  const registerEntryRenderer = vi.fn<ExtensionAPI['registerEntryRenderer']>()
-  const pi = testPi({ registerEntryRenderer, registerTool: () => undefined, registerCommand: () => undefined })
-  registerAuditCards(pi)
-  const registration = registerEntryRenderer.mock.calls.find(([name]) => name === 'pstack.decision')
-  expect(registration).toBeDefined()
+  const render = entryRenderer('pstack.decision')
   const h = host()
-  const clear = '\u001b[2J'
-  await h.call('pstack_log', { ...decision, decision: `safe\nline${clear}` })
+  await h.call('pstack_log', { ...decision, decision: `safe\nline${CLEAR_SCREEN}` })
   const entry = h.entries.at(-1)
-  const renderer = registration?.[1]
-  const theme = testContext().ui.theme
-  const options = { expanded: false, keyText: () => '', keyHint: () => '' }
-  if (!entry || !renderer) throw Error('Missing decision renderer or saved entry')
-  const rendered = renderer(entry, options, theme)?.render(CARD_WIDTH).join(' ') ?? ''
-  expect(stripTerminalSequences(rendered)).toContain('plan | safe line | ok')
-  expect(rendered).not.toContain(clear)
+  expect(entry?.customType).toBe('pstack.decision')
+  const rendered = render(entry?.data)
+  expect(plainCard(rendered)).toContain('plan | safe line | ok')
+  expect(rendered).not.toContain(CLEAR_SCREEN)
   for (const data of [null, { phase: 1 }, { phase: 'p', decision: 1 }, { phase: 'p', decision: 'd', result: 1 }]) {
-    expect(renderer({ ...entry, data }, options, theme)).toBeUndefined()
+    expect(render(data)).toBeUndefined()
   }
 })
 
@@ -139,17 +132,16 @@ const TEST_LOOP_MAX = 5
 
 test('the verdict audit card formats valid entries, strips escapes, and ignores invalid data', () => {
   const render = entryRenderer('pstack.verdict')
-  const clear = '\u001b[2J'
   const head = 'a'.repeat(TEST_HEAD_LENGTH)
-  const raw = render({ number: TEST_PR_NUMBER, head, verdict: `PASS${clear}` })
-  expect(stripTerminalSequences(raw ?? '')).toContain('verdict | #42 aaaaaaaa | PASS')
-  expect(raw).not.toContain(clear)
-  const watchRaw = render({ source: 'watch-pr', forge: 'github', pr: TEST_PR_NUMBER, verdict: `READY${clear}` })
-  expect(stripTerminalSequences(watchRaw ?? '')).toContain('watch-pr | github #42 | READY')
-  expect(watchRaw).not.toContain(clear)
-  expect(
-    stripTerminalSequences(render({ source: 'watch-pr', forge: 'github', verdict: 'COMPLETE 2 PRs' }) ?? '')
-  ).toContain('watch-pr | github | COMPLETE 2 PRs')
+  const raw = render({ number: TEST_PR_NUMBER, head, verdict: `PASS${CLEAR_SCREEN}` })
+  expect(plainCard(raw)).toContain('verdict | #42 aaaaaaaa | PASS')
+  expect(raw).not.toContain(CLEAR_SCREEN)
+  const watchRaw = render({ source: 'watch-pr', forge: 'github', pr: TEST_PR_NUMBER, verdict: `READY${CLEAR_SCREEN}` })
+  expect(plainCard(watchRaw)).toContain('watch-pr | github #42 | READY')
+  expect(watchRaw).not.toContain(CLEAR_SCREEN)
+  expect(plainCard(render({ source: 'watch-pr', forge: 'github', verdict: 'COMPLETE 2 PRs' }))).toContain(
+    'watch-pr | github | COMPLETE 2 PRs'
+  )
   for (const data of [
     null,
     { number: '42', head, verdict: 'PASS' },
@@ -161,30 +153,25 @@ test('the verdict audit card formats valid entries, strips escapes, and ignores 
 
 test('the authorization audit card formats valid entries, strips escapes, and ignores invalid data', () => {
   const render = entryRenderer('pstack.authorization')
-  const clear = '\u001b[2J'
-  const startRaw = render({ action: 'start-run', route: 'shipping', goal: `land${clear}` })
-  expect(stripTerminalSequences(startRaw ?? '')).toContain('authorization | start-run | shipping | land')
-  expect(startRaw).not.toContain(clear)
-  expect(
-    stripTerminalSequences(render({ action: 'ship', base: 'main', targets: [{ number: 7 }, { number: 8 }] }) ?? '')
-  ).toContain('authorization | ship | main | #7, #8')
-  expect(stripTerminalSequences(render({ action: 'mcp-worker', servers: [{ name: 'local-db' }] }) ?? '')).toContain(
+  const startRaw = render({ action: 'start-run', route: 'shipping', goal: `land${CLEAR_SCREEN}` })
+  expect(plainCard(startRaw)).toContain('authorization | start-run | shipping | land')
+  expect(startRaw).not.toContain(CLEAR_SCREEN)
+  expect(plainCard(render({ action: 'ship', base: 'main', targets: [{ number: 7 }, { number: 8 }] }))).toContain(
+    'authorization | ship | main | #7, #8'
+  )
+  expect(plainCard(render({ action: 'mcp-worker', servers: [{ name: 'local-db' }] }))).toContain(
     'authorization | mcp-worker | local-db'
   )
+  expect(plainCard(render({ action: 'resume-run', route: 'feature', goal: 'finish check' }))).toContain(
+    'authorization | resume-run | feature | finish check'
+  )
   expect(
-    stripTerminalSequences(render({ action: 'resume-run', route: 'feature', goal: 'finish check' }) ?? '')
-  ).toContain('authorization | resume-run | feature | finish check')
-  expect(
-    stripTerminalSequences(
-      render({ action: 'remove-worktree', path: '/tmp/wt', head: 'b'.repeat(TEST_HEAD_LENGTH) }) ?? ''
-    )
+    plainCard(render({ action: 'remove-worktree', path: '/tmp/wt', head: 'b'.repeat(TEST_HEAD_LENGTH) }))
   ).toContain('authorization | remove-worktree | /tmp/wt | bbbbbbbb')
   expect(
-    stripTerminalSequences(
-      render({ action: 'start-loop', seconds: TEST_LOOP_SECONDS, max: TEST_LOOP_MAX, predicate: 'CI green' }) ?? ''
-    )
+    plainCard(render({ action: 'start-loop', seconds: TEST_LOOP_SECONDS, max: TEST_LOOP_MAX, predicate: 'CI green' }))
   ).toContain('authorization | start-loop | 60s x5 | CI green')
-  expect(stripTerminalSequences(render({ action: 'custom-gate' }) ?? '')).toContain('authorization | custom-gate')
+  expect(plainCard(render({ action: 'custom-gate' }))).toContain('authorization | custom-gate')
   for (const data of [null, {}, { action: '   ' }, { action: 1 }]) {
     expect(render(data)).toBeUndefined()
   }

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
@@ -12,6 +12,7 @@ import {
   type WriterTarget
 } from '../../src/internal/worker-recovery.ts'
 import {
+  acquireClaim,
   type Lease,
   leasePath,
   publishReceipt,
@@ -43,7 +44,7 @@ function kernelSays(answers: { guard: 'alive' | 'gone'; group: 'alive' | 'gone' 
   kernel.group.mockResolvedValue(answers.group)
 }
 const writeLease = (dir: string, fields: Partial<Lease> = {}) =>
-  writeLeaseSync(dir, { v: 1, id, run, state: 'running', at, guard, group, ...fields })
+  writeLeaseSync(dir, { v: 1, id, run, state: 'running', at, guard, group, ...fields }, true)
 const target = (dir: string, extra: Partial<WriterTarget> = {}): WriterTarget => ({
   dir,
   id,
@@ -85,7 +86,7 @@ test('a live group whose guard is gone is an orphan that blocks restart until it
 test('a recovery receipt never replaces the receipt the guard published', async () => {
   const dir = await scratch()
   const lease: Lease = { v: 1, id, run, state: 'running', at, guard, group }
-  writeLeaseSync(dir, lease)
+  writeLeaseSync(dir, lease, true)
   await publishReceipt(dir, exited)
   await recordGroupGone(dir, lease)
   expect(await inspectWriter(target(dir))).toMatchObject({ proof: 'receipt', outcome: 'exited' })
@@ -226,4 +227,16 @@ test('every unsettled reason tells the operator what to do instead of resuming',
   await expect(assertWriterSettled(target(dir, { id: 'other', sessionDir: join(dir, 'other') }))).rejects.toThrow(
     /Start a fresh worker with the prior report/
   )
+})
+
+test('settlement releases a stale legacy claim with a receipt and never deletes the claim file', async () => {
+  const dir = await scratch()
+  writeLease(dir)
+  const claim = join(dir, `${id}.guard.lock`)
+  await writeFile(claim, run)
+  kernelSays({ guard: 'gone', group: 'gone' })
+  await assertWriterSettled(target(dir))
+  expect(await readFile(claim, 'utf8')).toBe(run)
+  expect(await inspectWriter(target(dir))).toStrictEqual({ settled: true, proof: 'receipt', outcome: 'recovered' })
+  expect(await acquireClaim(dir, { id, run: 'run-2', kind: 'guard', owner: null })).toMatchObject({ gen: 1 })
 })

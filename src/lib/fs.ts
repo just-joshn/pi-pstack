@@ -1,9 +1,35 @@
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { mkdir, open, rename, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
-import { isRecord, parseJson } from './validation.ts'
+import { hasErrorCode, parseJson } from './validation.ts'
 
 const GROUP_OR_OTHER_WRITE = 0o022
+const PRIVATE_FILE_MODE = 0o600
+
+export async function atomicWrite(path: string, data: string) {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.${randomUUID()}.tmp`
+  const file = await open(temporary, 'wx', PRIVATE_FILE_MODE)
+  try {
+    try {
+      await file.writeFile(data)
+    } finally {
+      await file.close()
+    }
+    await rename(temporary, path)
+  } catch (error) {
+    try {
+      await rm(temporary, { force: true })
+    } catch (cleanupError: unknown) {
+      throw new AggregateError([error, cleanupError], 'Atomic write and cleanup failed', {
+        cause: error
+      })
+    }
+    throw error
+  }
+}
 
 export interface BoundedJsonOptions {
   maxBytes: number
@@ -19,7 +45,7 @@ export async function readBoundedJson(path: string, options: BoundedJsonOptions)
   try {
     file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   } catch (error) {
-    if (options.optional && isRecord(error) && error.code === 'ENOENT') return undefined
+    if (options.optional && hasErrorCode(error, 'ENOENT')) return undefined
     throw error
   }
   try {

@@ -6,11 +6,10 @@ import { createServer } from 'node:net'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { isRecord, parseJson } from '../lib/validation.ts'
-import { atomicWrite, hasErrorCode } from '../internal/support.ts'
+import { atomicWrite } from '../lib/fs.ts'
+import { hasErrorCode, isRecord, parseJson } from '../lib/validation.ts'
 import { readJob, slackTrigger, type SlackTrigger } from './job-input.ts'
 
-/** Slack's own field names: they arrive in the conversations.history payload verbatim. */
 export type SlackMessage = { readonly ts: string } & Partial<Record<'thread_ts' | 'subtype', string>>
 export interface Watched {
   path: string

@@ -26,10 +26,11 @@ import {
   roles,
   validateConfig
 } from './lib/models.ts'
+import { atomicWrite } from './lib/fs.ts'
 import { type LoadedConfig, migrateConfig } from './lib/models-migration.ts'
-import { errorMessage, isRecord, parseJson } from './lib/validation.ts'
+import { errorMessage, hasErrorCode, isRecord, parseJson } from './lib/validation.ts'
 import { modelName, WORKER_MODEL_ENTRY } from './internal/model-probe.ts'
-import { atomicWrite, fail, hasErrorCode, type Notify, piBin, text } from './internal/support.ts'
+import { fail, type Notify, piBin, text } from './internal/support.ts'
 
 export { modelName } from './internal/model-probe.ts'
 

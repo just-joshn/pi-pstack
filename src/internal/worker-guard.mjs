@@ -1,16 +1,16 @@
 /// <reference types="node" />
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import {
+  acquireClaim,
   groupExists,
   isObject,
   isToken,
   processStart,
   publishReceipt,
+  selfIdentity,
   signalGroup,
   writeLeaseSync
 } from './worker-lease.mjs'
@@ -33,6 +33,7 @@ import {
  *   file: string,
  *   args: string[],
  *   channel: Channel,
+ *   identity?: GuardIdentity,
  *   stdio?: import('node:child_process').StdioOptions,
  *   graceMs?: number,
  *   killWaitMs?: number
@@ -43,7 +44,6 @@ const TERM_GRACE_MS = 2000
 const KILL_WAIT_MS = 10_000
 const POLL_MS = 50
 const FAILURE_EXIT = 70
-const CLAIM_MODE = 0o600
 const usage = 'Usage: node worker-guard.mjs --dir <dir> --id <id> --run <run> -- <file> [args...]'
 const stopSignals = /** @type {const} */ (['SIGTERM', 'SIGINT', 'SIGHUP'])
 
@@ -110,7 +110,7 @@ class Guard {
     this.deadline = setTimeout(() => this.unkillable.abort(), this.options.killWaitMs ?? KILL_WAIT_MS)
   }
 
-  /** @param {NodeJS.Signals} name Sent only to the group this guard spawned. */
+  /** @param {NodeJS.Signals} name */
   signal(name) {
     if (this.pgid === undefined) return
     const error = signalGroup(this.pgid, name)
@@ -126,7 +126,7 @@ class Guard {
 
   /**
    * @param {number} pgid
-   * @returns {Promise<boolean>} whether the group is empty; false only when SIGKILL did not clear it in time
+   * @returns {Promise<boolean>}
    */
   async waitEmpty(pgid) {
     while (groupExists(pgid) && !this.unkillable.signal.aborted) await delay(POLL_MS)
@@ -137,17 +137,26 @@ class Guard {
    * @param {Outcome} outcome
    * @param {Exit | null} exit
    */
-  async finish(outcome, exit) {
-    this.settled.abort()
-    clearTimeout(this.escalation)
-    clearTimeout(this.deadline)
-    const { dir, id, run, channel } = this.options
+  async receipt(outcome, exit) {
+    const { dir, id, run } = this.options
     const at = new Date().toISOString()
     await publishReceipt(dir, { v: 1, id, run, outcome, exit, by: 'guard', at }).catch(
       (/** @type {unknown} */ error) => {
         process.stderr.write(`worker guard could not publish its receipt: ${String(error)}\n`)
       }
     )
+  }
+
+  /**
+   * @param {Outcome} outcome
+   * @param {Exit | null} exit
+   */
+  async finish(outcome, exit) {
+    this.settled.abort()
+    clearTimeout(this.escalation)
+    clearTimeout(this.deadline)
+    const { channel } = this.options
+    await this.receipt(outcome, exit)
     await channel.send({ type: 'settled', outcome, code: exit?.code ?? null, signal: exit?.signal ?? null })
     channel.close()
     return 0
@@ -174,9 +183,9 @@ class Guard {
     const announced = exited.then(() => channel.send({ type: 'leader-exit' }))
     await channel.send({ type: 'launched', pgid })
     const start = await processStart(pgid)
-    if (typeof start === 'string') {
+    if (start.status === 'found') {
       const lease = { v: /** @type {const} */ (1), id, run, state: /** @type {const} */ ('running'), guard }
-      writeLeaseSync(dir, { ...lease, group: { pgid, start }, at: new Date().toISOString() })
+      writeLeaseSync(dir, { ...lease, group: { pgid, start: start.token }, at: new Date().toISOString() })
     }
     const exit = await Promise.race([exited, gaveUp])
     if (exit && (await this.waitEmpty(pgid))) {
@@ -191,13 +200,13 @@ class Guard {
     return FAILURE_EXIT
   }
 
-  /** @returns {Promise<number>} the exit code of this guard */
+  /** @returns {Promise<number>} */
   async supervise() {
     const { dir, id, run, channel } = this.options
     channel.onMessage((message) => this.command(message))
     channel.onLost(() => this.stop('supervisor-lost'))
     if (!channel.connected()) this.stop('supervisor-lost')
-    const guard = { pid: process.pid, start: (await processStart(process.pid)) ?? null }
+    const guard = this.options.identity ?? (await selfIdentity())
     const lease = { v: /** @type {const} */ (1), id, run, guard }
     writeLeaseSync(dir, { ...lease, state: 'launching', group: null, at: new Date().toISOString() })
     if (this.reason) return this.finish(this.reason, null)
@@ -213,7 +222,7 @@ class Guard {
     return this.watch(child, guard, child.pid)
   }
 
-  /** @returns {Promise<number>} the exit code of this guard; the group never outlives an internal failure */
+  /** @returns {Promise<number>} */
   async run() {
     try {
       return await this.supervise()
@@ -228,7 +237,7 @@ class Guard {
 export const runGuard = (options) => new Guard(options).run()
 
 /**
- * @param {string[]} argv arguments after the script path
+ * @param {string[]} argv
  * @returns {Omit<GuardOptions, 'channel'>}
  */
 export function parseArgs(argv) {
@@ -251,16 +260,17 @@ export function parseArgs(argv) {
  */
 export async function main(argv, channel = processChannel()) {
   const options = parseArgs(argv)
-  const claim = join(options.dir, `${options.id}.guard.lock`)
-  await writeFile(claim, options.run, { flag: 'wx', mode: CLAIM_MODE })
-  const guard = new Guard({ ...options, channel })
+  const identity = await selfIdentity()
+  await acquireClaim(options.dir, { id: options.id, run: options.run, kind: 'guard', owner: identity })
+  const guard = new Guard({ ...options, channel, identity })
   const cancel = () => guard.stop('cancelled')
   for (const name of stopSignals) process.on(name, cancel)
   try {
     return await guard.run()
   } finally {
     for (const name of stopSignals) process.off(name, cancel)
-    if (guard.pgid === undefined || !groupExists(guard.pgid)) await rm(claim, { force: true })
+    // The claim is released by a receipt. A guard that failed before spawning has no writer to wait for.
+    if (guard.pgid === undefined && !guard.settled.signal.aborted) await guard.receipt('launch-failed', null)
   }
 }
 

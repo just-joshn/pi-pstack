@@ -2,7 +2,7 @@ import { fixture } from './fixture.ts'
 import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { verifiedPrefix } from '../../src/internal/forge.ts'
 import { type Host, type HostOptions, host, type Run, readResult, shipped } from './host.ts'
@@ -105,6 +105,7 @@ async function shipping(onRead: (number: number, phase: Phase, status: Status) =
     repoReads,
     ship: async (signal?: AbortSignal) => {
       const response = await h.call('pstack_ship', { proofs }, signal)
+      await h.emit('tool_result', { toolName: 'pstack_ship', isError: false, ...response })
       const { alreadyLanded } = fixture('{ alreadyLanded: { number: number }[] }', readResult(response))
       return { ...shipped(response), alreadyLanded: alreadyLanded.map((entry) => entry.number) }
     }
@@ -185,6 +186,8 @@ test('a finished shipping plan cannot preview a new stack, including after resto
 
 test('approval for one Shipping run does not carry to another Shipping run', async () => {
   const stack = await shipping(() => undefined)
+  const widget = vi.fn()
+  stack.host.ctx.ui.setWidget = widget
   stack.host.ctx.ui.confirm = async () => {
     await startShipping(stack.host, 'Verify a different queue')
     return true
@@ -192,6 +195,7 @@ test('approval for one Shipping run does not carry to another Shipping run', asy
   const outcome = await stack.ship()
   expect(stack.attempts).toEqual([])
   expect(outcome.unmerged).toEqual(proofs.map(({ number }) => number))
+  expect(widget).toHaveBeenLastCalledWith('pstack-todos', expect.arrayContaining(['Verification: pending']))
   expect(
     stack.host.entries.some(
       ({ data }) => typeof data === 'object' && data !== null && 'action' in data && data.action === 'ship'
@@ -501,7 +505,10 @@ test('a base that stops matching trunk after approval blocks the merge', async (
       ? { code: 0, stdout: JSON.stringify({ ...status, baseRefName: 'feature' }), stderr: '' }
       : undefined
   }, {})
+  const widget = vi.fn()
+  h.host.ctx.ui.setWidget = widget
   const result = await h.ship()
+  expect(widget).toHaveBeenLastCalledWith('pstack-todos', expect.arrayContaining(['Verification: stopped']))
   expect(approved).toBe(true)
   expect(h.attempts).toStrictEqual([])
   expect(result.stopped).toBe(PR_ONE)

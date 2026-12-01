@@ -1,14 +1,13 @@
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { onTestFinished, vi } from 'vitest'
 
-import { parseJson } from '../../src/lib/validation.ts'
-import { hasErrorCode } from '../../src/internal/support.ts'
+import { hasErrorCode, parseJson } from '../../src/lib/validation.ts'
 import type { Channel } from '../../src/internal/worker-guard.mjs'
 import { type GuardIdentity, leasePath, processStart, receiptPath } from '../../src/internal/worker-lease.mjs'
+import { scratch as baseScratch } from './support.ts'
 
 export const posix = process.platform !== 'win32'
 
@@ -41,11 +40,7 @@ export function groupAlive(pgid: number) {
   }
 }
 
-export async function scratch(prefix = 'pstack-guard-') {
-  const dir = await mkdtemp(join(tmpdir(), prefix))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  return dir
-}
+export const scratch = (prefix = 'pstack-guard-') => baseScratch(prefix)
 
 export const waitForFile = (path: string) =>
   vi.waitFor(
@@ -98,9 +93,14 @@ export function killGroup(pgid: number) {
   }
 }
 
+export const startToken = async (pid: number): Promise<string | null> => {
+  const start = await processStart(pid)
+  return start.status === 'found' ? start.token : null
+}
+
 export const identity = async (pid: number): Promise<GuardIdentity> => ({
   pid,
-  start: (await processStart(pid)) ?? null
+  start: await startToken(pid)
 })
 
 export async function deadGuard() {
@@ -115,13 +115,18 @@ export async function deadGuard() {
 
 export const readReceipt = async (dir: string) =>
   parseJson(await readFile(receiptPath(dir, guardId, guardRun), 'utf8'), 'receipt')
-export const readLease = async (dir: string) => parseJson(await readFile(leasePath(dir, guardId), 'utf8'), 'lease')
+export const readLease = async (dir: string) =>
+  parseJson(await readFile(leasePath(dir, guardId, guardRun), 'utf8'), 'lease')
 
 export function supervisor(connected = true) {
   const messages: ((message: unknown) => void)[] = []
   const lost: (() => void)[] = []
   const sent: Record<string, unknown>[] = []
   let open = connected
+  const disappear = () => {
+    open = false
+    for (const listener of lost) listener()
+  }
   const channel: Channel = {
     connected: () => open,
     send: async (message) => {
@@ -129,10 +134,7 @@ export function supervisor(connected = true) {
     },
     onMessage: (listener) => void messages.push(listener),
     onLost: (listener) => void lost.push(listener),
-    close: () => {
-      open = false
-      for (const listener of lost) listener()
-    }
+    close: disappear
   }
   return {
     channel,
@@ -140,9 +142,6 @@ export function supervisor(connected = true) {
     tell(message: unknown) {
       for (const listener of messages) listener(message)
     },
-    disappear() {
-      open = false
-      for (const listener of lost) listener()
-    }
+    disappear
   }
 }

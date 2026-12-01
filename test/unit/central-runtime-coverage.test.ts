@@ -5,7 +5,8 @@ import { expect, test } from 'vitest'
 
 import { backgroundWorkers } from '../../src/internal/background.ts'
 import { verifiedPrefix } from '../../src/internal/forge.ts'
-import { fail, hasErrorCode, result, text, tsvRow } from '../../src/internal/support.ts'
+import { fail, result, text, tsvRow } from '../../src/internal/support.ts'
+import { hasErrorCode } from '../../src/lib/validation.ts'
 import { runWorkerProcess } from '../../src/internal/worker-process.ts'
 
 const HEAD_LENGTH = 40

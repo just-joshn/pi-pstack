@@ -223,6 +223,23 @@ test('a lost parent stops the worker', async () => {
   await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), waitOptions)
 })
 
+test('a lost output stream stops the worker and removes its checkout', async () => {
+  const { root, environment, request } = await provisioned()
+  const pidFile = join(root, 'pi.pid')
+  const channel = io(environment)
+  const outputError = vi.fn()
+  channel.stdout.once('error', outputError)
+  const done = serve(channel)
+  send(channel.stdin, request({ prompt: `MODE:hang PIDFILE=${pidFile}`, timeoutMs: HOST_LIMIT_MS }))
+  const pid = await vi.waitFor(async () => Number(await readFile(pidFile, 'utf8')), waitOptions)
+  const disconnected = Error('output disconnected')
+  channel.stdout.destroy(disconnected)
+  expect(await done).toBe(EXIT_STOPPED)
+  expect(outputError).toHaveBeenCalledWith(disconnected)
+  expect(() => process.kill(pid, 0)).toThrow()
+  expect(await readdir(root)).toStrictEqual(['pi.pid'])
+})
+
 test('the request deadline stops a hung worker', async () => {
   const { root, environment, request } = await provisioned()
   const pidFile = join(root, 'pi.pid')

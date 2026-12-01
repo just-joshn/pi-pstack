@@ -1,16 +1,11 @@
-import { access, readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { expect, test } from 'vitest'
 
 import { packageRoot, srcDir } from '../../src/lib/resources.ts'
 import { host } from './host.ts'
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false
-  )
+import { exists } from './support.ts'
 
 async function markdownFiles() {
   const found = ['README.md', 'CHANGELOG.md']
@@ -102,16 +97,76 @@ test('tool_result and turn_end keep the §31 widget verification status live', a
   await h.emit('tool_result', {
     toolName: 'pstack_watch_pr',
     isError: false,
-    content: [{ type: 'text', text: JSON.stringify({ verdict: 'READY' }) }]
+    content: [{ type: 'text', text: JSON.stringify({ outcome: 'done', summary: 'READY' }) }],
+    details: { id: 'watch-1', state: 'done', summary: 'READY', runId: h.state().plan?.runId }
   })
   expect(lastWidget).toContain('Verification: READY')
 
-  await h.emit('tool_result', { toolName: 'pstack_ship', isError: true, content: [] })
+  await h.call('pstack_plan', { action: 'custom', goal: 'next', steps: ['verify'] })
+  expect(lastWidget).toContain('Verification: pending')
+
+  const runId = h.state().plan?.runId
+  await h.emit('tool_result', {
+    toolName: 'pstack_watch_pr',
+    isError: true,
+    content: [],
+    details: { id: 'watch-2', state: 'failed', summary: 'QUERY_FAILED', runId }
+  })
   expect(lastWidget).toContain('Verification: failed')
 
   await h.emit('tool_result', { toolName: 'pstack_ship', isError: false, content: [] })
+  expect(lastWidget).toContain('Verification: failed')
+
+  await h.emit('tool_result', {
+    toolName: 'pstack_ship',
+    isError: false,
+    content: [],
+    details: { state: 'landed', runId }
+  })
   expect(lastWidget).toContain('Verification: verified')
 
   await h.emit('turn_end', {})
   expect(lastWidget).toContain('Verification: verified')
+})
+
+test('the extension gives a new watch its active run and displays the scoped result', async () => {
+  const h = host()
+  let widget: string[] | undefined
+  h.ctx.ui.setWidget = (_id, lines) => {
+    widget = Array.isArray(lines) ? lines : undefined
+  }
+  await h.call('pstack_plan', { action: 'custom', goal: 'watch', steps: ['check merge'] })
+  const runId = h.state().plan?.runId
+  const result = await h.call('pstack_watch_pr', { pr: 1 }, AbortSignal.abort())
+  expect(result).toMatchObject({ isError: true, details: { runId, state: 'cancelled' } })
+  await h.emit('tool_result', { toolName: 'pstack_watch_pr', ...result })
+  expect(widget).toContain('Verification: failed')
+})
+
+test('results from a previous watch run and retained report reads do not change the new run verification', async () => {
+  const h = host()
+  let widget: string[] | undefined
+  h.ctx.ui.setWidget = (_id, lines) => {
+    widget = Array.isArray(lines) ? lines : undefined
+  }
+  const plan = (goal: string) => h.call('pstack_plan', { action: 'custom', goal, steps: ['check merge'] })
+  await plan('previous')
+  const previous = h.state().plan?.runId
+  await plan('replacement')
+  const runId = h.state().plan?.runId
+  await h.emit('tool_result', {
+    toolName: 'pstack_ship',
+    isError: false,
+    content: [],
+    details: { state: 'landed', runId }
+  })
+  for (const details of [
+    { id: 'watch-1', state: 'done', summary: 'READY', runId: previous },
+    { id: 'watch-1', state: 'done', summary: 'READY' }
+  ]) {
+    for (const isError of [false, true]) {
+      await h.emit('tool_result', { toolName: 'pstack_watch_pr', isError, content: [], details })
+      expect(widget).toContain('Verification: verified')
+    }
+  }
 })

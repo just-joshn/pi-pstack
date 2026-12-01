@@ -1,4 +1,4 @@
-import { access, readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type {
@@ -25,7 +25,7 @@ import {
   fakePiPath
 } from './remote-fixture.ts'
 import { model, testContext, testPi, testRegistry } from './pi-fixture.ts'
-import { spawned } from './support.ts'
+import { exists, spawned } from './support.ts'
 
 type Context = ExtensionCommandContext & ExtensionToolContext
 type Tool = {
@@ -88,11 +88,6 @@ function payload(response: { content: { text?: string }[] }) {
   return parsed
 }
 const records = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : [])
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false
-  )
 
 async function remoteSetup(targetOver: object = {}) {
   const repo = await pushedRepo()

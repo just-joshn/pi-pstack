@@ -1,8 +1,17 @@
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
-import { fail, type Notify, result, stringEnum, text } from './internal/support.ts'
-import { exhaustedWake, isRootWake, rootWake, type State, type Wake, wakeConfig } from './lib/state.ts'
+import { appendAuthorization, fail, type Notify, result, text } from './internal/support.ts'
+import {
+  activePlan,
+  exhaustedWake,
+  ROOT_WAKE_SECONDS,
+  rootWake,
+  type State,
+  type Wake,
+  wakeConfig
+} from './lib/state.ts'
+import { stringEnum } from './lib/validation.ts'
 
 const MILLISECONDS_PER_SECOND = 1000
 
@@ -23,13 +32,17 @@ export interface WakeStore {
   draftWake: (ctx: ExtensionContext, wake: Wake) => readonly { type: 'custom'; customType: string; data: unknown }[]
 }
 
-function advanceWake(store: WakeStore) {
+function advanceWake(store: WakeStore): Wake | undefined {
   const wake = store.state().wake
   if (!wake?.running || exhaustedWake(wake)) return undefined
   return { ...wake, count: wake.count + 1, ...(wake.nextAt !== undefined && { nextAt: nextDeadline(wake) }) }
 }
 
-export function createWakeScheduler(pi: ExtensionAPI, store: WakeStore, canWake: (ctx: ExtensionContext) => boolean) {
+export function createWakeScheduler(
+  pi: ExtensionAPI,
+  store: WakeStore,
+  canWake: (ctx: ExtensionContext, wake: Wake) => boolean
+) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let pendingWake = false
 
@@ -41,7 +54,7 @@ export function createWakeScheduler(pi: ExtensionAPI, store: WakeStore, canWake:
   function wakeUp(ctx: ExtensionContext) {
     timer = undefined
     const wake = advanceWake(store)
-    if (!wake) return
+    if (!wake || !canWake(ctx, wake)) return
     pendingWake = !ctx.isIdle() || ctx.hasPendingMessages()
     if (pendingWake) return
     store.commit(ctx, { wake })
@@ -51,7 +64,7 @@ export function createWakeScheduler(pi: ExtensionAPI, store: WakeStore, canWake:
     if (!pendingWake || event.outcome !== 'completed' || !event.context.canContinue) return
     pendingWake = false
     const wake = advanceWake(store)
-    if (!wake) return
+    if (!wake || !canWake(ctx, wake)) return
     return {
       entries: [
         ...event.entries,
@@ -63,7 +76,7 @@ export function createWakeScheduler(pi: ExtensionAPI, store: WakeStore, canWake:
   }
   function schedule(ctx: ExtensionContext) {
     const wake = store.state().wake
-    if (timer || !wake?.running || !canWake(ctx)) return
+    if (timer || !wake?.running || !canWake(ctx, wake)) return
     const interval = wake.seconds * MILLISECONDS_PER_SECOND
     const delay = wake.nextAt === undefined ? interval : Math.max(0, Math.min(interval, wake.nextAt - Date.now()))
     timer = setTimeout(() => wakeUp(ctx), delay)
@@ -86,6 +99,14 @@ export interface LoopSession {
   pause: (ctx: ExtensionContext, pauseWorkers: () => Promise<boolean>) => Promise<void>
 }
 
+function assertCanStartWake(session: LoopSession, ctx: ExtensionContext, requireUi = false) {
+  const { plan, hold } = session.state()
+  if (plan?.phase === 'paused' || hold)
+    fail('The run is paused or its checkpoint is incomplete. Resolve it before starting another loop.')
+  if (!session.canWake(ctx) || (requireUi && !ctx.hasUI))
+    fail('Wake loops require an open interactive Pi session or its authorized RPC root.')
+}
+
 function registerLoopCommand(
   pi: ExtensionAPI,
   session: LoopSession,
@@ -103,13 +124,13 @@ function registerLoopCommand(
         return session.stopWake(ctx, 'Operator stopped the loop')
       }
       if (!input) return notify(ctx, text(wake))
-      if (plan?.phase === 'paused') fail('The run is paused. Resume it before starting another loop.')
-      if (!session.canWake(ctx) || !ctx.hasUI)
-        fail('Wake loops require an open interactive Pi session or its authorized RPC root.')
+      assertCanStartWake(session, ctx, true)
       const [seconds, max, ...words] = input.split(/\s+/)
       const next = wakeConfig(Number(seconds), Number(max), words.join(' '))
       if (await ctx.ui.confirm('Start bounded autonomous wake loop?', text(next))) {
-        pi.appendEntry('pstack.authorization', {
+        assertCanStartWake(session, ctx, true)
+        if (session.state().plan?.runId !== plan?.runId) fail('The active run changed before loop confirmation.')
+        appendAuthorization(pi, {
           action: 'start-loop',
           seconds: next.seconds,
           max: next.max,
@@ -126,7 +147,7 @@ function registerWakeTool(pi: ExtensionAPI, session: LoopSession) {
     name: 'pstack_wake',
     label: 'Pstack wake status',
     description:
-      'Start, show or stop the wake loop. A started loop wakes this session every `seconds` (5 to 86400), up to `max` times (1 to 100), to check `predicate`; stop it with evidence when the predicate holds or is blocked. Wakes need an open interactive session or an authorized Autopilot-full RPC root.',
+      'Start, show or stop the wake loop. A started loop wakes this session every `seconds` (5 to 86400), up to `max` times (1 to 100), to check `predicate`; stop it with evidence when the predicate holds or is blocked. Wakes need an open interactive session or an authorized Autopilot-full RPC root. Only an approved active Autopilot-full run can omit max at 3600 seconds.',
     executionMode: 'sequential',
     parameters: Type.Object({
       action: stringEnum(['start', 'show', 'stop']),
@@ -137,17 +158,12 @@ function registerWakeTool(pi: ExtensionAPI, session: LoopSession) {
     }),
     async execute(_id, p, _signal, _update, ctx) {
       if (p.action === 'start') {
-        if (session.state().plan?.phase === 'paused') fail('The run is paused. Resume it before starting another loop.')
-        if (!session.canWake(ctx)) fail('Wake loops require an open interactive Pi session or its authorized RPC root.')
-        const rootTick =
-          isRootWake({ seconds: p.seconds ?? 0, max: p.max ?? null }, session.state().plan?.route) &&
-          p.max === undefined
-        session.startWake(
-          ctx,
-          rootTick
-            ? rootWake(p.predicate?.trim() || undefined)
-            : wakeConfig(p.seconds ?? 0, p.max ?? 0, p.predicate ?? '')
-        )
+        assertCanStartWake(session, ctx)
+        if (p.seconds === ROOT_WAKE_SECONDS && p.max === undefined) {
+          const plan = activePlan(session.state())
+          if (plan?.route !== 'autopilot-full') fail('An unlimited wake requires an approved Autopilot-full run.')
+          session.startWake(ctx, rootWake(plan.runId, p.predicate?.trim() || undefined))
+        } else session.startWake(ctx, wakeConfig(p.seconds ?? 0, p.max ?? 0, p.predicate ?? ''))
       }
       if (p.action === 'stop') {
         if (!p.evidence?.trim()) fail('Provide stop evidence or blocker')

@@ -6,7 +6,8 @@ import { Type } from 'typebox'
 
 import { type Git, gitIn } from './git.ts'
 import { pool } from '../lib/pool.ts'
-import { artifacts, fail, hasErrorCode, result, stringEnum } from './support.ts'
+import { hasErrorCode, stringEnum } from '../lib/validation.ts'
+import { appendAuthorization, artifacts, fail, result } from './support.ts'
 
 export interface Worktree {
   path: string
@@ -183,7 +184,7 @@ async function removeWorktree(
   ) {
     fail('Worktree or target ref changed after approval')
   }
-  pi.appendEntry('pstack.authorization', {
+  appendAuthorization(pi, {
     action: 'remove-worktree',
     path,
     head,

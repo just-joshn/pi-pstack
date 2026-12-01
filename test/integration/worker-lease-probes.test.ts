@@ -64,7 +64,7 @@ test('on Linux a start time is read from /proc, after the command name that may 
   try {
     kernel({ pids: [pid] })
     procStat(pid, '123456')
-    expect(await processStart(pid)).toBe('proc:123456')
+    expect(await processStart(pid)).toStrictEqual({ status: 'found', token: 'proc:123456' })
     expect(execFileMock).not.toHaveBeenCalled()
   } finally {
     restore()
@@ -77,7 +77,7 @@ test('without a readable /proc, or on another OS, the start time comes from ps w
   for (const platform of ['linux', 'darwin'] as const) {
     const restore = onPlatform(platform)
     try {
-      expect(await processStart(pid)).toBe('ps:Mon Nov 30 18:24:22 2026')
+      expect(await processStart(pid)).toStrictEqual({ status: 'found', token: 'ps:Mon Nov 30 18:24:22 2026' })
     } finally {
       restore()
     }
@@ -92,16 +92,16 @@ test('without a readable /proc, or on another OS, the start time comes from ps w
 
 test('a missing process has no start time, and a host that cannot tell says so instead of guessing', async () => {
   kernel({ pids: [] })
-  expect(await processStart(pid)).toBeNull()
+  expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
   expect(execFileMock).not.toHaveBeenCalled()
 
   kernel({ pids: [pid] })
   ps('  \n')
-  expect(await processStart(pid)).toBeNull()
+  expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
   psFails(1)
-  expect(await processStart(pid)).toBeNull()
+  expect(await processStart(pid)).toStrictEqual({ status: 'gone' })
   psFails('ENOENT')
-  expect(await processStart(pid)).toBeUndefined()
+  expect(await processStart(pid)).toStrictEqual({ status: 'unknown' })
 })
 
 test('a guard is alive only while the process with its recorded start time exists', async () => {
@@ -130,7 +130,6 @@ test('a process group is alive while it has any member, and its recorded leader 
   expect(await groupStatus({ pgid, start: 'ps:another' })).toBe('gone')
   expect(await groupStatus({ pgid, start: null })).toBe('alive')
 
-  // Members without their leader are still the original group: a populated group's ID cannot be reused.
   kernel({ groups: [pgid], pids: [] })
   expect(await groupStatus({ pgid, start: 'ps:then' })).toBe('alive')
 })

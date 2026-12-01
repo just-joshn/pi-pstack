@@ -287,8 +287,10 @@ async function readStatus(run: OriginRun, exec: Exec, hardTimeoutMs: number) {
     originStatusArgv(run.target),
     {
       line: (line) => lines.add(sanitizeTerminal(line, MAX_CHECK_LINE)),
-      end: (code, signal) =>
-        code === 0 ? completed(0) : { status: 'failed', reason: `origin exited (${signal ?? code})` }
+      end: (code, signal, pending) => {
+        if (pending) lines.add(sanitizeTerminal(pending, MAX_CHECK_LINE))
+        return code === 0 ? completed(0) : { status: 'failed', reason: `origin exited (${signal ?? code})` }
+      }
     },
     hardTimeoutMs
   )
@@ -318,6 +320,37 @@ async function watchChecks(run: OriginRun, exec: Exec) {
   )
   return { exit, summary }
 }
+
+const ORIGIN_UNSUPPORTED = [
+  'stackPrs',
+  'intervalSeconds',
+  'sweepIntervalSeconds',
+  'maxQueryErrors',
+  'allowDraft'
+] as const
+
+export interface OriginWatchParams {
+  mode?: 'single' | 'stack' | 'queued-stack' | undefined
+  pr?: number | undefined
+  owner?: string | undefined
+  repo?: string | undefined
+  stackPrs?: readonly number[] | undefined
+  intervalSeconds?: number | undefined
+  sweepIntervalSeconds?: number | undefined
+  maxQueryErrors?: number | undefined
+  allowDraft?: boolean | undefined
+}
+
+export function originWatchTarget(p: OriginWatchParams): OriginTarget {
+  if (p.pr === undefined) fail('forge origin requires pr')
+  const unsupported: string[] = ORIGIN_UNSUPPORTED.filter((name) => p[name] !== undefined)
+  if (p.mode !== undefined && p.mode !== 'single') unsupported.push('mode')
+  if (unsupported.length) fail(`forge origin does not support ${unsupported.join(', ')}`)
+  return { pr: p.pr, repo: originRepo(p.owner, p.repo) }
+}
+
+export const originContinuationNote = (pr: number | undefined, evidence: string) =>
+  `The Origin output for #${pr} is in ${evidence}. Read it, apply the babysit or shipping policy, and re-read live state with \`origin pr view ${pr} --checks\` before acting.`
 
 export async function runOriginWatch(run: OriginRun): Promise<OriginOutcome> {
   const exec = runner(run)

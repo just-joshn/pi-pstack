@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict'
 import { type ExecFileOptions, execFile } from 'node:child_process'
+import { access, mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 
+import { onTestFinished } from 'vitest'
+
 import { isRecord } from '../../src/lib/validation.ts'
+
+export const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false
+  )
+
+export async function scratch(prefix = 'pstack-test-') {
+  const dir = await mkdtemp(join(tmpdir(), prefix))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
+  return dir
+}
 
 export function nth<T>(items: readonly T[], index: number): T {
   const item = items[index]

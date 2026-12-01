@@ -1,12 +1,13 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
+import { VERDICT_ENTRY } from '../lib/audit.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import type { Plan } from '../lib/state.ts'
 import { sanitizeTerminal } from '../lib/text.ts'
-import { errorMessage, isRecord, parseJson } from '../lib/validation.ts'
+import { errorMessage, isRecord, parseJson, stringEnum } from '../lib/validation.ts'
 import { originPrArgv, originRedactor, parseOriginPr } from './origin.ts'
-import { fail, result, stringEnum, text } from './support.ts'
+import { appendAuthorization, fail, result, text } from './support.ts'
 
 const checksFields =
   'number,url,headRefOid,state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,baseRefName'
@@ -14,6 +15,7 @@ const GH_MAX_BUFFER = 4_194_304
 const MERGE_MAX_BUFFER = 1_048_576
 const ORIGIN_STDERR_LIMIT = 500
 const DEFAULT_EXEC_TIMEOUT_MS = 30_000
+const MERGE_TIMEOUT_MS = 60_000
 
 const verificationVerdicts = ['PASS', 'PASS+NOTES', 'FAIL'] as const
 export interface Proof {
@@ -209,17 +211,21 @@ async function mergeOne(
   signal?: AbortSignal
 ): Promise<MergeOutcome> {
   try {
-    const r = await pi.exec('gh', ['pr', 'merge', proof.url, '--squash', '--match-head-commit', proof.head], {
-      cwd: ctx.cwd,
-      timeout: 60000,
-      maxBuffer: MERGE_MAX_BUFFER,
-      ...(signal && { signal })
-    })
-    if (r.code !== 0 || r.killed || r.truncated) return { confirmed: false, error: r.stderr }
+    await execOrFail(
+      pi,
+      ctx,
+      'gh',
+      ['pr', 'merge', proof.url, '--squash', '--match-head-commit', proof.head],
+      'gh pr merge',
+      {
+        timeout: MERGE_TIMEOUT_MS,
+        maxBuffer: MERGE_MAX_BUFFER,
+        signal
+      }
+    )
     const after = await fetchPr(pi, ctx, proof.url, signal)
     if (!landed(proof, after, trunk)) return { confirmed: false }
-    const receipt = { number: proof.number, head: after.headRefOid, url: after.url }
-    return { confirmed: true, receipt }
+    return { confirmed: true, receipt: { number: proof.number, head: after.headRefOid, url: after.url } }
   } catch (error) {
     return { confirmed: false, error: errorMessage(error) }
   }
@@ -293,9 +299,9 @@ async function ship(
     signal?.throwIfAborted()
     if (currentRun()?.runId === scope.runId) {
       for (const { number, head, url, verdict = 'PASS', evidence } of targets) {
-        pi.appendEntry('pstack.verdict', { runId: scope.runId, number, head, url, verdict, evidence })
+        pi.appendEntry(VERDICT_ENTRY, { runId: scope.runId, number, head, url, verdict, evidence })
       }
-      pi.appendEntry('pstack.authorization', {
+      appendAuthorization(pi, {
         action: 'ship',
         runId: scope.runId,
         base: trunk,
@@ -307,15 +313,19 @@ async function ship(
     ? await mergePrefix(pi, ctx, pending, trunk, requireActivePlan, signal)
     : { merged: [], ceiling: prefix.at(-1)?.number }
   const unconfirmed = 'unconfirmed' in outcome ? outcome.unconfirmed : undefined
-  return {
-    ...outcome,
-    alreadyLanded,
-    lookupFailure,
-    unmerged: proofs
-      .slice(alreadyLanded.length + outcome.merged.length)
-      .map((proof) => proof.number)
-      .filter((number) => number !== unconfirmed)
-  }
+  const unmerged = proofs
+    .slice(alreadyLanded.length + outcome.merged.length)
+    .map((proof) => proof.number)
+    .filter((number) => number !== unconfirmed)
+  const state =
+    unconfirmed !== undefined
+      ? 'unconfirmed'
+      : 'stopped' in outcome
+        ? 'stopped'
+        : unmerged.length
+          ? 'partial'
+          : 'landed'
+  return { ...outcome, state, runId: scope.runId, alreadyLanded, lookupFailure, unmerged }
 }
 
 export function registerForge(pi: ExtensionAPI, currentRun: () => Pick<Plan, 'runId' | 'route'> | null) {
@@ -353,7 +363,8 @@ export function registerForge(pi: ExtensionAPI, currentRun: () => Pick<Plan, 'ru
       )
     }),
     async execute(_id, p, signal, _update, ctx) {
-      return result(await ship(pi, ctx, p.proofs, currentRun, signal))
+      const outcome = await ship(pi, ctx, p.proofs, currentRun, signal)
+      return { ...result(outcome), details: outcome }
     }
   })
 }

@@ -4,14 +4,14 @@ import { dirname, join } from 'node:path'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
+import { DECISION_CARD_LIMIT, DECISION_ENTRY } from '../lib/audit.ts'
 import { type BennyKind, isJobKind } from '../lib/jobs.ts'
 import { packageFile } from '../lib/resources.ts'
-import { DECISION_ENTRY } from '../ui.ts'
-import { artifacts, hasErrorCode, type Notify, result, tsvRow } from './support.ts'
+import { hasErrorCode } from '../lib/validation.ts'
+import { artifacts, type Notify, result, tsvRow } from './support.ts'
 
 const DEFAULT_HISTORY_LIMIT = 20
 const ENTRY_TEXT_LIMIT = 4_000
-const DECISION_CARD_LIMIT = 220
 
 const bennyDrafts: Record<BennyKind, { name: string; template: string; tools: string[] }> = {
   'benny-triage': {

@@ -1,7 +1,7 @@
 import { fixture } from './fixture.ts'
 import { expect, test } from 'vitest'
 
-import { startPlan, updateTask } from '../../src/lib/state.ts'
+import { type Plan, startPlan, updateTask } from '../../src/lib/state.ts'
 import { planCall, planChecklist, planResult, planWidget } from '../../src/ui.ts'
 import { host } from './host.ts'
 const theme = { fg: (color: string, text: string) => `<${color}>${text}` }
@@ -14,7 +14,7 @@ const drawn = (plan: unknown) =>
     .map((l) => l.trimEnd())
 
 test("the checklist shows each task's state and the plan's progress", () => {
-  let plan = startPlan('figure-it-out', 'ship', ['one', 'two', 'three', 'four', 'five'])
+  let plan: Plan = startPlan('figure-it-out', 'ship', ['one', 'two', 'three', 'four', 'five'])
   plan = updateTask(plan, 1, 'done', 'proof')
   plan = updateTask(plan, 2, 'active')
   plan = updateTask(plan, BLOCKED_TASK, 'blocked', 'waiting')

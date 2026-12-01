@@ -73,30 +73,31 @@ test('a lease replaces the previous one atomically and leaves no temporary file'
   const base = { v: 1 as const, id: 'worker-1', run: 'run-1', guard: { pid: 1234, start: null }, at: 'then' }
   writeLeaseSync(dir, { ...base, state: 'launching', group: null })
   writeLeaseSync(dir, { ...base, state: 'running', group: { pgid: 5678, start: 'ps:x' } })
-  expect(JSON.parse(await readFile(leasePath(dir, 'worker-1'), 'utf8'))).toMatchObject({
+  expect(JSON.parse(await readFile(leasePath(dir, 'worker-1', base.run), 'utf8'))).toMatchObject({
     state: 'running',
     group: { pgid: 5678 }
   })
-  expect(await readdir(dir)).toStrictEqual(['worker-1.guard.json'])
+  expect(await readdir(dir)).toStrictEqual(['worker-1.run-1.guard.json'])
   expect(() => writeLeaseSync(join(dir, 'missing'), { ...base, state: 'launching', group: null })).toThrow(/ENOENT/)
 })
 
 if (posix) {
   test('a start time identifies one process incarnation and a missing process has none', async () => {
     const first = await processStart(process.pid)
-    expect(first).toMatch(/^(proc|ps):./)
-    expect(await processStart(process.pid)).toBe(first)
+    expect(first).toStrictEqual({ status: 'found', token: expect.stringMatching(/^(proc|ps):./) })
+    expect(await processStart(process.pid)).toStrictEqual(first)
     const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' })
     const exited = Promise.withResolvers<void>()
     child.once('exit', () => exited.resolve())
     await exited.promise
-    expect(await processStart(child.pid ?? 0)).toBeNull()
+    expect(await processStart(child.pid ?? 0)).toStrictEqual({ status: 'gone' })
   })
 
   test('a live process group is alive for its recorded identity and gone for a different one', async () => {
     const worker = await sleeper()
-    const start = (await processStart(worker.pgid)) ?? null
-    expect(typeof start).toBe('string')
+    const recorded = await processStart(worker.pgid)
+    expect(recorded.status).toBe('found')
+    const start = recorded.status === 'found' ? recorded.token : null
     expect(groupExists(worker.pgid)).toBe(true)
     expect(await groupStatus({ pgid: worker.pgid, start })).toBe('alive')
     expect(await groupStatus({ pgid: worker.pgid, start: null })).toBe('alive')
@@ -126,7 +127,8 @@ if (posix) {
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
     onTestFinished(() => void child.kill('SIGKILL'))
     const pid = child.pid ?? 0
-    const start = (await processStart(pid)) ?? null
+    const recorded = await processStart(pid)
+    const start = recorded.status === 'found' ? recorded.token : null
     expect(await guardStatus({ pid, start })).toBe('alive')
     expect(await guardStatus({ pid, start: `${String(start).split(':')[0]}:other` })).toBe('gone')
     const exited = Promise.withResolvers<void>()

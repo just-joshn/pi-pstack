@@ -1,19 +1,21 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { isRecord } from '../lib/validation.ts'
-import { fail, hasErrorCode } from './support.ts'
+import { hasErrorCode, isRecord } from '../lib/validation.ts'
+import { fail } from './support.ts'
 import {
+  type Claim,
   FIRST_SIGNALLABLE_GROUP,
   groupStatus,
   guardStatus,
   guardSupported,
   isToken,
+  latestClaim,
   type Lease,
   leasePath,
   publishReceipt,
-  type Receipt,
-  receiptPath
+  readReceipt,
+  type Receipt
 } from './worker-lease.mjs'
 
 export type WriterReport =
@@ -32,7 +34,7 @@ export type WriterSummary =
   | { settled: false; reason: UnsettledReason; detail: string }
 
 export const proofText: Record<Extract<WriterSummary, { settled: true }>['proof'], string> = {
-  receipt: 'the guard confirmed an empty process group',
+  receipt: 'the previous writer has a release receipt',
   'group-gone': 'the kernel reports its process group empty',
   'supervisor-status': 'its supervisor recorded the exit',
   'never-launched': 'it never started'
@@ -100,30 +102,11 @@ function parseLease(value: unknown): Lease | undefined {
   }
 }
 
-const outcomes: readonly Receipt['outcome'][] = ['exited', 'cancelled', 'supervisor-lost', 'launch-failed', 'recovered']
-
-function parseReceipt(value: unknown): Receipt | undefined {
-  if (!isRecord(value) || value.v !== 1 || !isToken(value.id) || !isToken(value.run)) return undefined
-  const outcome = outcomes.find((candidate) => candidate === value.outcome)
-  const { by, exit, at } = value
-  if (!outcome || (by !== 'guard' && by !== 'recovery') || typeof at !== 'string') return undefined
-  const parsedExit = isRecord(exit)
-    ? {
-        code: typeof exit.code === 'number' ? exit.code : null,
-        signal: typeof exit.signal === 'string' ? exit.signal : null
-      }
-    : null
-  return { v: 1, id: value.id, run: value.run, outcome, exit: parsedExit, by, at }
-}
-
-async function readLease(dir: string, id: string): Promise<Lease | 'invalid' | undefined> {
-  const value = await readState(leasePath(dir, id))
-  return value === undefined ? undefined : (parseLease(value) ?? 'invalid')
-}
-
-async function readReceipt(dir: string, id: string, run: string) {
-  const receipt = parseReceipt(await readState(receiptPath(dir, id, run)))
-  return receipt?.id === id && receipt.run === run ? receipt : undefined
+async function readLease(dir: string, id: string, run?: string): Promise<Lease | 'invalid' | undefined> {
+  const value = await readState(leasePath(dir, id, run))
+  if (value === undefined) return undefined
+  const lease = parseLease(value)
+  return lease?.id === id && (run === undefined || lease.run === run) ? lease : 'invalid'
 }
 
 async function hasSession(sessionDir: string) {
@@ -165,13 +148,48 @@ async function withLease(dir: string, lease: Lease): Promise<WriterReport> {
     : { settled: false, reason: 'orphaned', detail: `Process group ${pgid} is still running and its guard is gone.` }
 }
 
+async function withClaim(claim: Claim): Promise<WriterReport> {
+  const { owner } = claim
+  if (!owner)
+    return {
+      settled: false,
+      reason: 'unverified',
+      detail: `An earlier claim by run ${claim.run} recorded no owner or process group.`
+    }
+  const ownerAlive = (await guardStatus(owner)) === 'alive'
+  if (claim.kind === 'sdk')
+    return ownerAlive
+      ? { settled: false, reason: 'guard-live', detail: `Pi process ${owner.pid} still runs this worker in-process.` }
+      : {
+          settled: false,
+          reason: 'unverified',
+          detail: 'The SDK owner exited without confirming shutdown of its worker and subprocesses.'
+        }
+  return ownerAlive
+    ? { settled: false, reason: 'guard-live', detail: `Guard ${owner.pid} is still starting the worker.` }
+    : { settled: false, reason: 'unverified', detail: 'The guard stopped before it recorded the worker group.' }
+}
+
 export async function inspectWriter(target: WriterTarget): Promise<WriterReport> {
   if (!isToken(target.id))
     return { settled: false, reason: 'unverified', detail: 'The worker ID cannot name a process-guard record.' }
-  const lease = await readLease(target.dir, target.id)
-  if (lease === 'invalid')
-    return { settled: false, reason: 'unverified', detail: 'The process-guard record is unreadable.' }
-  return lease ? withLease(target.dir, lease) : withoutLease(target)
+  const { dir, id } = target
+  const unreadable = {
+    settled: false,
+    reason: 'unverified',
+    detail: 'The process-guard record is unreadable.'
+  } as const
+  const claim = await latestClaim(dir, id)
+  if (claim === 'invalid') return unreadable
+  if (claim) {
+    const receipt = await readReceipt(dir, id, claim.run)
+    if (receipt) return { settled: true, proof: 'receipt', outcome: receipt.outcome }
+    if (claim.kind === 'sdk') return withClaim(claim)
+  }
+  const lease = await readLease(dir, id, claim?.gen ? claim.run : undefined)
+  if (lease === 'invalid') return unreadable
+  if (!claim) return lease ? withLease(dir, lease) : withoutLease(target)
+  return lease?.run === claim.run ? withLease(dir, lease) : withClaim(claim)
 }
 
 export function summarizeWriter(report: WriterReport): WriterSummary {
@@ -180,17 +198,20 @@ export function summarizeWriter(report: WriterReport): WriterSummary {
   return { settled: true, proof: report.proof }
 }
 
-export function recordGroupGone(dir: string, lease: Lease) {
-  const receipt: Receipt = {
-    v: 1,
-    id: lease.id,
-    run: lease.run,
-    outcome: 'recovered',
-    exit: null,
-    by: 'recovery',
-    at: new Date().toISOString()
-  }
-  return publishReceipt(dir, receipt)
+const recoveryReceipt = (id: string, run: string): Receipt => ({
+  v: 1,
+  id,
+  run,
+  outcome: 'recovered',
+  exit: null,
+  by: 'recovery',
+  at: new Date().toISOString()
+})
+
+export const recordGroupGone = (dir: string, lease: Lease) => publishReceipt(dir, recoveryReceipt(lease.id, lease.run))
+
+export async function recordSettlement(dir: string, report: WriterReport) {
+  if (report.settled && report.proof === 'group-gone') await recordGroupGone(dir, report.lease)
 }
 
 async function pause(signal: AbortSignal | undefined) {
@@ -214,7 +235,7 @@ export async function settleWriter(target: WriterTarget, options: SettleOptions 
     await pause(options.signal)
     report = await inspectWriter(target)
   }
-  if (report.settled && report.proof === 'group-gone') await recordGroupGone(target.dir, report.lease)
+  await recordSettlement(target.dir, report)
   return report
 }
 

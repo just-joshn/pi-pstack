@@ -256,6 +256,7 @@ test.each([
 
 const probe = {
   v: 1,
+  host: 'build-1',
   git: 'git version 2.50.0',
   pi: '1.7.0',
   allowedRepos: ['git@example.com:org/repo.git'],
@@ -275,7 +276,8 @@ test('a probe is ready only when every check passes', () => {
   expect(names({ ...probe, git: '' })).toStrictEqual(['git'])
   expect(names({ ...probe, pi: null })).toStrictEqual(['pi'])
   expect(names({ ...probe, maxRuntimeMs: 1000 })).toStrictEqual(['runtime limit'])
-  expect(names({})).toStrictEqual(['protocol', 'repository', 'git', 'pi', 'runtime limit'])
+  expect(names({ ...probe, host: undefined })).toStrictEqual(['separate host'])
+  expect(names({})).toStrictEqual(['protocol', 'repository', 'git', 'pi', 'runtime limit', 'separate host'])
 })
 
 test('a machine or VM boundary is contradicted when the runner reports the parent host', () => {

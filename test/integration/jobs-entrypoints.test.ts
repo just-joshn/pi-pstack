@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { check, parseArgs as checkArgs } from '../../src/jobs/check-benny.mjs'
-import { piCommand } from '../../src/jobs/pi-command.ts'
+import { piCommand } from '../../src/lib/pi-command.ts'
 import { projectSkills, sharedSkills } from '../../src/jobs/job-check.ts'
 import { planRun, readEvent, readJob, type SlackTrigger } from '../../src/jobs/job-input.ts'
 import { runJob } from '../../src/jobs/run-job.ts'

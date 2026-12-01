@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { type Static, Type } from 'typebox'
 
 import { mergeRoutes } from './internal/forge.ts'
-import { fail, result, stringEnum, unreachable } from './internal/support.ts'
+import { appendAuthorization, fail, result, unreachable } from './internal/support.ts'
 import { hasPlaybook, playbookRoutes, readPlaybook } from './lib/playbooks.ts'
 import {
   addTasks,
@@ -14,6 +14,7 @@ import {
   taskStatuses,
   updateTask
 } from './lib/state.ts'
+import { stringEnum } from './lib/validation.ts'
 import type { ModeSession } from './mode.ts'
 import { planCall, planResult } from './ui.ts'
 
@@ -45,13 +46,13 @@ async function runPlanAction(
   p: Static<typeof planParameters>,
   pauseWorkers: () => Promise<boolean>
 ) {
-  const { plan, wake } = session.state()
+  const { plan, wake, hold } = session.state()
   if (p.action === 'show') return summary(session.state())
   if (p.action === 'resume') {
     if (plan?.phase !== 'paused') fail('No paused run to resume')
     if (!ctx.hasUI || !(await ctx.ui.confirm(`Resume ${plan.route}?`, plan.goal))) fail('Resume not authorized')
     if (session.state().plan !== plan) fail('The paused run changed before confirmation')
-    pi.appendEntry('pstack.authorization', {
+    appendAuthorization(pi, {
       action: 'resume-run',
       route: plan.route,
       runId: plan.runId,
@@ -61,6 +62,7 @@ async function runPlanAction(
     return { state: summary(session.state()) }
   }
   if (plan?.phase === 'paused') fail('The run is paused. Resume it or use /poteto-mode new task.')
+  if (hold) fail('The run checkpoint is incomplete. Start a new run with /poteto-mode new task.')
   switch (p.action) {
     case 'start': {
       const route = p.route
@@ -74,7 +76,7 @@ async function runPlanAction(
       const approved = await approveRun(ctx, route, goal)
       const playbook = await readPlaybook(route)
       if (session.state().plan !== plan) fail('The active plan changed before confirmation')
-      if (approved) pi.appendEntry('pstack.authorization', { action: 'start-run', route, runId: next.runId, goal })
+      if (approved) appendAuthorization(pi, { action: 'start-run', route, runId: next.runId, goal })
       session.commit(ctx, { plan: next })
       return { state: summary(session.state()), ...playbook }
     }

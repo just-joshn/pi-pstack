@@ -1,4 +1,4 @@
-import { access, readFile, realpath, writeFile } from 'node:fs/promises'
+import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
@@ -25,7 +25,7 @@ import {
   writeConfig,
   fakePiPath
 } from './remote-fixture.ts'
-import { spawned } from './support.ts'
+import { exists, spawned } from './support.ts'
 
 const workerId = 'worker-1-abcd1234'
 const hangTimeoutMs = 1500
@@ -111,11 +111,6 @@ process.stdin.once('data', () => {
 }
 
 const readPid = async (path: string) => Number(await readFile(path, 'utf8'))
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false
-  )
 
 test('a worker runs against the exact dispatched commit and the receipt names it', async () => {
   const { repo, dir, work } = await fixture()

@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { packageRoot } from '../lib/resources.ts'
 import { isRecord } from '../lib/validation.ts'
 import { type Job, readJob } from './job-input.ts'
-import { piCommand } from './pi-command.ts'
+import { piCommand } from '../lib/pi-command.ts'
 
 const git = promisify(execFile)
 

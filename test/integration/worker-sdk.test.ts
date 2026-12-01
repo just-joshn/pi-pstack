@@ -8,9 +8,11 @@ import type {
   AgentSessionEventListener,
   CreateAgentSessionOptions
 } from '@earendil-works/pi-coding-agent'
-import { afterAll, expect, test } from 'vitest'
+import { afterAll, expect, test, vi } from 'vitest'
 
 import { REPORT_LIMIT } from '../../src/internal/worker-events.ts'
+import { acquireClaim, publishReceipt } from '../../src/internal/worker-lease.mjs'
+import { inspectWriter } from '../../src/internal/worker-recovery.ts'
 import { runSdkWorker, type SdkSession } from '../../src/internal/worker-sdk.ts'
 import { host, model, noRepository } from './host.ts'
 
@@ -400,4 +402,238 @@ test('pstack_delegate rejects runtime sdk with remote or project mcpServers', as
       mcpServers: ['fixture']
     })
   ).rejects.toThrow(/omit runtime sdk/)
+})
+
+test('runSdkWorker short-circuits a pre-aborted signal without creating a session', async () => {
+  const createSession = vi.fn()
+  const outcome = await runSdkWorker({
+    cwd: process.cwd(),
+    sessionDir: process.cwd(),
+    agentDir: process.cwd(),
+    model: model('anthropic', 'claude'),
+    thinkingLevel: 'low',
+    prompt: 'never runs',
+    readOnly: true,
+    signal: AbortSignal.abort(),
+    createSession
+  })
+  expect(outcome).toMatchObject({ status: 'stopped', reason: 'cancelled' })
+  expect(createSession).not.toHaveBeenCalled()
+})
+
+const writerId = 'worker-1-sdk'
+const sdkRun = (extra: Partial<Parameters<typeof runSdkWorker>[0]>, sessionDir: string) =>
+  runSdkWorker({
+    cwd: scratch,
+    sessionDir,
+    agentDir: scratch,
+    model: model('anthropic', 'claude'),
+    thinkingLevel: 'low',
+    prompt: 'work',
+    readOnly: true,
+    ...extra
+  })
+const writerState = (dir: string) =>
+  inspectWriter({ dir, id: writerId, sessionDir: join(dir, writerId), saved: 'running' })
+
+async function blockedStartup() {
+  const fake = fakeCreateSession({
+    onPrompt: (emit) => {
+      emit({ type: 'message_end', message: assistantMessage('should never run') })
+      emit({ type: 'agent_settled', aborted: false })
+    }
+  })
+  const entered = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  const createSession = async (options?: CreateAgentSessionOptions) => {
+    entered.resolve()
+    await answer.promise
+    return fake.createSession(options)
+  }
+  return { ...fake, createSession, entered: entered.promise, answer: answer.resolve }
+}
+
+test.each([
+  ['a cancelled startup', 'cancelled', {}],
+  ['a startup past its deadline', 'timeout', { timeoutMs: SLOW_PROMPT_MS }]
+] as const)(
+  '%s never binds or prompts, and its writer claim outlives it until the late session is disposed',
+  async (name, reason, options) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const dir = join(scratch, `sdk-late-${reason}`)
+    await mkdir(join(dir, writerId), { recursive: true })
+    const blocked = await blockedStartup()
+    const controller = new AbortController()
+    let outcome: Awaited<ReturnType<typeof runSdkWorker>> | undefined
+    try {
+      const running = sdkRun(
+        { writer: { dir, id: writerId }, createSession: blocked.createSession, signal: controller.signal, ...options },
+        join(dir, writerId)
+      )
+      void running.then((value) => {
+        outcome = value
+      })
+      await blocked.entered
+      if (reason === 'cancelled') controller.abort()
+      else vi.advanceTimersByTime(SLOW_PROMPT_MS)
+      await vi.waitFor(() => expect(outcome, name).toMatchObject({ status: 'stopped', reason }))
+      expect(await writerState(dir)).toMatchObject({ settled: false, reason: 'guard-live' })
+    } finally {
+      blocked.answer()
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => expect(blocked.captured.disposed).toBe(true))
+    expect(blocked.captured.bound).toBe(false)
+    expect(blocked.captured.subscribedBeforePrompt).toBe(false)
+    await vi.waitFor(async () => expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' }))
+  }
+)
+
+test('cancelling during extension binding stops promptly but retains the claim until binding and disposal finish', async () => {
+  const dir = join(scratch, 'sdk-blocked-binding')
+  await mkdir(join(dir, writerId), { recursive: true })
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const controller = new AbortController()
+  const fake = fakeCreateSession()
+  const prompt = vi.fn()
+  const running = sdkRun(
+    {
+      writer: { dir, id: writerId },
+      signal: controller.signal,
+      createSession: async (options) => {
+        const { session } = await fake.createSession(options)
+        return {
+          session: {
+            ...session,
+            bindExtensions: async () => {
+              entered.resolve()
+              await release.promise
+            },
+            prompt
+          }
+        }
+      }
+    },
+    join(dir, writerId)
+  )
+  let outcome: Awaited<typeof running> | undefined
+  void running.then((value) => {
+    outcome = value
+  })
+  await entered.promise
+  try {
+    controller.abort()
+    await vi.waitFor(() => expect(outcome).toMatchObject({ status: 'stopped', reason: 'cancelled' }))
+    expect(await writerState(dir)).toMatchObject({ settled: false, reason: 'guard-live' })
+  } finally {
+    release.resolve()
+  }
+  await vi.waitFor(async () => expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' }))
+  expect(prompt).not.toHaveBeenCalled()
+  expect(fake.captured.disposed).toBe(true)
+})
+
+test('a failed SDK disposal does not publish a writer release', async () => {
+  const dir = join(scratch, 'sdk-disposal-failure')
+  await mkdir(join(dir, writerId), { recursive: true })
+  const fake = fakeCreateSession()
+  await expect(
+    sdkRun(
+      {
+        writer: { dir, id: writerId },
+        createSession: async (options) => {
+          const { session } = await fake.createSession(options)
+          return {
+            session: {
+              ...session,
+              dispose() {
+                throw Error('fixture could not dispose')
+              }
+            }
+          }
+        }
+      },
+      join(dir, writerId)
+    )
+  ).rejects.toThrow('fixture could not dispose')
+  expect(await writerState(dir)).toMatchObject({ settled: false, reason: 'guard-live' })
+})
+
+test('a startup that fails after a stop was requested is ignored and still releases the claim', async () => {
+  const dir = join(scratch, 'sdk-late-failure')
+  await mkdir(join(dir, writerId), { recursive: true })
+  const entered = Promise.withResolvers<void>()
+  const fail = Promise.withResolvers<void>()
+  const controller = new AbortController()
+  const running = sdkRun(
+    {
+      writer: { dir, id: writerId },
+      signal: controller.signal,
+      createSession: async () => {
+        entered.resolve()
+        await fail.promise
+        throw new Error('factory exploded')
+      }
+    },
+    join(dir, writerId)
+  )
+  await entered.promise
+  controller.abort()
+  expect(await running).toMatchObject({ status: 'stopped', reason: 'cancelled' })
+  fail.resolve()
+  await vi.waitFor(async () => expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' }))
+})
+
+test('an SDK worker claims its writer slot, refuses a second owner, and releases it with a receipt', async () => {
+  const dir = join(scratch, 'sdk-writer')
+  await mkdir(join(dir, writerId), { recursive: true })
+  const writer = { dir, id: writerId }
+  const owner = { pid: process.pid, start: null }
+  await acquireClaim(dir, { id: writerId, run: 'other-pi', kind: 'sdk', owner })
+  const refused = fakeCreateSession()
+  await expect(sdkRun({ writer, createSession: refused.createSession }, join(dir, writerId))).rejects.toMatchObject({
+    code: 'EEXIST'
+  })
+  expect(refused.captured.options).toBeUndefined()
+
+  await publishReceipt(dir, {
+    v: 1,
+    id: writerId,
+    run: 'other-pi',
+    outcome: 'exited',
+    exit: null,
+    by: 'sdk',
+    at: new Date().toISOString()
+  })
+  const duringRun = Promise.withResolvers<Awaited<ReturnType<typeof writerState>>>()
+  const running = fakeCreateSession({
+    onPrompt: async (emit) => {
+      duringRun.resolve(await writerState(dir))
+      emit({ type: 'message_end', message: assistantMessage('done') })
+      emit({ type: 'agent_settled', aborted: false })
+    }
+  })
+  expect(await sdkRun({ writer, createSession: running.createSession }, join(dir, writerId))).toMatchObject({
+    status: 'success'
+  })
+  expect(await duringRun.promise).toMatchObject({ settled: false, reason: 'guard-live' })
+  expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt', outcome: 'exited' })
+})
+
+test('an SDK startup that throws releases the writer claim and reports the error', async () => {
+  const dir = join(scratch, 'sdk-startup-throws')
+  await mkdir(join(dir, writerId), { recursive: true })
+  await expect(
+    sdkRun(
+      {
+        writer: { dir, id: writerId },
+        createSession: () => {
+          throw new Error('factory refused')
+        }
+      },
+      join(dir, writerId)
+    )
+  ).resolves.toMatchObject({ status: 'failed', reason: 'factory refused' })
+  expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' })
 })

@@ -7,7 +7,9 @@ import type {
   ToolResultEventResult
 } from '@earendil-works/pi-coding-agent'
 
-import { artifacts, atomicWrite, type Notify, notifier } from './internal/support.ts'
+import { hasAutopilotGrant, rootSupervisor } from './internal/supervision.ts'
+import { artifacts, fail, type Notify, notifier } from './internal/support.ts'
+import { atomicWrite } from './lib/fs.ts'
 import { showsPlaybook } from './lib/playbooks.ts'
 import { packageFile, packageRoot, potetoFileContext } from './lib/resources.ts'
 import {
@@ -15,14 +17,12 @@ import {
   checkpoints,
   exhaustedWake,
   initialState,
-  isRootWake,
   restore,
   type State,
   stopped,
   summary,
   type Wake
 } from './lib/state.ts'
-import { rootSupervisor } from './internal/supervision.ts'
 import { isRecord } from './lib/validation.ts'
 import { createWakeScheduler, nextDeadline } from './loop.ts'
 import { planWidget, statusLine, type WorkerWidgetEntry } from './ui.ts'
@@ -70,11 +70,15 @@ async function systemPromptAdditions(
     : undefined
   return [
     ...(poteto ? await modeContext(state.mode) : []),
-    ...(state.plan?.phase === 'paused'
+    ...(state.hold
       ? [
-          'The active pstack run is paused. Inspect it with pstack_plan show. Do not continue without operator confirmation.'
+          'The pstack run checkpoint is incomplete. Inspect it with pstack_plan show. Do not continue without operator confirmation.'
         ]
-      : []),
+      : state.plan?.phase === 'paused'
+        ? [
+            'The active pstack run is paused. Inspect it with pstack_plan show. Do not continue without operator confirmation.'
+          ]
+        : []),
     ...(progress
       ? [`Branch-local task progress (use pstack_plan show for the full steps): ${JSON.stringify(progress)}`]
       : []),
@@ -93,23 +97,18 @@ function frozenCopy<T extends object>(data: T): T {
   return copy
 }
 
-function verificationFromTool(event: ToolResultEvent): string | undefined {
-  if (event.isError) {
-    if (event.toolName === 'pstack_ship' || event.toolName === 'pstack_watch_pr') return 'failed'
+function verificationFromTool(event: ToolResultEvent, runId?: string): string | undefined {
+  const { toolName, isError, details } = event
+  if (toolName !== 'pstack_ship' && toolName !== 'pstack_watch_pr') return undefined
+  if (!runId || !isRecord(details) || details.runId !== runId) return undefined
+  if (isError) return 'failed'
+  if (toolName === 'pstack_ship') {
+    if (details.state === 'landed') return 'verified'
+    if (details.state === 'stopped' || details.state === 'unconfirmed' || details.state === 'partial')
+      return details.state
     return undefined
   }
-  if (event.toolName === 'pstack_ship') return 'verified'
-  if (event.toolName === 'pstack_watch_pr') {
-    const raw = event.content.find((part) => part.type === 'text')?.text
-    if (typeof raw !== 'string') return undefined
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      if (isRecord(parsed) && typeof parsed.verdict === 'string') return parsed.verdict
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
+  return details.state !== 'running' && typeof details.summary === 'string' ? details.summary : undefined
 }
 
 function createStore(pi: ExtensionAPI, workerSummary: () => readonly WorkerWidgetEntry[]) {
@@ -122,13 +121,25 @@ function createStore(pi: ExtensionAPI, workerSummary: () => readonly WorkerWidge
     if (ctx.mode === 'tui') {
       ctx.ui.setWidget(
         'pstack-todos',
-        planWidget(activePlan(state), { workers, loop: Boolean(state.wake?.running), verification })
+        planWidget(state.plan?.phase === 'finished' ? null : state.plan, {
+          workers,
+          loop: Boolean(state.wake?.running),
+          verification
+        })
       )
     }
   }
   function apply(ctx: ExtensionContext, change: Partial<State>) {
+    if (change.plan !== undefined && change.plan?.runId !== state.plan?.runId) verification = 'pending'
     state = Object.freeze({ ...state, ...change })
     refresh(ctx)
+  }
+  function restoreState(ctx: ExtensionContext) {
+    const saved = restore(ctx.sessionManager.getBranch())
+    verification = 'pending'
+    state = frozenCopy({ ...saved, wake: stopped(saved.wake) })
+    refresh(ctx)
+    return saved
   }
   return {
     state: () => state,
@@ -139,8 +150,18 @@ function createStore(pi: ExtensionAPI, workerSummary: () => readonly WorkerWidge
     },
     apply,
     commit(ctx: ExtensionContext, change: Partial<State>) {
-      const snapshot = frozenCopy(change)
-      for (const entry of checkpoints(snapshot)) pi.appendEntry(entry.customType, entry.data)
+      const replacesPlan = change.plan !== undefined && change.plan?.runId !== state.plan?.runId
+      const snapshot = frozenCopy({
+        ...change,
+        ...(change.plan !== undefined && { hold: null }),
+        ...(replacesPlan && change.wake === undefined && { wake: stopped(state.wake, 'Plan changed') })
+      })
+      try {
+        for (const entry of checkpoints(snapshot)) pi.appendEntry(entry.customType, entry.data)
+      } catch (error) {
+        restoreState(ctx)
+        throw error
+      }
       apply(ctx, snapshot)
     },
     draftWake(ctx: ExtensionContext, wake: Wake) {
@@ -148,13 +169,7 @@ function createStore(pi: ExtensionAPI, workerSummary: () => readonly WorkerWidge
       apply(ctx, snapshot)
       return checkpoints(snapshot)
     },
-    restore(ctx: ExtensionContext) {
-      const saved = restore(ctx.sessionManager.getBranch())
-      verification = 'pending'
-      state = frozenCopy({ ...saved, wake: stopped(saved.wake) })
-      refresh(ctx)
-      return saved
-    },
+    restore: restoreState,
     halt() {
       state = frozenCopy({ ...state, wake: stopped(state.wake) })
     }
@@ -204,9 +219,13 @@ function listen(pi: ExtensionAPI, events: ModeEvents) {
   })
   pi.on('turn_end', (_event, ctx) => events.refresh(ctx))
   pi.on('tool_call', (event) => {
-    if (events.state().plan?.phase !== 'paused') return
+    const { plan, hold } = events.state()
+    if (!hold && plan?.phase !== 'paused') return
     if (isBlockedWhilePaused(event.toolName, event.input))
-      return { block: true, reason: 'The pstack run is paused. Resume it with operator confirmation.' }
+      return {
+        block: true,
+        reason: 'The pstack run is paused or its checkpoint is incomplete. Resolve it with the operator.'
+      }
     return undefined
   })
   pi.on('agent_settled', (event, ctx) => {
@@ -300,23 +319,37 @@ async function pauseModeRun(
   await writeResumeNote(ctx, state(), await pauseWorkers(), notify)
 }
 
-export function createMode(pi: ExtensionAPI, workerSummary: () => readonly WorkerWidgetEntry[] = () => []) {
-  const notify = notifier(pi)
-  const store = createStore(pi, workerSummary)
+function wakeLifecycle(pi: ExtensionAPI, store: ReturnType<typeof createStore>) {
   const root = rootSupervisor()
-  const canWake = (ctx: ExtensionContext) => ctx.mode === 'tui' || root.owns(ctx, store.state().plan)
+  const canWake = (ctx: ExtensionContext, wake?: Wake) => {
+    const state = store.state()
+    const plan = activePlan(state)
+    return (
+      !state.hold &&
+      state.plan?.phase !== 'paused' &&
+      (ctx.mode === 'tui' || root.owns(ctx, plan)) &&
+      (wake?.max !== null || (plan?.route === 'autopilot-full' && wake.runId === plan.runId))
+    )
+  }
   const { clearTimer, schedule, onSettled } = createWakeScheduler(pi, store, canWake)
-  const modeContext = createModeContext()
   const commit = (ctx: ExtensionContext, change: Partial<State>) => {
-    store.commit(ctx, change)
-    if (!store.state().wake?.running) clearTimer()
+    const before = activePlan(store.state())?.runId
+    try {
+      store.commit(ctx, change)
+    } finally {
+      const after = store.state()
+      if (!after.wake?.running) clearTimer()
+      if (activePlan(after)?.runId !== before) root.release()
+    }
   }
   const stopWake = (ctx: ExtensionContext, evidence?: string) =>
     commit(ctx, { wake: stopped(store.state().wake, evidence) })
   const startWake = (ctx: ExtensionContext, wake: Wake) => {
+    if (!canWake(ctx, wake)) fail('This session cannot arm that wake.')
+    if (wake.max === null && !hasAutopilotGrant(ctx, activePlan(store.state())))
+      fail('An unlimited wake requires an approved Autopilot-full run.')
     clearTimer()
-    const supervised = isRootWake(wake, store.state().plan?.route)
-    commit(ctx, { wake: supervised ? { ...wake, nextAt: nextDeadline(wake) } : wake })
+    commit(ctx, { wake: wake.max === null ? { ...wake, nextAt: nextDeadline(wake) } : wake })
     schedule(ctx)
   }
   const restoreBranch = (ctx: ExtensionContext) => {
@@ -326,7 +359,7 @@ export function createMode(pi: ExtensionAPI, workerSummary: () => readonly Worke
   }
   const reopen = async (ctx: ExtensionContext) => {
     const wake = await root.restore(ctx, restoreBranch(ctx))
-    if (!wake || !canWake(ctx)) return
+    if (!wake || !canWake(ctx, wake)) return
     store.apply(ctx, frozenCopy({ wake }))
     schedule(ctx)
   }
@@ -335,11 +368,19 @@ export function createMode(pi: ExtensionAPI, workerSummary: () => readonly Worke
     root.release()
     store.halt()
   }
+  return { commit, startWake, stopWake, canWake, restoreBranch, reopen, shutdown, onSettled }
+}
+
+export function createMode(pi: ExtensionAPI, workerSummary: () => readonly WorkerWidgetEntry[] = () => []) {
+  const notify = notifier(pi)
+  const store = createStore(pi, workerSummary)
+  const { commit, startWake, stopWake, canWake, restoreBranch, reopen, shutdown, onSettled } = wakeLifecycle(pi, store)
+  const modeContext = createModeContext()
   const sendTask = (ctx: ExtensionContext, task: string) => sendPotetoTask(pi, ctx, task, modeContext)
   const pause = (ctx: ExtensionContext, pauseWorkers: () => Promise<boolean>, interrupt = true) =>
     pauseModeRun(ctx, store.state, commit, pauseWorkers, notify, interrupt)
   const onToolResult = (event: ToolResultEvent, ctx: ExtensionContext) => {
-    const verdict = verificationFromTool(event)
+    const verdict = verificationFromTool(event, activePlan(store.state())?.runId)
     if (verdict) store.setVerification(ctx, verdict)
   }
   listen(pi, {

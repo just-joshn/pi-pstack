@@ -102,6 +102,19 @@ test('an interrupted or mismatched run checkpoint cannot reuse todos from a diff
   expect(restore([...before, checkpoints({ plan: null })[0]]).plan).toBeNull()
 })
 
+test('matching run ids alone cannot commit todos from another checkpoint generation', () => {
+  const active = startPlan('figure-it-out', 'reconcile', ['verify'])
+  const paused = { ...active, phase: 'paused' as const }
+  const [todos] = checkpoints({ plan: updateTask(active, 1, 'done', 'new evidence') })
+  const [, resume] = checkpoints({ plan: active })
+  const state = restore([...checkpoints({ plan: paused }), todos, resume])
+  expect(state).toMatchObject({ hold: 'incomplete-checkpoint', plan: paused })
+  expect(restore([...checkpoints({ plan: paused }), ...checkpoints({ plan: active })])).toMatchObject({
+    hold: null,
+    plan: active
+  })
+})
+
 test('bounded wakes and TSV escaping', () => {
   expect(wakeConfig(wakeSeconds, 1, 'done').count).toBe(0)
   for (const v of invalidWakeSeconds) expect(() => wakeConfig(v, 1, 'done')).toThrow()

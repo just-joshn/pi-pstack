@@ -12,7 +12,7 @@ import { packageRoot } from '../lib/resources.ts'
 import { isRecord } from '../lib/validation.ts'
 import { deleteRef, fetchBranch, projectSkills } from './job-check.ts'
 import { type Job, isMcp, planRun, readEvent, readJob } from './job-input.ts'
-import { piCommand } from './pi-command.ts'
+import { piCommand } from '../lib/pi-command.ts'
 
 const privateDirectoryMode = 0o700
 const privateFileMode = 0o600

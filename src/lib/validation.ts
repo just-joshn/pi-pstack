@@ -9,6 +9,8 @@ export const stringEnum = <const T extends readonly string[]>(values: T) => Type
 
 export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+export const hasErrorCode = (error: unknown, code: string) => isRecord(error) && error.code === code
+
 export function parseJson(source: string, label: string): unknown {
   try {
     return JSON.parse(source)

@@ -332,12 +332,14 @@ export function checkProbe(event: Record<string, unknown>, target: RemoteTarget,
       detail: `runner allows ${maxRuntime} ms; the target asks for ${target.timeoutMs} ms`
     }
   ]
-  if (isolationNote(target.environment.isolation).machineIsolation)
+  if (isolationNote(target.environment.isolation).machineIsolation) {
+    const host = probeString(event, 'host')
     checks.push({
       name: 'separate host',
-      ok: probeString(event, 'host') !== localHost,
-      detail: `runner reports host ${probeString(event, 'host') ?? 'unknown'}; this machine is ${localHost}`
+      ok: host !== undefined && host !== localHost,
+      detail: `runner reports host ${host ?? 'unknown'}; this machine is ${localHost}`
     })
+  }
   return { ready: checks.every((check) => check.ok), checks }
 }
 

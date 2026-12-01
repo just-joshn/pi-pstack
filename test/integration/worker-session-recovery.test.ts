@@ -4,15 +4,9 @@ import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
 
 import { parseJson } from '../../src/lib/validation.ts'
-import {
-  type Lease,
-  processStart,
-  publishReceipt,
-  receiptPath,
-  writeLeaseSync
-} from '../../src/internal/worker-lease.mjs'
+import { type Lease, publishReceipt, receiptPath, writeLeaseSync } from '../../src/internal/worker-lease.mjs'
 import { delegated, fulfilled, type Host, host, noRepository, readResult } from './host.ts'
-import { deadGuard, identity, killGroup, posix, sleeper } from './process-fixtures.ts'
+import { deadGuard, identity, killGroup, posix, sleeper, startToken } from './process-fixtures.ts'
 import { flag } from './support.ts'
 
 const run = 'run-1'
@@ -34,7 +28,7 @@ async function crashedWorker(options: { mode?: 'tui' | 'print' } = {}) {
   await writeFile(join(dir, `${first.id}.status.json`), JSON.stringify({ state: 'queued' }))
   executions.length = 0
   const lease = (fields: Pick<Lease, 'guard' | 'group'> & Partial<Lease>) =>
-    writeLeaseSync(dir, { v: 1, id: first.id, run, state: 'running', at, ...fields })
+    writeLeaseSync(dir, { v: 1, id: first.id, run, state: 'running', at, ...fields }, true)
   const receipt = (outcome: 'supervisor-lost' | 'exited') =>
     publishReceipt(dir, { v: 1, id: first.id, run, outcome, exit: null, by: 'guard', at })
   const resume = () => h.call('pstack_delegate', { mode: 'single', tasks: ['more'], resume: first.sessionDir })
@@ -56,7 +50,7 @@ test('a session that starts over a worker its predecessor lost reports the proof
 
   expect(w.h.notifications).toHaveLength(1)
   expect(w.h.notifications[0]).toContain(
-    `${w.id}: interrupted; no writer remains (the guard confirmed an empty process group).`
+    `${w.id}: interrupted; no writer remains (the previous writer has a release receipt).`
   )
   expect(await w.status()).toMatchObject({ state: 'interrupted' })
   expect(await listed(w.h)).toEqual([
@@ -128,7 +122,7 @@ if (posix) {
   async function orphanedWorker() {
     const crashed = await crashedWorker()
     const worker = await sleeper()
-    const group = { pgid: worker.pgid, start: (await processStart(worker.pgid)) ?? null }
+    const group = { pgid: worker.pgid, start: await startToken(worker.pgid) }
     crashed.lease({ guard: await deadGuard(), group })
     return { ...crashed, worker }
   }
@@ -157,7 +151,7 @@ if (posix) {
   test('waiting for a worker whose guard is still cancelling returns when its receipt appears', async () => {
     const w = await crashedWorker()
     const worker = await sleeper()
-    const group = { pgid: worker.pgid, start: (await processStart(worker.pgid)) ?? null }
+    const group = { pgid: worker.pgid, start: await startToken(worker.pgid) }
     w.lease({ guard: await identity(process.pid), group })
     const cancel = new AbortController()
     const aborted = w.h.call('pstack_workers', { action: 'wait', id: w.id }, cancel.signal)

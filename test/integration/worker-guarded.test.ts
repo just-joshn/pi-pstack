@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 
 import { isRecord, parseJson } from '../../src/lib/validation.ts'
-import { leasePath } from '../../src/internal/worker-lease.mjs'
+import { latestClaim, leasePath } from '../../src/internal/worker-lease.mjs'
 import { runWorkerProcess, type WorkerRunOutcome } from '../../src/internal/worker-process.ts'
 import { alive, groupAlive, posix, scratch, writerPids, writerScript } from './process-fixtures.ts'
 
@@ -27,22 +27,29 @@ const receiptOf = async (dir: string) => {
   const name = (await readdir(dir)).find((file) => file.endsWith('.receipt.json'))
   return name ? parseJson(await readFile(join(dir, name), 'utf8'), 'receipt') : undefined
 }
+async function guardedLease(dir: string) {
+  const claim = await latestClaim(dir, id)
+  if (!claim || claim === 'invalid') throw Error('The guard did not publish a claim')
+  return parseJson(await readFile(leasePath(dir, id, claim.run), 'utf8'), 'lease')
+}
 function stopped(outcome: WorkerRunOutcome) {
   if (outcome.status !== 'stopped') throw new Error(`the worker ended ${outcome.status} instead of stopping`)
   return outcome
 }
 
 if (posix) {
-  test('a guarded worker reports like an unguarded one and leaves a lease and an exit receipt', async () => {
+  test('a guarded worker reports like an unguarded one and leaves a lease, its released claim, and an exit receipt', async () => {
     const { dir, outcome } = await guarded(emit(final('done') + settled))
     const result = await outcome()
     expect(result).toMatchObject({ status: 'success', report: 'done' })
-    expect(await files(dir)).toStrictEqual([
-      expect.stringMatching(/^worker-1-guarded\..+\.receipt\.json$/),
-      'worker-1-guarded.guard.json'
+    const names = (await files(dir)).map((name) => name.replace(/\.[0-9a-f-]{36}\./, '.run.'))
+    expect(names.toSorted()).toStrictEqual([
+      'worker-1-guarded.claim.1.json',
+      'worker-1-guarded.run.guard.json',
+      'worker-1-guarded.run.receipt.json'
     ])
     expect(await receiptOf(dir)).toMatchObject({ id, outcome: 'exited', by: 'guard', exit: { code: 0, signal: null } })
-    expect(parseJson(await readFile(leasePath(dir, id), 'utf8'), 'lease')).toMatchObject({
+    expect(await guardedLease(dir)).toMatchObject({
       state: 'running',
       group: { pgid: expect.any(Number) }
     })
@@ -172,7 +179,7 @@ if (posix) {
       lease: { dir, id }
     })
     const { leader, grandchild } = await writerPids(dir)
-    const lease = parseJson(await readFile(leasePath(dir, id), 'utf8'), 'lease')
+    const lease = await guardedLease(dir)
     const guard = isRecord(lease) && isRecord(lease.guard) ? lease.guard : {}
     process.kill(Number(guard.pid), 'SIGKILL')
 

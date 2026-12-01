@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { expect, test, vi } from 'vitest'
 
 import { backgroundWorkers, listWorkers } from '../../src/internal/background.ts'
-import * as support from '../../src/internal/support.ts'
+import * as fsLib from '../../src/lib/fs.ts'
 import { busyPaths } from '../../src/internal/worktrees.ts'
 import { host, noRepository, readResult } from './host.ts'
 import { flag } from './support.ts'
@@ -278,8 +278,8 @@ test('shutdown waits for admission to persist stopped status', async () => {
   const dir = host().artifacts
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
-  const write = support.atomicWrite
-  vi.spyOn(support, 'atomicWrite').mockImplementation(async (path, data) => {
+  const write = fsLib.atomicWrite
+  vi.spyOn(fsLib, 'atomicWrite').mockImplementation(async (path, data) => {
     if (path.endsWith('worker-held.status.json')) {
       entered.resolve()
       await release.promise
@@ -287,6 +287,7 @@ test('shutdown waits for admission to persist stopped status', async () => {
     return write(path, data)
   })
   let calls = 0
+  let admitted = 0
   const starting = workers.start(
     dir,
     [
@@ -297,7 +298,10 @@ test('shutdown waits for admission to persist stopped status', async () => {
         }
       }
     ],
-    1
+    1,
+    () => {
+      admitted++
+    }
   )
   await entered.promise
   let closed = false
@@ -308,14 +312,16 @@ test('shutdown waits for admission to persist stopped status', async () => {
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(closed).toBe(false)
     release.resolve()
+    await expect(starting).rejects.toThrow(/shut down/)
     await closing
     expect(workers.state('worker-held')).toBeUndefined()
     expect(JSON.parse(await readFile(join(dir, 'worker-held.status.json'), 'utf8')).state).toBe('stopped')
     expect(calls).toBe(0)
+    expect(admitted).toBe(0)
   } finally {
     release.resolve()
     await closing
-    await (await starting).done
+    await starting.catch(() => undefined)
     vi.restoreAllMocks()
   }
 })
@@ -345,8 +351,8 @@ test('shutdown waits for other workers when a terminal write fails', async () =>
     1
   )
   await started.promise
-  const write = support.atomicWrite
-  vi.spyOn(support, 'atomicWrite').mockImplementation(async (path, data) => {
+  const write = fsLib.atomicWrite
+  vi.spyOn(fsLib, 'atomicWrite').mockImplementation(async (path, data) => {
     if (path.endsWith('queued.status.json')) throw new Error('terminal write failed')
     return write(path, data)
   })

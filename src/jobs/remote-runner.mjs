@@ -33,7 +33,7 @@ const ISOLATION_FLAGS = [
 const execFileAsync = promisify(execFile)
 
 /** @typedef {{ id: string, repo: string, sha: string, model: string, thinking: string, prompt: string, timeoutMs: number }} Request */
-/** @typedef {{ stdin: NodeJS.ReadableStream & { destroy?: () => void }, stdout: { write: (chunk: string | Uint8Array) => unknown }, stderr: { write: (chunk: string | Uint8Array) => unknown }, env: NodeJS.ProcessEnv, signal?: AbortSignal | undefined }} Io */
+/** @typedef {{ stdin: NodeJS.ReadableStream, stdout: NodeJS.WritableStream, stderr: NodeJS.WritableStream, env: NodeJS.ProcessEnv, signal?: AbortSignal | undefined }} Io */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -52,11 +52,14 @@ function piCommand(env, args) {
 /** @param {NodeJS.ProcessEnv} env */
 const allowedRepos = (env) => (env.PSTACK_REMOTE_ALLOWED_REPOS ?? '').split(/\s+/).filter(Boolean)
 /** @param {NodeJS.ProcessEnv} env */
-const maxRuntimeMs = (env) => Number(env.PSTACK_REMOTE_MAX_RUNTIME_MS) || DEFAULT_MAX_RUNTIME_MS
+const maxRuntimeMs = (env) => {
+  const value = Number(env.PSTACK_REMOTE_MAX_RUNTIME_MS)
+  return Number.isFinite(value) && value >= MIN_RUNTIME_MS ? Math.floor(value) : DEFAULT_MAX_RUNTIME_MS
+}
 
 /**
- * @param {unknown} value parsed request
- * @param {NodeJS.ProcessEnv} env this host's provisioning
+ * @param {unknown} value
+ * @param {NodeJS.ProcessEnv} env
  * @returns {Request}
  */
 export function validateRequest(value, env) {
@@ -208,7 +211,7 @@ function signalGroup(child, signal, stderr) {
  * @param {Request} request
  * @param {{ repoDir: string, sessionDir: string }} dirs
  * @param {Io} io
- * @param {AbortSignal} stop aborts on a lost parent or a signal
+ * @param {AbortSignal} stop
  */
 function runPi(request, dirs, io, stop) {
   if (stop.aborted) return Promise.resolve(EXIT_STOPPED)
@@ -222,6 +225,7 @@ function runPi(request, dirs, io, stop) {
     /** @type {number | undefined} */
     let ending
     let settled = false
+    const outputs = [io.stdout, io.stderr]
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let kill
     /** @param {number} code */
@@ -231,23 +235,33 @@ function runPi(request, dirs, io, stop) {
       clearTimeout(deadline)
       clearTimeout(kill)
       stop.removeEventListener('abort', lost)
+      for (const output of outputs) {
+        output.off('error', lost)
+        output.off('close', lost)
+      }
       resolve(code)
     }
     /** @param {number} code */
     const end = (code) => {
       if (ending !== undefined) return
       ending = code
+      child.stdout.unpipe(io.stdout).resume()
+      child.stderr.unpipe(io.stderr).resume()
       signalGroup(child, 'SIGTERM', io.stderr)
       kill = setTimeout(() => signalGroup(child, 'SIGKILL', io.stderr), TERM_GRACE_MS)
     }
     const deadline = setTimeout(() => end(EXIT_TIMEOUT), request.timeoutMs)
     const lost = () => end(EXIT_STOPPED)
     stop.addEventListener('abort', lost, { once: true })
-    child.stdout.on('data', (chunk) => io.stdout.write(chunk))
-    child.stderr.on('data', (chunk) => io.stderr.write(chunk))
+    for (const output of outputs) {
+      output.once('error', lost)
+      output.once('close', lost)
+    }
+    child.stdout.pipe(io.stdout, { end: false })
+    child.stderr.pipe(io.stderr, { end: false })
     child.once('error', () => {
-      io.stderr.write('pstack-remote-runner: could not start Pi\n')
-      finish(EXIT_FAILED)
+      if (ending === undefined) io.stderr.write('pstack-remote-runner: could not start Pi\n')
+      finish(ending ?? EXIT_FAILED)
     })
     child.once('close', (code) => finish(ending ?? code ?? EXIT_FAILED))
   })
@@ -311,22 +325,29 @@ export async function probe(io) {
  */
 export async function serve(io) {
   const gone = new AbortController()
-  if (io.signal?.aborted) gone.abort()
-  else io.signal?.addEventListener('abort', () => gone.abort(), { once: true })
+  const lost = () => gone.abort()
+  if (io.signal?.aborted) lost()
+  else io.signal?.addEventListener('abort', lost, { once: true })
   try {
     const line = await readRequestLine(io.stdin, gone.signal)
     const request = validateRequest(JSON.parse(line), io.env)
-    io.stdin.once('end', () => gone.abort())
-    io.stdin.once('close', () => gone.abort())
+    io.stdin.once('end', lost)
+    io.stdin.once('close', lost)
+    io.stdin.once('error', lost)
     io.stdin.resume()
     return await serveRun(request, io, gone.signal)
   } catch (error) {
     io.stderr.write(`pstack-remote-runner: ${error instanceof Error ? error.message : String(error)}\n`)
     return gone.signal.aborted ? EXIT_STOPPED : EXIT_REJECTED
+  } finally {
+    io.signal?.removeEventListener('abort', lost)
+    io.stdin.off('end', lost)
+    io.stdin.off('close', lost)
+    io.stdin.off('error', lost)
   }
 }
 
-/** @param {string[]} argv arguments after the script path */
+/** @param {string[]} argv */
 export async function main(argv) {
   const stop = new AbortController()
   for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(name, () => stop.abort())

@@ -9,6 +9,7 @@ import {
   WorkerLog,
   type WorkerProgress
 } from './internal/worker-log.ts'
+import { AUTHORIZATION_ENTRY, DECISION_CARD_LIMIT, DECISION_ENTRY, VERDICT_ENTRY } from './lib/audit.ts'
 import { closedTasks, isPlan, type Plan, type State, type TaskStatus } from './lib/state.ts'
 import { sanitizeTerminal } from './lib/text.ts'
 import type { WorkerUsage } from './lib/usage.ts'
@@ -54,21 +55,18 @@ const THOUSAND = 1_000
 const TEN_THOUSAND = 10_000
 const MILLION = 1_000_000
 const COST_DECIMALS = 4
-const DECISION_CARD_LIMIT = 220
 const SHORT_SHA_LENGTH = 8
 const WORKER_ID_PAD = 18
 
-export const DECISION_ENTRY = 'pstack.decision'
-const VERDICT_ENTRY = 'pstack.verdict'
-const AUTHORIZATION_ENTRY = 'pstack.authorization'
-
 const taskLabel = (value: string, limit: number) => sanitizeTerminal(value, limit).replace(/\s+/g, ' ')
 
-export function statusLine({ mode, plan, wake }: State, workerCount = 0) {
-  if (!mode && !plan && !wake?.running) return undefined
-  if (!plan) return `pstack · ${mode ? 'on' : 'off'}${wake?.running ? ' · loop' : ''}`
-  const parts = ['pstack', plan.route, `${closedTasks(plan)}/${plan.tasks.length} steps`]
-  if (plan.phase === 'paused') parts.push('paused')
+export function statusLine({ mode, plan, wake, hold }: State, workerCount = 0) {
+  if (!mode && !plan && !wake?.running && !hold && workerCount === 0) return undefined
+  const parts = plan
+    ? ['pstack', plan.route, `${closedTasks(plan)}/${plan.tasks.length} steps`]
+    : ['pstack', mode ? 'on' : 'off']
+  if (hold) parts.push('checkpoint incomplete')
+  else if (plan?.phase === 'paused') parts.push('paused')
   if (workerCount > 0) parts.push(`${workerCount} worker${workerCount === 1 ? '' : 's'}`)
   if (wake?.running) parts.push('loop')
   return parts.join(' · ')
@@ -78,7 +76,8 @@ export function planWidget(plan: Plan | null, context: PlanWidgetContext = {}) {
   if (!plan) return undefined
   const workers = context.workers ?? []
   const workerSuffix = workers.length ? ` · ${workers.length} worker${workers.length === 1 ? '' : 's'}` : ''
-  const lines = [`pstack · ${plan.route} · ${closedTasks(plan)}/${plan.tasks.length} steps${workerSuffix}`, '']
+  const phase = plan.phase === 'paused' ? ' · paused' : ''
+  const lines = [`pstack · ${plan.route} · ${closedTasks(plan)}/${plan.tasks.length} steps${phase}${workerSuffix}`, '']
   for (const task of plan.tasks.slice(0, WIDGET_TASKS)) {
     const label = taskLabel(task.text, WIDGET_TASK_LENGTH)
     lines.push(`${marks[task.status][0]} ${task.id}. ${label}`)

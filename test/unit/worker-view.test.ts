@@ -2,12 +2,14 @@ import { initTheme } from '@earendil-works/pi-coding-agent'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { expect, test } from 'vitest'
 
+import { initialState } from '../../src/lib/state.ts'
 import { emptyUsage, type WorkerUsage } from '../../src/lib/usage.ts'
 import {
   formatUsage,
   type RenderTheme,
   renderWorkerCall,
   renderWorkerResult,
+  statusLine,
   WorkerLog,
   type WorkerProgress
 } from '../../src/ui.ts'
@@ -257,4 +259,9 @@ test('renderWorkerCall formats mode, qualifiers, task count, and strips terminal
   const unsafe = line({ mode: 'arena', role: `poteto${clear}\nagent`, tasks: ['x'] })
   expect(unsafe).toBe('pstack_delegate arena poteto agent · 1 task')
   expect(unsafe).not.toContain(clear)
+})
+
+test('statusLine keeps active workers visible even when no plan is active', () => {
+  expect(statusLine(initialState(), 0)).toBeUndefined()
+  expect(statusLine(initialState(), 2)).toBe('pstack · off · 2 workers')
 })

@@ -5,9 +5,11 @@ import { hostname } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import { isNodeScript, piCommand } from '../jobs/pi-command.ts'
-import { readBoundedJson } from '../lib/fs.ts'
+import { getAgentDir } from '@earendil-works/pi-coding-agent'
+
+import { atomicWrite, readBoundedJson } from '../lib/fs.ts'
 import { isBennyRun } from '../lib/jobs.ts'
+import { isNodeScript, piCommand } from '../lib/pi-command.ts'
 import {
   checkProbe,
   isCommit,
@@ -30,7 +32,7 @@ import {
 } from '../lib/remote-workers.ts'
 import { errorMessage, isRecord, parseJson } from '../lib/validation.ts'
 import type { Git } from './git.ts'
-import { agentDir, atomicWrite, fail } from './support.ts'
+import { fail } from './support.ts'
 import { runWorkerProcess, type WorkerActivity, type WorkerRunOutcome } from './worker-process.ts'
 import { resolveWorktreeCommit } from './worktrees.ts'
 
@@ -39,7 +41,7 @@ const PROBE_TIMEOUT_MS = 30_000
 const PROBE_MAX_BYTES = 65_536
 const execFileAsync = promisify(execFile)
 
-export const remoteConfigPath = () => join(agentDir(), 'pstack', REMOTE_CONFIG_FILE)
+export const remoteConfigPath = () => join(getAgentDir(), 'pstack', REMOTE_CONFIG_FILE)
 
 export async function loadRemoteConfig(path = remoteConfigPath()): Promise<RemoteConfig | undefined> {
   const value = await readBoundedJson(path, {

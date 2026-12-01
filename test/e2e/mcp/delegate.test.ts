@@ -2,7 +2,8 @@ import { join } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
 
-import { delegation, exists, onlyWorker, workerDirectories } from './delegation.ts'
+import { exists } from '../../integration/support.ts'
+import { delegation, onlyWorker, workerDirectories } from './delegation.ts'
 import { echoPrompt, echoServer, starts, workspace } from './harness.ts'
 
 const real = { timeout: 120_000 }

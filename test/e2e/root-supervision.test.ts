@@ -23,7 +23,7 @@ async function setup(granted: boolean) {
   const cwd = await mkdtemp(join(tmpdir(), 'pstack-root-rpc-'))
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   const plan = startPlan('autopilot-full', 'Verify the scratch queue')
-  const wake = { ...rootWake(), nextAt: Date.now() + HOUR_MS }
+  const wake = { ...rootWake(plan.runId), nextAt: Date.now() + HOUR_MS }
   const file = join(cwd, 'saved.jsonl')
   const timestamp = new Date().toISOString()
   const header = { type: 'session', version: 3, timestamp, cwd, id: randomUUID() }

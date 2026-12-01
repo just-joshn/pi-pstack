@@ -43,7 +43,7 @@ async function blindCandidates<T extends ArenaCandidate>(dir: string, outputs: P
 async function judgeArena<T extends ArenaCandidate>(
   dir: string,
   outputs: PoolResult<T>[],
-  rubric: string | undefined,
+  rubric: string,
   judge: string,
   judgeId: string,
   run: RunArenaJudge<T>
@@ -78,7 +78,7 @@ async function judgeArena<T extends ArenaCandidate>(
 export function arenaJudgment<T extends ArenaCandidate>(
   dir: string,
   outputs: PoolResult<T>[],
-  rubric: string | undefined,
+  rubric: string,
   judge: string | undefined,
   judgeId: string,
   run: RunArenaJudge<T>

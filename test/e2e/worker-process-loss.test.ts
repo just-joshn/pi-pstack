@@ -24,10 +24,6 @@ const guardScript = fileURLToPath(new URL('../../src/internal/worker-guard.mjs',
 const testTimeoutMs = 30_000
 const settleGraceMs = 250
 
-/**
- * The supervising Pi process, as a scratch process that runs a worker through the real worker runner. The test kills it
- * with SIGKILL, which no cleanup handler can observe, the way a crash or an OOM kill does.
- */
 async function supervise(dir: string, workerScriptSource: string) {
   const file = join(dir, 'supervisor.mjs')
   await writeFile(

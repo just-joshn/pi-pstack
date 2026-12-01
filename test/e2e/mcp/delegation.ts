@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, readdir } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { ExtensionToolContext } from '@earendil-works/pi-coding-agent'
@@ -81,11 +81,6 @@ export function onlyWorker(response: Awaited<ReturnType<ReturnType<typeof delega
   return first.value
 }
 
-export const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false
-  )
 export async function workerDirectories(ws: Awaited<ReturnType<typeof workspace>>) {
   const root = join(ws.agent, 'pstack', 'sessions')
   const sessions = await readdir(root).catch(() => [])

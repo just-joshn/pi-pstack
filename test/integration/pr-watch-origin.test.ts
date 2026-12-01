@@ -116,7 +116,6 @@ function parse(response: { content: Content; isError?: boolean }) {
   return { ...checkedPayload(reportSchema, JSON.parse(text)), isError: response.isError === true }
 }
 
-/** The answer to a background start or a stop: an id, not a report. */
 function parseHandle(response: { content: Content; isError?: boolean }) {
   const text = response.content[0]?.text
   assert(text !== undefined)
@@ -431,4 +430,28 @@ test('invalid Origin requests fail before any process or evidence file exists', 
   )
   expect(await h.calls()).toStrictEqual([])
   await expect(readdir(h.evidenceDir)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+test('a background Origin watch without a deliverable Pi mode is rejected before any process or evidence file', async () => {
+  const h = await harness({}, { ui: false })
+  await expect(h.call({ ...origin, pr: scenario.passes, background: true }).done).rejects.toThrow(
+    'background watches need a TUI or RPC session'
+  )
+  expect(await h.calls()).toStrictEqual([])
+  await expect(readdir(h.evidenceDir)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect([h.statuses, h.entries, h.sent]).toStrictEqual([[], [], []])
+  expect(await h.run({ ...origin, pr: scenario.passes })).toMatchObject({ outcome: 'completed', exitCode: 0 })
+})
+
+test('a finished background Origin watch stays retrievable by id as a completed result', async () => {
+  const h = await harness()
+  const started = parseHandle(await h.call({ ...origin, pr: scenario.failing, background: true }).done)
+  const { message } = await h.wake
+  expect(message.details).toMatchObject({ id: started.id, outcome: 'completed', error: false })
+  let retrieved: ReturnType<typeof parse> | undefined
+  await vi.waitFor(async () => {
+    retrieved = parse(await h.call({ action: 'list', id: started.id }).done)
+    assert(retrieved.outcome === 'completed')
+  })
+  expect(retrieved).toMatchObject({ id: started.id, forge: 'origin', exitCode: 1, isError: false })
 })

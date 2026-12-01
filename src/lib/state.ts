@@ -21,29 +21,31 @@ interface RunDetails {
 type Run = RunDetails &
   ({ phase: 'active' | 'paused'; finishedEvidence?: never } | { phase: 'finished'; finishedEvidence: string })
 export type Plan = Run & { tasks: Task[] }
-export interface Wake {
-  seconds: number
-  max: number | null
+interface WakeProgress {
   predicate: string
   count: number
   running: boolean
   nextAt?: number
   stopEvidence?: string
 }
+export type Wake = WakeProgress &
+  ({ seconds: number; max: number; runId?: never } | { seconds: typeof ROOT_WAKE_SECONDS; max: null; runId: string })
 export interface State {
   version: 1
   mode: boolean
   plan: Plan | null
   wake: Wake | null
+  hold: 'incomplete-checkpoint' | null
 }
 
-export const activePlan = ({ plan }: State) => (plan?.phase === 'active' ? plan : null)
+export const activePlan = ({ plan, hold }: State) => (!hold && plan?.phase === 'active' ? plan : null)
 
 export const initialState = (): State => ({
   version: 1,
   mode: false,
   plan: null,
-  wake: null
+  wake: null,
+  hold: null
 })
 export const isTaskStatus = (status: unknown): status is TaskStatus => taskStatuses.some((known) => known === status)
 const optionalText = (value: unknown) => value === undefined || typeof value === 'string'
@@ -72,20 +74,40 @@ const MAX_WAKE_SECONDS = 86_400
 const MAX_WAKE_ITERATIONS = 100
 export const ROOT_WAKE_SECONDS = 3600
 
-export const isRootWake = (wake: Pick<Wake, 'seconds' | 'max'>, route?: string) =>
-  wake.max === null && wake.seconds === ROOT_WAKE_SECONDS && (route === undefined || route === 'autopilot-full')
-
 const inRange = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
-const isWake = (wake: unknown): wake is Wake =>
-  isRecord(wake) &&
-  inRange(wake['seconds'], MIN_WAKE_SECONDS, MAX_WAKE_SECONDS) &&
-  ((wake['max'] === null && wake['seconds'] === ROOT_WAKE_SECONDS) || inRange(wake['max'], 1, MAX_WAKE_ITERATIONS)) &&
-  inRange(wake['count'], 0, wake['max'] ?? Number.MAX_SAFE_INTEGER) &&
-  typeof wake['predicate'] === 'string' &&
-  typeof wake['running'] === 'boolean' &&
-  (wake['nextAt'] === undefined || inRange(wake['nextAt'], 0, Number.MAX_SAFE_INTEGER)) &&
-  optionalText(wake['stopEvidence'])
+
+function parseWake(value: unknown, plan: Plan | null): Wake | null {
+  if (!isRecord(value)) return null
+  const { seconds, max, count, predicate, running, nextAt, stopEvidence, runId } = value
+  if (
+    !inRange(seconds, MIN_WAKE_SECONDS, MAX_WAKE_SECONDS) ||
+    !inRange(count, 0, Number.MAX_SAFE_INTEGER) ||
+    typeof predicate !== 'string' ||
+    typeof running !== 'boolean' ||
+    (nextAt !== undefined && !inRange(nextAt, 0, Number.MAX_SAFE_INTEGER)) ||
+    (stopEvidence !== undefined && typeof stopEvidence !== 'string')
+  )
+    return null
+  const progress = {
+    predicate,
+    count,
+    running,
+    ...(nextAt !== undefined && { nextAt }),
+    ...(stopEvidence !== undefined && { stopEvidence })
+  }
+  if (inRange(max, 1, MAX_WAKE_ITERATIONS) && count <= max && runId === undefined) return { ...progress, seconds, max }
+  if (max !== null || seconds !== ROOT_WAKE_SECONDS) return null
+  const owner = runId === undefined && plan?.route === 'autopilot-full' ? plan.runId : runId
+  if (typeof owner !== 'string' || !owner) return null
+  return {
+    ...progress,
+    seconds,
+    max,
+    runId: owner,
+    running: running && plan?.route === 'autopilot-full' && plan.phase === 'active' && plan.runId === owner
+  }
+}
 const modeEntry = 'pstack.mode'
 const runEntry = 'pstack.run'
 const todosEntry = 'pstack.todos'
@@ -103,31 +125,34 @@ export function checkpoints({ mode, plan, wake }: Partial<State>): Checkpoint[] 
   if (plan === null) entries.push({ type: 'custom', customType: runEntry, data: null })
   else if (plan) {
     const { tasks, ...run } = plan
-    entries.push({ type: 'custom', customType: todosEntry, data: { runId: run.runId, tasks } })
-    entries.push({ type: 'custom', customType: runEntry, data: run })
-  }
-  if (wake !== undefined) entries.push({ type: 'custom', customType: loopEntry, data: wake })
+    const checkpoint = randomUUID()
+    entries.push({ type: 'custom', customType: todosEntry, data: { runId: run.runId, tasks, checkpoint } })
+    entries.push({
+      type: 'custom',
+      customType: runEntry,
+      data: { ...run, checkpoint, ...(wake !== undefined && { wake }) }
+    })
+  } else if (wake !== undefined) entries.push({ type: 'custom', customType: loopEntry, data: wake })
   return entries
 }
 
 function legacyState(data: unknown, id: unknown): State {
   if (!isRecord(data) || data['version'] !== 1 || typeof data['mode'] !== 'boolean') return initialState()
   const { mode, plan, wake } = data
-  if (wake !== null && !isWake(wake)) return initialState()
-  if (plan === null) return { version: 1, mode, plan, wake }
-  if (typeof id !== 'string' || !isRunFields(plan) || !hasTasks(plan['tasks'])) return initialState()
-  const { finishedEvidence, ...legacy } = plan
-  if (!optionalText(finishedEvidence)) return initialState()
-  const restored = { ...legacy, runId: id, tasks: plan['tasks'] }
-  return {
-    version: 1,
-    mode,
-    wake,
-    plan:
+  let restored: Plan | null = null
+  if (plan !== null) {
+    if (typeof id !== 'string' || !isRunFields(plan) || !hasTasks(plan['tasks'])) return initialState()
+    const { finishedEvidence, ...legacy } = plan
+    if (!optionalText(finishedEvidence)) return initialState()
+    const saved = { ...legacy, runId: id, tasks: plan['tasks'] }
+    restored =
       typeof finishedEvidence === 'string'
-        ? { ...restored, phase: 'finished', finishedEvidence }
-        : { ...restored, phase: 'active' }
+        ? { ...saved, phase: 'finished', finishedEvidence }
+        : { ...saved, phase: 'active' }
   }
+  const savedWake = parseWake(wake, restored)
+  if (wake !== null && !savedWake) return initialState()
+  return { ...initialState(), mode, plan: restored, wake: savedWake }
 }
 
 export const stopped = (wake: Wake | null, stopEvidence?: string): Wake | null =>
@@ -135,7 +160,12 @@ export const stopped = (wake: Wake | null, stopEvidence?: string): Wake | null =
 
 export function restore(entries: readonly unknown[]): State {
   let state = initialState()
-  let todos: { runId: string; tasks: Task[] } | undefined
+  let todos: { runId: string; tasks: Task[]; checkpoint: string | undefined } | null | undefined
+  const hold = () => {
+    if (state.plan?.phase !== 'paused' || state.plan.runId !== todos?.runId) state.plan = null
+    state.hold = 'incomplete-checkpoint'
+    state.wake = stopped(state.wake, 'Incomplete run checkpoint')
+  }
   for (const entry of entries) {
     if (!isRecord(entry) || entry['type'] !== 'custom') continue
     const { data } = entry
@@ -149,24 +179,39 @@ export function restore(entries: readonly unknown[]): State {
         break
       case todosEntry:
         todos =
-          isRecord(data) && hasRunId(data) && hasTasks(data['tasks'])
-            ? { runId: data.runId, tasks: data['tasks'] }
-            : undefined
-        state.plan = null
+          isRecord(data) && hasRunId(data) && hasTasks(data['tasks']) && optionalText(data.checkpoint)
+            ? {
+                runId: data.runId,
+                tasks: data['tasks'],
+                checkpoint: typeof data.checkpoint === 'string' ? data.checkpoint : undefined
+              }
+            : null
         break
       case runEntry:
-        state.plan = isRun(data) && data.runId === todos?.runId ? { ...data, tasks: todos.tasks } : null
+        if (data === null) {
+          state.plan = null
+          state.wake = null
+          state.hold = null
+        } else if (isRun(data) && todos && data.runId === todos.runId && data.checkpoint === todos.checkpoint) {
+          const { checkpoint: _checkpoint, wake, ...run } = data
+          if (state.plan?.runId !== run.runId) state.wake = stopped(state.wake, 'Plan changed')
+          state.plan = { ...run, tasks: todos.tasks }
+          if (wake !== undefined) state.wake = parseWake(wake, state.plan)
+          state.hold = null
+        } else hold()
         todos = undefined
         break
       case loopEntry:
-        state.wake = isWake(data) ? data : null
+        state.wake = parseWake(data, state.plan)
         break
     }
   }
+  if (todos !== undefined) hold()
+  if (state.hold || state.plan?.phase === 'paused') state.wake = stopped(state.wake)
   return state
 }
 
-export function startPlan(route: string, goal: string, customSteps?: string[]): Plan {
+export function startPlan(route: string, goal: string, customSteps?: string[]): Plan & { phase: 'active' } {
   if (!goal.trim()) throw Error('A goal is required')
   const steps = route === 'figure-it-out' ? customSteps : playbookSteps(route)
   if (!steps?.length || steps.some((s) => !s.trim())) throw Error('Choose a known playbook or supply custom steps')
@@ -213,14 +258,17 @@ export const summary = (state: State) => ({
   mode: state.mode,
   plan: state.plan,
   wake: state.wake,
-  complete: planComplete(state.plan)
+  ...(state.hold && { hold: state.hold }),
+  complete: !state.hold && planComplete(state.plan)
 })
 export const exhaustedWake = ({ count, max }: Wake) => max !== null && count >= max
 export const rootWake = (
+  runId: string,
   predicate = 'No delegated work remains. Reread Autopilot-full from trunk and probe every owner and nested worker using actual side effects and durable evidence.'
 ): Wake => ({
   seconds: ROOT_WAKE_SECONDS,
   max: null,
+  runId,
   predicate,
   count: 0,
   running: true

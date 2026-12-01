@@ -3,9 +3,9 @@ import { appendFile } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
 
 import { sanitizeTerminal } from '../lib/text.ts'
-import { errorMessage, isRecord } from '../lib/validation.ts'
+import { errorMessage } from '../lib/validation.ts'
+import { createLineFraming, type LineFraming, signalChildGroup } from './process-io.ts'
 import { fail } from './support.ts'
-import { signalGroup } from './worker-lease.mjs'
 
 export const COMMON_ENV_ALLOWLIST = [
   'PATH',
@@ -52,7 +52,6 @@ const LINE_LIMIT = 262_144
 const EVIDENCE_LIMIT = 2_097_152
 const STDERR_LIMIT = 2048
 const PRIVATE_FILE_MODE = 0o600
-const LINE_FEED = '\n'
 
 const SECRET = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g
 
@@ -82,10 +81,9 @@ class WatcherStream<Done extends { status: string }> {
   readonly run: WatcherRun<Done>
   readonly child: ChildProcess
   readonly resolve: (exit: WatcherExit<Done>) => void
-  readonly stdout = new StringDecoder('utf8')
+  readonly framing: LineFraming
   readonly stderr = new StringDecoder('utf8')
   readonly onAbort = () => this.terminate({ status: 'cancelled' })
-  buffer = ''
   errors = ''
   termination: Termination | undefined = undefined
   killTimer: ReturnType<typeof setTimeout> | undefined = undefined
@@ -96,6 +94,11 @@ class WatcherStream<Done extends { status: string }> {
     this.run = run
     this.child = child
     this.resolve = resolve
+    this.framing = createLineFraming(
+      LINE_LIMIT,
+      (line) => this.accept(line),
+      () => this.terminate({ status: 'failed', reason: 'oversized watcher output line' })
+    )
   }
 
   start() {
@@ -113,18 +116,10 @@ class WatcherStream<Done extends { status: string }> {
     this.deadline = setTimeout(() => this.terminate({ status: 'timeout' }), run.hardTimeoutMs)
   }
 
-  kill(signal: NodeJS.Signals) {
-    if (process.platform !== 'win32' && this.child.pid) {
-      if (signalGroup(this.child.pid, signal) !== undefined)
-        this.termination ??= { status: 'failed', reason: 'could not signal the watcher' }
-      return
-    }
-    try {
-      this.child.kill(signal)
-    } catch (error) {
-      if (!isRecord(error) || error.code !== 'ESRCH')
-        this.termination ??= { status: 'failed', reason: 'could not signal the watcher' }
-    }
+  kill(signal: NodeJS.Signals, recordError = true) {
+    signalChildGroup(this.child, signal, () => {
+      if (recordError) this.termination ??= { status: 'failed', reason: 'could not signal the watcher' }
+    })
   }
 
   forceClose() {
@@ -159,17 +154,7 @@ class WatcherStream<Done extends { status: string }> {
 
   readStdout(chunk: Buffer) {
     this.drainTimer?.refresh()
-    this.buffer += this.stdout.write(chunk)
-    for (
-      let end = this.buffer.indexOf(LINE_FEED);
-      end !== -1 && !this.termination;
-      end = this.buffer.indexOf(LINE_FEED)
-    ) {
-      const line = this.buffer.slice(0, end).replace(/\r$/, '')
-      this.buffer = this.buffer.slice(end + 1)
-      this.accept(line)
-    }
-    if (this.buffer.length > LINE_LIMIT) this.terminate({ status: 'failed', reason: 'oversized watcher output line' })
+    this.framing.push(chunk, () => Boolean(this.termination))
     if (!this.termination) this.protect(() => this.run.protocol.chunk?.())
   }
 
@@ -180,7 +165,9 @@ class WatcherStream<Done extends { status: string }> {
 
   ended(code: number | null, signal: NodeJS.Signals | null): Termination | Done {
     if (this.termination) return this.termination
-    return this.run.protocol.end(code, signal, this.buffer + this.stdout.end())
+    const raw = this.framing.flush()
+    const pending = raw ? this.run.redact(raw) : ''
+    return this.run.protocol.end(code, signal, pending)
   }
 
   settle(code: number | null, signal: NodeJS.Signals | null) {
@@ -188,7 +175,7 @@ class WatcherStream<Done extends { status: string }> {
     clearTimeout(this.killTimer)
     clearTimeout(this.drainTimer)
     this.run.signal.removeEventListener('abort', this.onAbort)
-    if (this.termination || code !== 0 || signal) this.kill('SIGKILL')
+    if (this.termination || code !== 0 || signal) this.kill('SIGKILL', false)
     const stderr = this.run.redact(sanitizeTerminal(this.errors + this.stderr.end(), STDERR_LIMIT)).trim()
     this.resolve({ ...this.ended(code, signal), stderr })
   }
@@ -225,7 +212,7 @@ export function evidenceLog(path: string) {
       }
       bytes += size
       chain = chain
-        .then(() => appendFile(path, `${line}${LINE_FEED}`, { mode: PRIVATE_FILE_MODE }))
+        .then(() => appendFile(path, `${line}\n`, { mode: PRIVATE_FILE_MODE }))
         .catch((error: unknown) => {
           failure ??= errorMessage(error)
         })

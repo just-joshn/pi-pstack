@@ -1,19 +1,13 @@
 import { expect, test, vi } from 'vitest'
 
-import {
-  type Lease,
-  publishReceipt,
-  type Receipt,
-  processStart,
-  writeLeaseSync
-} from '../../src/internal/worker-lease.mjs'
+import { type Lease, publishReceipt, type Receipt, writeLeaseSync } from '../../src/internal/worker-lease.mjs'
 import {
   assertWriterSettled,
   inspectWriter,
   settleWriter,
   type WriterTarget
 } from '../../src/internal/worker-recovery.ts'
-import { deadGuard, identity, killGroup, posix, scratch, sleeper } from './process-fixtures.ts'
+import { deadGuard, identity, killGroup, posix, scratch, sleeper, startToken } from './process-fixtures.ts'
 import { join } from 'node:path'
 
 const id = 'worker-1'
@@ -23,14 +17,14 @@ const settleWaitMs = 40
 const publishAfterMs = 100
 
 const writeLease = (dir: string, fields: Pick<Lease, 'guard' | 'group'> & Partial<Lease>) =>
-  writeLeaseSync(dir, { v: 1, id, run, state: 'running', at, ...fields })
+  writeLeaseSync(dir, { v: 1, id, run, state: 'running', at, ...fields }, true)
 const target = (dir: string): WriterTarget => ({ dir, id, sessionDir: join(dir, id), saved: 'queued' })
 const exited: Receipt = { v: 1, id, run, outcome: 'exited', exit: { code: 0, signal: null }, by: 'guard', at }
 
 async function orphan() {
   const dir = await scratch()
   const worker = await sleeper()
-  const group = { pgid: worker.pgid, start: (await processStart(worker.pgid)) ?? null }
+  const group = { pgid: worker.pgid, start: await startToken(worker.pgid) }
   return { dir, worker, group, guard: await deadGuard() }
 }
 

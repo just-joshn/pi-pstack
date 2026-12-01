@@ -1,22 +1,24 @@
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
 
 import { pool } from '../lib/pool.ts'
-import { errorMessage, isRecord, parseJson } from '../lib/validation.ts'
-import { artifacts, atomicWrite, fail, hasErrorCode, notifier, result, stringEnum } from './support.ts'
+import { errorMessage, isRecord, stringEnum } from '../lib/validation.ts'
+import { artifacts, fail, notifier, result } from './support.ts'
+import { assertWriterSettled, settleWriter } from './worker-recovery.ts'
 import {
-  assertWriterSettled,
-  inspectWriter,
-  proofText,
-  recordGroupGone,
-  settleWriter,
-  summarizeWriter
-} from './worker-recovery.ts'
+  findWorker,
+  listWorkers,
+  loadWriterTarget,
+  recoverWorkers,
+  recoveryNotice,
+  writeStatus
+} from './worker-store.ts'
 import type { BusyPaths } from './worktrees.ts'
+
+export { listWorkers }
 
 export interface BackgroundJob<T = unknown> {
   id: string
@@ -24,13 +26,8 @@ export interface BackgroundJob<T = unknown> {
 }
 
 export const workerBatchEntry = 'pstack.worker'
-const STATUS_SUFFIX = '.status.json'
 const STOP_TIMEOUT_MS = 3_000
 const WRITER_WAIT_MS = 15_000
-const RECOVERY_NOTICE_ROWS = 8
-const statusFile = (dir: string, id: string) => join(dir, `${id}${STATUS_SUFFIX}`)
-const writeStatus = (dir: string, id: string, status: object) =>
-  atomicWrite(statusFile(dir, id), JSON.stringify({ ...status, at: new Date().toISOString() }))
 
 interface Registry {
   workers: Map<string, Worker>
@@ -118,11 +115,31 @@ async function enqueue(registry: Registry, dir: string, ids: readonly string[], 
     const errors = [...writes, ...cleanup].flatMap((write) => (write.status === 'rejected' ? [write.reason] : []))
     if (errors.length === 1) throw errors[0]
     if (errors.length) throw new AggregateError(errors, 'Could not queue workers')
-  } else {
-    for (const worker of queue) worker.state = 'queued'
-    registry.refresh?.()
+    fail('The worker session has shut down or paused during admission')
   }
+  for (const worker of queue) worker.state = 'queued'
+  registry.refresh?.()
   return queue
+}
+
+async function publishAdmissionOrStopQueue(
+  registry: Registry,
+  queue: readonly Worker[],
+  onAdmitted: (() => void) | undefined
+) {
+  try {
+    onAdmitted?.()
+  } catch (error) {
+    const cleanup = await Promise.allSettled(
+      queue.map((worker) => {
+        worker.controller.abort()
+        return worker.finish(registry, { state: 'stopped', error: errorMessage(error) })
+      })
+    )
+    const failures = cleanup.flatMap((write) => (write.status === 'rejected' ? [write.reason] : []))
+    if (failures.length) throw new AggregateError([error, ...failures], 'Could not announce workers or settle them')
+    throw error
+  }
 }
 
 async function startBackground<T>(
@@ -139,7 +156,7 @@ async function startBackground<T>(
     {},
     true
   )
-  onAdmitted?.()
+  await publishAdmissionOrStopQueue(registry, queue, onAdmitted)
   const byId = new Map(jobs.map((job) => [job.id, job]))
   const done = pool(queue, concurrency, (worker) =>
     worker.run(registry, () => {
@@ -159,6 +176,7 @@ async function startBackground<T>(
 interface ForegroundOptions {
   signal?: AbortSignal | undefined
   fields?: object
+  onAdmitted?: (() => void) | undefined
   onSettled?: OnSettled | undefined
 }
 
@@ -171,6 +189,7 @@ async function runForeground<T>(
   options: ForegroundOptions
 ) {
   const queue = await enqueue(registry, dir, ids, options.fields ?? {})
+  await publishAdmissionOrStopQueue(registry, queue, options.onAdmitted)
   const abortQueue = () => {
     for (const { controller } of queue) controller.abort()
   }
@@ -249,19 +268,7 @@ function workerWidgetRefresher(registry: Registry, ctx: ExtensionContext): (() =
 }
 
 async function checkWriterSettled(id: string, sessionDir: string, signal?: AbortSignal) {
-  const dir = dirname(sessionDir)
-  const [status, record] = await Promise.all([readJson(statusFile(dir, id)), readJson(join(sessionDir, 'worker.json'))])
-  const saved = status?.state
-  await assertWriterSettled(
-    {
-      dir,
-      id,
-      sessionDir,
-      saved: typeof saved === 'string' ? saved : undefined,
-      remote: isRecord(record?.remote)
-    },
-    { signal }
-  )
+  await assertWriterSettled(await loadWriterTarget(id, sessionDir), { signal })
 }
 
 export function backgroundWorkers() {
@@ -289,7 +296,7 @@ export function backgroundWorkers() {
       refresh()
     },
     wait: (id: string, signal?: AbortSignal) => waitForWorker(registry.workers.get(id), signal),
-    writerSettled: (id: string, sessionDir: string, signal?: AbortSignal) => checkWriterSettled(id, sessionDir, signal),
+    writerSettled: checkWriterSettled,
     async stop(id: string) {
       const worker = registry.workers.get(id)
       if (!worker || worker.state === 'admitting') fail(`No queued or running worker ${id} in this session`)
@@ -316,145 +323,6 @@ export function backgroundWorkers() {
   }
 }
 export type BackgroundWorkers = ReturnType<typeof backgroundWorkers>
-
-async function entries(dir: string) {
-  try {
-    return await readdir(dir, { withFileTypes: true })
-  } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) return []
-    throw error
-  }
-}
-async function lastActivity(dir: string) {
-  const files = await entries(dir)
-  const times = await Promise.all(
-    files
-      .filter((f) => f.isFile())
-      .map(async (f) => {
-        try {
-          return (await stat(join(dir, f.name))).mtimeMs
-        } catch (error) {
-          if (!hasErrorCode(error, 'ENOENT')) throw error
-          return undefined
-        }
-      })
-  )
-  const latest = times.reduce<number>((max, time) => Math.max(max, time ?? -Infinity), -Infinity)
-  return latest === -Infinity ? null : new Date(latest).toISOString()
-}
-async function readJson(path: string) {
-  try {
-    const value: unknown = parseJson(await readFile(path, 'utf8'), path)
-    return isRecord(value) ? value : undefined
-  } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) return undefined
-    throw error
-  }
-}
-
-const isUnsettled = (state: unknown) => state === 'queued' || state === 'running'
-
-async function workerState(dir: string, id: string, background: BackgroundWorkers, active: BusyPaths) {
-  const sessionDir = join(dir, id)
-  const status = await readJson(statusFile(dir, id))
-  const saved = status?.state
-  const unsettled = isUnsettled(saved)
-  const live = background.state(id) ?? (active.has(sessionDir) ? 'running' : undefined)
-  const state = live ?? (unsettled ? 'interrupted' : (saved ?? 'finished'))
-  const record = state === 'interrupted' ? await readJson(join(sessionDir, 'worker.json')) : undefined
-  const report =
-    state !== 'interrupted'
-      ? undefined
-      : await inspectWriter({
-          dir,
-          id,
-          sessionDir,
-          saved: typeof saved === 'string' ? saved : undefined,
-          remote: isRecord(record?.remote)
-        })
-  return { dir, id, sessionDir, status, state, unsettled, report, record }
-}
-
-async function workerRow(dir: string, id: string, background: BackgroundWorkers, active: BusyPaths) {
-  const { sessionDir, status, state, report, record } = await workerState(dir, id, background, active)
-  const { model, cwd, readOnly, role, base, branch, thinking, remote } =
-    record ?? (await readJson(join(sessionDir, 'worker.json'))) ?? {}
-  return {
-    id,
-    state,
-    error: status?.error,
-    model,
-    cwd,
-    readOnly,
-    role,
-    base,
-    branch,
-    thinking,
-    remote,
-    sessionDir,
-    report: typeof status?.report === 'string' ? status.report : join(dir, `${id}.txt`),
-    lastActivity: await lastActivity(sessionDir),
-    ...(report && { writer: summarizeWriter(report) })
-  }
-}
-
-async function eachWorker<T>(root: string, visit: (dir: string, id: string) => Promise<T>) {
-  const batches = (await entries(root)).filter((e) => e.isDirectory())
-  const found = await Promise.all(
-    batches.map(async (batch) => {
-      const dir = join(root, batch.name)
-      const listed = await entries(dir)
-      const ids = new Set([
-        ...listed.filter((e) => e.isDirectory() && e.name.startsWith('worker-')).map((e) => e.name),
-        ...listed.flatMap((e) => (e.name.endsWith(STATUS_SUFFIX) ? [e.name.slice(0, -STATUS_SUFFIX.length)] : []))
-      ])
-      return Promise.all([...ids].map((id) => visit(dir, id)))
-    })
-  )
-  return found.flat()
-}
-
-async function findWorker(root: string, id: string, background: BackgroundWorkers, active: BusyPaths) {
-  const batches = (await entries(root)).filter((e) => e.isDirectory())
-  for (const batch of batches) {
-    const dir = join(root, batch.name)
-    const listed = await entries(dir)
-    const found = listed.some((e) => (e.isDirectory() && e.name === id) || e.name === `${id}${STATUS_SUFFIX}`)
-    if (found) return workerRow(dir, id, background, active)
-  }
-  return undefined
-}
-
-export async function listWorkers(root: string, background: BackgroundWorkers, active: BusyPaths) {
-  const rows = await eachWorker(root, (dir, id) => workerRow(dir, id, background, active))
-  return rows.toSorted((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''))
-}
-
-async function recoverWorkers(root: string, background: BackgroundWorkers, active: BusyPaths) {
-  const reported: { id: string; writer: ReturnType<typeof summarizeWriter> }[] = []
-  for (const { dir, id, unsettled, report } of await eachWorker(root, (dir, id) =>
-    workerState(dir, id, background, active)
-  )) {
-    if (!report) continue
-    if (!report.settled) reported.push({ id, writer: summarizeWriter(report) })
-    else if (unsettled) {
-      if (report.proof === 'group-gone') await recordGroupGone(dir, report.lease)
-      if (isUnsettled((await readJson(statusFile(dir, id)))?.state))
-        await writeStatus(dir, id, { state: 'interrupted', error: 'The supervising session ended first.' })
-      reported.push({ id, writer: summarizeWriter(report) })
-    }
-  }
-  return reported
-}
-
-function recoveryNotice(rows: Awaited<ReturnType<typeof recoverWorkers>>) {
-  const lines = rows.slice(0, RECOVERY_NOTICE_ROWS).map(({ id, writer }) => {
-    if (writer.settled) return `${id}: interrupted; no writer remains (${proofText[writer.proof]}).`
-    return `${id}: interrupted; its writer is not confirmed gone (${writer.reason}). ${writer.detail} Resume is blocked.`
-  })
-  if (rows.length > RECOVERY_NOTICE_ROWS) lines.push(`${rows.length - RECOVERY_NOTICE_ROWS} more in pstack_workers`)
-  return `A previous session left ${rows.length} worker${rows.length === 1 ? '' : 's'} unfinished.\n${lines.join('\n')}`
-}
 
 export function registerBackground(pi: ExtensionAPI, background: BackgroundWorkers, active: BusyPaths) {
   const notify = notifier(pi)
@@ -485,15 +353,14 @@ export function registerBackground(pi: ExtensionAPI, background: BackgroundWorke
       if (p.action === 'stop') await background.stop(p.id ?? '')
       if (p.action === 'wait') {
         if (!p.id) fail('Worker id is required to wait')
-        await background.wait(p.id, signal)
+        const id = p.id
+        await background.wait(id, signal)
         const root = join(artifacts(ctx), 'workers')
-        const find = () => findWorker(root, p.id ?? '', background, active)
+        const find = () => findWorker(root, id, background, active)
         const row = await find()
         if (!row) fail(`No recorded worker ${p.id} in this session`)
         if (row.writer && !row.writer.settled && row.writer.reason === 'guard-live') {
-          const saved = typeof row.state === 'string' ? row.state : undefined
-          const target = { dir: dirname(row.sessionDir), id: row.id, sessionDir: row.sessionDir, saved }
-          await settleWriter(target, { signal, waitMs: WRITER_WAIT_MS })
+          await settleWriter(await loadWriterTarget(row.id, row.sessionDir), { signal, waitMs: WRITER_WAIT_MS })
           return result((await find()) ?? row)
         }
         return result(row)

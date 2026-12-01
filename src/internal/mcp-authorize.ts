@@ -1,10 +1,11 @@
 import { join } from 'node:path'
 
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from '@earendil-works/pi-coding-agent'
 
+import { atomicWrite } from '../lib/fs.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import { type McpGrant, mcpDigest, mcpGrantFile, readMcpJson, selectProjectServers } from '../lib/mcp-access.ts'
-import { agentDir, atomicWrite, fail } from './support.ts'
+import { appendAuthorization, fail } from './support.ts'
 
 const REVIEW_LIMIT_CHARS = 8_000
 const HEX_RADIX = 16
@@ -38,7 +39,7 @@ export async function authorizeProjectMcp(
   if (!ctx.hasUI) fail('Project MCP servers for workers need interactive approval, which this Pi mode cannot show')
   const [project, user] = await Promise.all([
     readMcpJson(join(ctx.cwd, '.pi', 'mcp.json'), true),
-    readMcpJson(join(agentDir(), 'mcp.json'), true)
+    readMcpJson(join(getAgentDir(), 'mcp.json'), true)
   ])
   const grant = selectProjectServers(project, user, names)
   const approved = await ctx.ui.confirm(
@@ -48,7 +49,7 @@ export async function authorizeProjectMcp(
   )
   if (!approved) fail('Project MCP servers not authorized')
   signal?.throwIfAborted()
-  pi.appendEntry('pstack.authorization', {
+  appendAuthorization(pi, {
     action: 'mcp-worker',
     servers: Object.entries(grant).map(([name, config]) => ({ name, sha256: mcpDigest(config) }))
   })

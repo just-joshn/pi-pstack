@@ -1,42 +1,34 @@
-import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
-import { createServer } from 'node:net'
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 
-import { exhaustedWake, isRootWake, type Plan, type State } from '../lib/state.ts'
-import { isRecord } from '../lib/validation.ts'
+import { AUTHORIZATION_ENTRY } from '../lib/audit.ts'
+import { activePlan, type Plan, type State } from '../lib/state.ts'
+import { errorMessage, isRecord } from '../lib/validation.ts'
 
-const LOCK_PORT_BASE = 49_152
-const LOCK_PORT_SPAN = 16_384
+const SQLITE_BUSY = 5
 
-function requestedRoot(ctx: ExtensionContext, plan: Plan | null) {
-  if (ctx.mode !== 'rpc' || plan?.phase !== 'active' || plan.route !== 'autopilot-full') return undefined
-  if (process.env.PSTACK_SUPERVISE_RUN !== plan.runId) return undefined
-  const path = ctx.sessionManager.getSessionFile()
-  if (!path) return undefined
-  const granted = ctx.sessionManager.getBranch().some((entry) => {
-    if (entry.type !== 'custom' || entry.customType !== 'pstack.authorization') return false
+export function hasAutopilotGrant(ctx: ExtensionContext, plan: Plan | null): plan is Plan {
+  if (plan?.phase !== 'active' || plan.route !== 'autopilot-full') return false
+  return ctx.sessionManager.getBranch().some((entry) => {
+    if (entry.type !== 'custom' || entry.customType !== AUTHORIZATION_ENTRY) return false
     const data: unknown = entry.data
     return isRecord(data) && data.action === 'start-run' && data.route === plan.route && data.runId === plan.runId
   })
-  return granted ? { path, runId: plan.runId } : undefined
 }
 
 async function claimRoot(sessionPath: string) {
-  const hash = createHash('sha256')
-    .update(await realpath(sessionPath))
-    .digest()
-  const port = LOCK_PORT_BASE + (hash.readUInt16BE(0) % LOCK_PORT_SPAN)
-  const server = createServer((socket) => socket.destroy())
-  await new Promise<void>((ready, reject) => {
-    server.once('error', reject)
-    server.listen({ port, host: '127.0.0.1', exclusive: true }, ready)
-  })
-  server.unref()
-  return () => {
-    server.close()
+  const path = await realpath(sessionPath)
+  // Load SQLite only for an authorized RPC root. The file lock is released on process exit.
+  const { DatabaseSync } = await import('node:sqlite')
+  const lock = new DatabaseSync(`${path}.pstack-root.sqlite`)
+  try {
+    lock.exec('BEGIN IMMEDIATE')
+  } catch (error) {
+    lock.close()
+    throw error
   }
+  return () => lock.close()
 }
 
 export function rootSupervisor() {
@@ -45,24 +37,38 @@ export function rootSupervisor() {
   return {
     owns: (ctx: ExtensionContext, plan: Plan | null) =>
       ctx.mode === 'rpc' && owned !== undefined && plan?.phase === 'active' && plan.runId === owned.runId,
-    async restore(ctx: ExtensionContext, { plan, wake }: State) {
-      const root = requestedRoot(ctx, plan)
-      if (!root || !wake?.running || !isRootWake(wake, plan?.route) || exhaustedWake(wake)) return undefined
+    async restore(ctx: ExtensionContext, state: State) {
+      const plan = activePlan(state)
+      const { wake } = state
+      if (
+        ctx.mode !== 'rpc' ||
+        !hasAutopilotGrant(ctx, plan) ||
+        process.env.PSTACK_SUPERVISE_RUN !== plan.runId ||
+        !wake?.running ||
+        wake.max !== null ||
+        wake.runId !== plan.runId
+      )
+        return undefined
+      const path = ctx.sessionManager.getSessionFile()
+      if (!path) return undefined
+      if (owned?.runId === plan.runId) return wake
       const pending = epoch
       try {
-        const release = await claimRoot(root.path)
-        if (pending !== epoch) {
+        const release = await claimRoot(path)
+        if (pending !== epoch || owned) {
           release()
           return undefined
         }
-        owned = { runId: root.runId, release }
+        owned = { runId: plan.runId, release }
         return wake
-      } catch {
-        if (ctx.hasUI)
-          ctx.ui.notify(
-            'Autopilot supervision did not acquire the session. Close other hosts before retrying.',
-            'warning'
-          )
+      } catch (error) {
+        if (pending === epoch && ctx.hasUI) {
+          const hint =
+            isRecord(error) && error.errcode === SQLITE_BUSY
+              ? 'Another host already owns this session.'
+              : `Could not lock the session file: ${errorMessage(error)}`
+          ctx.ui.notify(`Autopilot supervision did not acquire the session. ${hint}`, 'warning')
+        }
         return undefined
       }
     },

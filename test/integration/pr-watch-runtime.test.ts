@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,7 +12,7 @@ import { isRecord } from '../../src/lib/validation.ts'
 import { registerWatchPr, watchPrParameters, type WatchPrOptions } from '../../src/internal/pr-watch.ts'
 import { checkedPayload } from './checked-payload.ts'
 import { alive } from './process-fixtures.ts'
-import { type Content, fakeHost, readJson, toolCaller } from './watch-host.ts'
+import { type Content, type Context, fakeHost, type Handler, readJson, toolCaller } from './watch-host.ts'
 
 const FIXTURE = `const fs = require('node:fs')
 const path = require('node:path')
@@ -42,6 +42,15 @@ const finish = (line, code) => {
   process.exitCode = code
 }
 const hang = () => setInterval(() => {}, 1000)
+const finishWhenReleased = () => {
+  process.stdout.write(waiting())
+  const release = path.join(__dirname, 'release-' + pr)
+  const timer = setInterval(() => {
+    if (!fs.existsSync(release)) return
+    clearInterval(timer)
+    finish(verdict({ kind: 'READY', terminal: true, exitCode: 0 }), 0)
+  }, 20)
+}
 const scenarios = {
   1: () => {
     process.stdout.write(waiting())
@@ -74,6 +83,7 @@ const scenarios = {
   9: () =>
     finish(verdict({ kind: 'STATUS', terminal: true, exitCode: 0, reason: 'status-only', rows: [{}, {}] }), 0),
   10: () => finish('{"schemaVersion":1', 0),
+  18: finishWhenReleased,
   16: () => {
     for (let i = 0; i < 40; i++) process.stdout.write(waiting('p'.repeat(100000)))
     finish(verdict({ kind: 'READY', terminal: true, exitCode: 0 }), 0)
@@ -98,7 +108,8 @@ const scenario = {
   statusOnly: 9,
   partial: 10,
   flood: 16,
-  trailing: 17
+  trailing: 17,
+  released: 18
 } as const
 const MAX_WATCHES = 4
 const FIRST_CAP_PR = 11
@@ -123,9 +134,27 @@ interface HarnessOptions {
   ui?: boolean
   agentDir?: string
   wakeFails?: boolean
+  mode?: Context['mode']
 }
 
-async function harness(options: WatchPrOptions = {}, { ui = true, agentDir, wakeFails = false }: HarnessOptions = {}) {
+function captureNavigation(host: ExtensionAPI) {
+  const handlers: Handler[] = []
+  const pi = new Proxy(host, {
+    get(target, key) {
+      if (key !== 'on') return Reflect.get(target, key)
+      return (name: string, handler: Handler) => {
+        if (name === 'session_tree') handlers.push(handler)
+        return Reflect.apply(target.on, target, [name, handler])
+      }
+    }
+  })
+  return { pi, navigate: () => Promise.all(handlers.map((handler) => Reflect.apply(handler, undefined, []))) }
+}
+
+async function harness(
+  options: WatchPrOptions = {},
+  { ui = true, agentDir, wakeFails = false, mode }: HarnessOptions = {}
+) {
   const root = await mkdtemp(join(tmpdir(), 'pstack-watch-'))
   roots.push(root)
   const fixturePath = join(root, 'watch-pr.cjs')
@@ -134,16 +163,13 @@ async function harness(options: WatchPrOptions = {}, { ui = true, agentDir, wake
   vi.stubEnv('PI_CODING_AGENT_DIR', agent)
 
   const host = fakeHost(root, { ui, wakeFails })
-  registerWatchPr(host.pi satisfies ExtensionAPI, {
-    executable: process.execPath,
-    executableArgs: [fixturePath],
-    ...options
-  })
+  const { pi, navigate } = captureNavigation(host.pi)
+  registerWatchPr(pi, { executable: process.execPath, executableArgs: [fixturePath], ...options })
   const tool = host.tools.get('pstack_watch_pr')
   assert(tool, 'pstack_watch_pr was not registered')
   shutdowns.push(host.shutdown)
 
-  const call = toolCaller(tool, host.ctx)
+  const call = toolCaller(tool, mode === undefined ? host.ctx : { ...host.ctx, mode })
   const run = async (params: object) => parse(await call(params).done)
   const calls = async (pr: number) => {
     const value: unknown = JSON.parse(await readFile(join(root, `call-${pr}.json`), 'utf8'))
@@ -158,7 +184,31 @@ async function harness(options: WatchPrOptions = {}, { ui = true, agentDir, wake
   }
   const evidenceDir = join(agent, 'pstack', 'sessions', 'session-1', 'watch-pr')
   const { entries, sent, statuses, wake, shutdown } = host
-  return { root, call, run, calls, list, entries, sent, wake, statuses, shutdown, evidenceDir }
+  return {
+    root,
+    call,
+    run,
+    calls,
+    list,
+    entries,
+    sent,
+    wake,
+    statuses,
+    shutdown,
+    evidenceDir,
+    navigate
+  }
+}
+
+type Harness = Awaited<ReturnType<typeof harness>>
+const release = (h: Harness, pr: number) => writeFile(join(h.root, `release-${pr}`), '')
+
+async function finished(h: Harness, id: string) {
+  await vi.waitFor(async () => {
+    const running = await h.list()
+    if (!Array.isArray(running) || running.length > 0) throw new Error('watch still running')
+  })
+  return parse(await h.call({ action: 'list', id }).done)
 }
 
 const reportSchema = Type.Object({
@@ -170,6 +220,7 @@ const reportSchema = Type.Object({
   stderr: Type.Optional(Type.String()),
   evidenceDropped: Type.Optional(Type.Integer()),
   evidenceError: Type.Optional(Type.String()),
+  continuationError: Type.Optional(Type.String()),
   background: Type.Optional(Type.Boolean())
 })
 
@@ -288,7 +339,7 @@ test('invalid combinations fail before any process or evidence file exists', asy
     'statusOnly runs in the foreground'
   )
   await expect(h.call({ action: 'stop', id: 'watch-9' }).done).rejects.toThrow('No running PR watch watch-9')
-  await expect(h.call({ action: 'stop' }).done).rejects.toThrow('No running PR watch undefined')
+  await expect(h.call({ action: 'stop' }).done).rejects.toThrow('Provide a PR watch id to stop.')
   expect((await readdir(h.root)).filter((name) => name.startsWith('call-'))).toStrictEqual([])
   await expect(readdir(h.evidenceDir)).rejects.toMatchObject({ code: 'ENOENT' })
 })
@@ -481,4 +532,172 @@ test('shutdown cancels a running foreground watch instead of leaving it pending'
   await pending.until(/WAITING/)
   await h.shutdown()
   expect(parse(await pending.done)).toMatchObject({ outcome: 'cancelled', isError: true })
+})
+
+const WAKE_OPTIONS = { triggerTurn: true, deliverAs: 'followUp' }
+const TOKEN_BODY_LENGTH = 30
+const SECRET_SEGMENT = `ghp_${'a'.repeat(TOKEN_BODY_LENGTH)}`
+
+test.each(['print', 'json'] as const)(
+  'a background watch is rejected in %s mode before any side effect, but the foreground still works',
+  async (mode) => {
+    const h = await harness({}, { ui: false, mode })
+    await expect(h.call({ pr: scenario.ready, background: true }).done).rejects.toThrow(
+      'background watches need a TUI or RPC session'
+    )
+    expect((await readdir(h.root)).filter((name) => name.startsWith('call-'))).toStrictEqual([])
+    await expect(readdir(h.evidenceDir)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await h.list()).toStrictEqual([])
+    expect([h.statuses, h.entries, h.sent]).toStrictEqual([[], [], []])
+    expect(await h.run({ pr: scenario.ready })).toMatchObject({ outcome: 'verdict', exitCode: 0, isError: false })
+  }
+)
+
+test('an RPC background watch wakes the parent and its result stays retrievable by id', async () => {
+  const h = await harness({}, { mode: 'rpc' })
+  const started = parse(await h.call({ pr: scenario.ready, background: true }).done)
+  const { message, options } = await h.wake
+  expect(options).toStrictEqual(WAKE_OPTIONS)
+  expect(message.details).toMatchObject({ id: started.id, outcome: 'verdict', error: false })
+  expect(await finished(h, String(started.id))).toMatchObject({
+    id: started.id,
+    outcome: 'verdict',
+    exitCode: 0,
+    isError: false
+  })
+  expect(h.sent).toHaveLength(1)
+})
+
+test('a failed background watch is delivered and retrieved as an error, not as a successful report', async () => {
+  const h = await harness({}, { mode: 'rpc' })
+  const started = parse(await h.call({ pr: scenario.stderr, background: true }).done)
+  const { message } = await h.wake
+  expect(message.details).toMatchObject({ id: started.id, outcome: 'failed', error: true })
+  const retrieved = await finished(h, String(started.id))
+  expect(retrieved).toMatchObject({ outcome: 'failed', isError: true, stderr: 'gh failed with [redacted]' })
+  expect(String(message.content)).not.toContain('ghp_')
+})
+
+test('a terminal artifact write failure still records the verdict, wakes the parent and keeps the result', async () => {
+  const h = await harness()
+  const started = parse(await h.call({ pr: scenario.released, background: true }).done)
+  const id = String(started.id)
+  await vi.waitFor(() => h.calls(scenario.released))
+  const status = join(h.evidenceDir, `${id}.status.json`)
+  await rm(status)
+  await mkdir(status)
+  await release(h, scenario.released)
+
+  const { message } = await h.wake
+  expect(String(message.content)).toContain(`PR watch ${id} finished: READY (exit 0)`)
+  expect(String(message.content)).toContain(`Artifacts incomplete`)
+  expect(String(message.content)).toContain(`action list and id ${id}`)
+  expect(String(message.content).length).toBeLessThanOrEqual(CONTINUATION_LIMIT)
+  expect(h.entries).toContainEqual(
+    expect.objectContaining({ customType: 'pstack.verdict', data: expect.objectContaining({ id, verdict: 'READY' }) })
+  )
+  const retrieved = await finished(h, id)
+  expect(retrieved).toMatchObject({ outcome: 'verdict', exitCode: 0, isError: false })
+  expect(retrieved.evidenceError).toBeTypeOf('string')
+  expect(h.statuses.filter(([key]) => key === `pstack-watch-${id}`).at(-1)?.[1]).toBeUndefined()
+})
+
+test('a failed wake and a failed artifact write together leave the result retrievable and release the slot', async () => {
+  const h = await harness({}, { wakeFails: true })
+  const started = parse(await h.call({ pr: scenario.released, background: true }).done)
+  const id = String(started.id)
+  await vi.waitFor(() => h.calls(scenario.released))
+  const status = join(h.evidenceDir, `${id}.status.json`)
+  await rm(status)
+  await mkdir(status)
+  await release(h, scenario.released)
+
+  await h.wake
+  const retrieved = await finished(h, id)
+  expect(retrieved).toMatchObject({
+    outcome: 'verdict',
+    exitCode: 0,
+    isError: false,
+    continuationError: 'stale extension context'
+  })
+  expect(retrieved.evidenceError).toBeTypeOf('string')
+  expect(h.sent).toHaveLength(1)
+  const next = parse(await h.call({ pr: scenario.ready }).done)
+  expect(next).toMatchObject({ outcome: 'verdict' })
+})
+
+test('a wake that fails after the status write keeps the result retrievable', async () => {
+  const h = await harness({}, { wakeFails: true })
+  const started = parse(await h.call({ pr: scenario.blocker, background: true }).done)
+  await h.wake
+  expect(await finished(h, String(started.id))).toMatchObject({
+    outcome: 'verdict',
+    exitCode: 3,
+    continuationError: 'stale extension context'
+  })
+})
+
+test('an unwritable evidence directory still wakes the parent with the failure, redacted', async () => {
+  const blocker = await mkdtemp(join(tmpdir(), 'pstack-watch-file-'))
+  roots.push(blocker)
+  await writeFile(join(blocker, 'file'), '')
+  const h = await harness({}, { agentDir: join(blocker, 'file', SECRET_SEGMENT) })
+  const started = parse(await h.call({ pr: scenario.ready, background: true }).done)
+  const { message } = await h.wake
+  expect(message.details).toMatchObject({ id: started.id, outcome: 'failed', error: true })
+  expect(String(message.content)).toContain(`PR watch ${started.id} finished: failed:`)
+  const retrieved = await finished(h, String(started.id))
+  expect(retrieved).toMatchObject({ outcome: 'failed', isError: true })
+  for (const text of [String(retrieved.reason), String(retrieved.evidenceError), String(message.content)])
+    expect(text).toContain('[redacted]')
+  expect(`${retrieved.reason} ${retrieved.evidenceError}`).not.toContain(SECRET_SEGMENT)
+})
+
+test('branch navigation drops retained results and never wakes for a watch from the old branch', async () => {
+  const h = await harness()
+  const done = parse(await h.call({ pr: scenario.ready, background: true }).done)
+  await h.wake
+  expect(await finished(h, String(done.id))).toMatchObject({ outcome: 'verdict' })
+
+  const pending = parse(await h.call({ pr: scenario.released, background: true }).done)
+  await vi.waitFor(() => h.calls(scenario.released))
+  await h.navigate()
+  await release(h, scenario.released)
+
+  await expect(h.call({ action: 'list', id: String(done.id) }).done).rejects.toThrow('No PR watch')
+  await expect(h.call({ action: 'list', id: String(pending.id) }).done).rejects.toThrow('No PR watch')
+  expect(h.sent).toHaveLength(1)
+  expect(await h.list()).toStrictEqual([])
+})
+
+test('a stopped background watch is never woken for and reads back as cancelled', async () => {
+  const h = await harness()
+  const started = parse(await h.call({ pr: scenario.hang, background: true }).done)
+  const id = String(started.id)
+  await vi.waitFor(() => h.calls(scenario.hang))
+  await h.call({ action: 'stop', id }).done
+  expect(await finished(h, id)).toMatchObject({ outcome: 'cancelled', isError: true })
+  expect(h.sent).toStrictEqual([])
+  await expect(h.call({ action: 'stop', id }).done).rejects.toThrow('No running PR watch')
+})
+
+test('a foreground watch result belongs to the run that started it', async () => {
+  let runId = 'first-run'
+  const h = await harness({ currentRunId: () => runId })
+  const pending = h.call({ pr: scenario.released })
+  await vi.waitFor(() => h.calls(scenario.released))
+  runId = 'replacement'
+  await release(h, scenario.released)
+  expect(await pending.done).toMatchObject({ details: { state: 'verdict', runId: 'first-run' }, isError: false })
+})
+
+test('retained background results are bounded', async () => {
+  const h = await harness({}, { mode: 'rpc' })
+  const ids: string[] = []
+  for (let i = 0; i < 10; i++) {
+    ids.push(String(parse(await h.call({ pr: scenario.ready, background: true }).done).id))
+    await vi.waitFor(async () => assert.deepStrictEqual(await h.list(), []))
+  }
+  await expect(h.call({ action: 'list', id: ids[0] }).done).rejects.toThrow('No PR watch')
+  expect(await finished(h, String(ids.at(-1)))).toMatchObject({ outcome: 'verdict' })
 })

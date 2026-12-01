@@ -1,12 +1,11 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { onTestFinished, vi } from 'vitest'
+import { vi } from 'vitest'
 
 import type { RemoteTarget } from '../../src/lib/remote-workers.ts'
-import { spawned } from './support.ts'
+import { scratch as baseScratch, spawned } from './support.ts'
 
 export const runnerPath = fileURLToPath(new URL('../../src/jobs/remote-runner.mjs', import.meta.url))
 export const privateFileMode = 0o600
@@ -27,11 +26,7 @@ async function git(cwd: string, ...args: string[]) {
   return run.stdout.trim()
 }
 
-export async function scratch(prefix = 'pstack-remote-') {
-  const dir = await mkdtemp(join(tmpdir(), prefix))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  return dir
-}
+export const scratch = (prefix = 'pstack-remote-') => baseScratch(prefix)
 
 export async function pushedRepo() {
   const dir = await scratch()

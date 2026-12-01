@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 
-import { piCommand } from '../jobs/pi-command.ts'
+import { piCommand } from '../lib/pi-command.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import { emptyUsage } from '../lib/usage.ts'
 import { isRecord } from '../lib/validation.ts'
+import { createLineFraming, type LineFraming, signalChildGroup } from './process-io.ts'
 import {
   DIAGNOSTIC_LIMIT,
   type WorkerActivity,
@@ -36,7 +37,6 @@ interface WorkerProcessOptions {
 const RECORD_LIMIT = 4_194_304
 const PIPE_IDLE_MS = 1000
 const TERM_GRACE_MS = 2000
-const LINE_FEED = 10
 const REAP_MS = 2000
 const guardScript = fileURLToPath(new URL('./worker-guard.mjs', import.meta.url))
 
@@ -81,22 +81,12 @@ interface ProcessControl {
 }
 
 function directControl(child: ChildProcess, onSignalError: () => void): ProcessControl {
-  const signal = (sig: NodeJS.Signals) => {
-    if (process.platform !== 'win32' && child.pid) {
-      if (signalGroup(child.pid, sig) !== undefined) onSignalError()
-      return
-    }
-    try {
-      child.kill(sig)
-    } catch (error) {
-      if (!isRecord(error) || error.code !== 'ESRCH') onSignalError()
-    }
-  }
+  const signal = (sig: NodeJS.Signals) => signalChildGroup(child, sig, onSignalError)
   return {
     signal,
     afterForceClose: () => undefined,
     onClose(code, sig, terminated) {
-      if (terminated || code !== 0 || sig) signal('SIGKILL')
+      if (terminated || code !== 0 || sig) signalChildGroup(child, 'SIGKILL', () => undefined)
       return { code, signal: sig, unconfirmed: false }
     },
     clear: () => undefined
@@ -151,13 +141,11 @@ class WorkerStream {
   readonly child: ChildProcess
   readonly control: ProcessControl
   readonly collector: WorkerEventCollector
-  readonly stdout = new StringDecoder('utf8')
+  readonly framing: LineFraming
   readonly stderr = new StringDecoder('utf8')
   readonly onAbort: () => void
   stderrText = ''
   termination: WorkerTermination | undefined = undefined
-  buffer = ''
-  recordBytes = 0
   killTimer: ReturnType<typeof setTimeout> | undefined = undefined
   drainTimer: ReturnType<typeof setTimeout> | undefined = undefined
   deadline: ReturnType<typeof setTimeout> | undefined = undefined
@@ -171,6 +159,11 @@ class WorkerStream {
     this.options = options
     this.resolve = resolve
     this.child = child
+    this.framing = createLineFraming(
+      RECORD_LIMIT,
+      (line) => this.record(line),
+      () => this.protocolError('oversized JSON record')
+    )
     this.collector = new WorkerEventCollector({
       expectedModel: options.expectedModel,
       expectedThinking: options.expectedThinking,
@@ -234,22 +227,7 @@ class WorkerStream {
 
   readStdout(chunk: Buffer) {
     this.drainTimer?.refresh()
-    for (let offset = 0; offset < chunk.length && this.termination?.status !== 'failed'; ) {
-      const newline = chunk.indexOf(LINE_FEED, offset)
-      const end = newline === -1 ? chunk.length : newline
-      this.recordBytes += end - offset
-      if (this.recordBytes > RECORD_LIMIT) {
-        this.protocolError('oversized JSON record')
-        break
-      }
-      this.buffer += this.stdout.write(chunk.subarray(offset, end))
-      if (newline === -1) break
-      const line = (this.buffer + this.stdout.end()).replace(/\r$/, '')
-      this.buffer = ''
-      this.recordBytes = 0
-      this.record(line)
-      offset = newline + 1
-    }
+    this.framing.push(chunk, () => this.termination?.status === 'failed')
   }
 
   readStderr(chunk: Buffer) {
@@ -279,10 +257,11 @@ class WorkerStream {
     this.child.stdin?.destroy()
     const { code, signal, unconfirmed } = this.control.onClose(closedCode, closedSignal, Boolean(this.termination))
 
+    const pending = this.framing.flush()
     let reason: string | undefined
     if (unconfirmed) reason = 'worker guard exited without confirming the worker stopped'
     else if (code !== 0 || signal) reason = `worker exited (${signal ?? code})`
-    else if (this.recordBytes > 0) reason = 'incomplete JSON record'
+    else if (pending.length > 0) reason = 'incomplete JSON record'
     else reason = this.collector.failureReason()
 
     const outcome = this.termination ?? (reason ? { status: 'failed', reason } : { status: 'success' })
@@ -313,10 +292,11 @@ function launch(options: WorkerProcessOptions, guarded: boolean) {
       detached: process.platform !== 'win32'
     })
   const { dir, id } = options.lease
+  if (options.input !== undefined) throw new Error('guarded worker processes do not accept stdin input')
   return spawn(process.execPath, [guardScript, '--dir', dir, '--id', id, '--run', randomUUID(), '--', file, ...args], {
     ...common,
     detached: true,
-    stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe', 'ipc']
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc']
   })
 }
 
