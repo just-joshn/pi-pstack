@@ -14,3 +14,23 @@ export async function readPlaybook(route: string) {
   const path = `skills/poteto-mode/playbooks/${route}.md`
   return { location: potetoFileContext(join(packageRoot, path)), instructions: await packageFile(path) }
 }
+
+const LEAD_CHARS = 60
+let marks: Promise<{ heading: string; lead: string }[]> | undefined
+
+async function playbookMarks() {
+  marks ??= Promise.all(
+    playbookRoutes.map(async (route) => {
+      const [heading = '', ...rest] = (await readPlaybook(route)).instructions.split('\n')
+      return { heading, lead: rest.find((line) => line.trim())?.slice(0, LEAD_CHARS) ?? '' }
+    })
+  ).catch((error: unknown) => {
+    marks = undefined
+    throw error
+  })
+  return marks
+}
+
+export async function showsPlaybook(text: string) {
+  return (await playbookMarks()).some(({ heading, lead }) => text.includes(heading) && text.includes(lead))
+}

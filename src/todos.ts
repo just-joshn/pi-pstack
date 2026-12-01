@@ -3,7 +3,7 @@ import { type Static, Type } from 'typebox'
 
 import { mergeRoutes } from './internal/forge.ts'
 import { fail, result, stringEnum, unreachable } from './internal/support.ts'
-import { hasPlaybook, readPlaybook } from './lib/playbooks.ts'
+import { hasPlaybook, playbookRoutes, readPlaybook } from './lib/playbooks.ts'
 import {
   addTasks,
   isTaskStatus,
@@ -19,12 +19,14 @@ import { planCall, planResult } from './ui.ts'
 
 const planParameters = Type.Object({
   action: stringEnum(['start', 'custom', 'add', 'show', 'update', 'finish', 'resume']),
-  route: Type.Optional(Type.String()),
+  route: Type.Optional(stringEnum(playbookRoutes)),
   goal: Type.Optional(Type.String()),
   steps: Type.Optional(Type.Array(Type.String())),
   task: Type.Optional(Type.Integer()),
   status: Type.Optional(stringEnum(taskStatuses)),
-  evidence: Type.Optional(Type.String())
+  evidence: Type.Optional(
+    Type.String({ description: 'Required to mark a task done, blocked or skipped, and to finish the run.' })
+  )
 })
 
 async function approveRun(ctx: ExtensionContext, route: string, goal: string) {
@@ -40,7 +42,8 @@ async function runPlanAction(
   pi: ExtensionAPI,
   session: ModeSession,
   ctx: ExtensionContext,
-  p: Static<typeof planParameters>
+  p: Static<typeof planParameters>,
+  pauseWorkers: () => Promise<boolean>
 ) {
   const { plan, wake } = session.state()
   if (p.action === 'show') return summary(session.state())
@@ -63,6 +66,10 @@ async function runPlanAction(
       const route = p.route
       const goal = p.goal ?? ''
       if (!route || !hasPlaybook(route)) fail('Choose a known playbook or use action custom')
+      if (route === 'pause-safely' && plan?.phase === 'active') {
+        await session.pause(ctx, pauseWorkers, false)
+        return { state: summary(session.state()), ...(await readPlaybook(route)) }
+      }
       const next = startPlan(route, goal)
       const approved = await approveRun(ctx, route, goal)
       const playbook = await readPlaybook(route)
@@ -81,7 +88,9 @@ async function runPlanAction(
       session.commit(ctx, { plan: updateTask(plan, p.task, p.status, p.evidence) })
       break
     case 'finish':
-      if (!plan || !planComplete(plan) || !p.evidence?.trim()) fail('Incomplete plan or missing final evidence')
+      if (!plan) fail('No active plan')
+      if (!planComplete(plan)) fail('Finish needs every task done or skipped')
+      if (!p.evidence?.trim()) fail('Finish needs evidence that the goal is met')
       session.commit(ctx, { plan: { ...plan, phase: 'finished', finishedEvidence: p.evidence }, wake: stopped(wake) })
       break
     default:
@@ -99,11 +108,14 @@ export function registerTodos(pi: ExtensionAPI, session: ModeSession, pauseWorke
     name: 'pstack_plan',
     label: 'Pstack plan',
     description:
-      'Maintain a branch-local plan. Start with a route and goal or custom steps for figure-it-out. Add tasks after task `task` or at the end. Mark tasks with real evidence. Finish only when all are done or justified skips. Resume a paused run with operator confirmation.',
+      'Maintain a branch-local plan. Start with a route and goal or custom steps for figure-it-out. Add tasks after task `task` or at the end. Mark tasks with real evidence. Finish only when all are done or justified skips. Starting pause-safely during an active run pauses that run and keeps its tasks. Resume a paused run with operator confirmation.',
     executionMode: 'sequential',
+    promptGuidelines: [
+      'When a pstack_plan task is done, mark it with pstack_plan action update and its evidence before you start the next task.'
+    ],
     parameters: planParameters,
     async execute(_id, p, _signal, _update, ctx) {
-      const outcome = await runPlanAction(pi, session, ctx, p)
+      const outcome = await runPlanAction(pi, session, ctx, p, pauseWorkers)
       return { ...result(outcome), details: session.state().plan }
     },
     renderCall: planCall,

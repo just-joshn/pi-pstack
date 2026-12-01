@@ -1,8 +1,14 @@
 import { join } from 'node:path'
 
-import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from '@earendil-works/pi-coding-agent'
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ToolResultEvent,
+  ToolResultEventResult
+} from '@earendil-works/pi-coding-agent'
 
 import { artifacts, atomicWrite, type Notify, notifier } from './internal/support.ts'
+import { showsPlaybook } from './lib/playbooks.ts'
 import { packageFile, packageRoot, potetoFileContext } from './lib/resources.ts'
 import {
   activePlan,
@@ -23,11 +29,30 @@ import { planWidget, statusLine, type WorkerWidgetEntry } from './ui.ts'
 
 const routerPath = 'skills/poteto-mode/SKILL.md'
 export const potetoTaskType = 'pstack.poteto-task'
+const startReminder =
+  'No pstack run is active. Before executing these steps, initialize the task list with pstack_plan action start, the matching playbook as route, and the goal.'
+
+function playbookReminder(state: () => State) {
+  let potetoRun = false
+  return {
+    beginAgent(oneShot: boolean) {
+      potetoRun = state().mode || oneShot
+      return potetoRun
+    },
+    async patch(event: ToolResultEvent): Promise<ToolResultEventResult | undefined> {
+      const phase = state().plan?.phase
+      if (!potetoRun || phase === 'active' || phase === 'paused') return undefined
+      const text = event.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
+      if (!(await showsPlaybook(text))) return undefined
+      return { content: [...event.content, { type: 'text', text: startReminder }] }
+    }
+  }
+}
 
 async function systemPromptAdditions(
   state: State,
   modeContext: (persistent: boolean) => Promise<string[]>,
-  oneShot: boolean
+  poteto: boolean
 ) {
   const plan = activePlan(state)
   const progress = plan && {
@@ -44,7 +69,7 @@ async function systemPromptAdditions(
       }
     : undefined
   return [
-    ...(state.mode || oneShot ? await modeContext(state.mode) : []),
+    ...(poteto ? await modeContext(state.mode) : []),
     ...(state.plan?.phase === 'paused'
       ? [
           'The active pstack run is paused. Inspect it with pstack_plan show. Do not continue without operator confirmation.'
@@ -140,6 +165,7 @@ interface ModeEvents {
   state: () => State
   refresh: (ctx: ExtensionContext) => void
   onToolResult: (event: ToolResultEvent, ctx: ExtensionContext) => void
+  reminder: ReturnType<typeof playbookReminder>
   restoreBranch: (ctx: ExtensionContext) => State
   reopen: (ctx: ExtensionContext) => Promise<void>
   shutdown: () => void
@@ -156,7 +182,10 @@ function listen(pi: ExtensionAPI, events: ModeEvents) {
   })
   pi.on('session_before_compact', (_event, ctx) => events.beforeCompact(ctx))
   pi.on('session_shutdown', () => events.shutdown())
-  pi.on('tool_result', (event, ctx) => events.onToolResult(event, ctx))
+  pi.on('tool_result', (event, ctx) => {
+    events.onToolResult(event, ctx)
+    return events.reminder.patch(event)
+  })
   pi.on('turn_end', (_event, ctx) => events.refresh(ctx))
   pi.on('tool_call', (event) => {
     if (events.state().plan?.phase !== 'paused') return
@@ -178,7 +207,8 @@ function listen(pi: ExtensionAPI, events: ModeEvents) {
   })
   pi.on('before_agent_start', async (event) => {
     const oneShot = event.messageType === 'custom' && event.message.customType === potetoTaskType
-    const additions = await systemPromptAdditions(events.state(), events.modeContext, oneShot)
+    const poteto = events.reminder.beginAgent(oneShot)
+    const additions = await systemPromptAdditions(events.state(), events.modeContext, poteto)
     if (additions.length) event.systemPromptOptions.sections['pstack'] = additions.join('\n\n')
   })
 }
@@ -245,14 +275,15 @@ async function pauseModeRun(
   state: () => State,
   commit: (ctx: ExtensionContext, change: Partial<State>) => void,
   pauseWorkers: () => Promise<boolean>,
-  notify: Notify
+  notify: Notify,
+  interrupt: boolean
 ) {
   const { plan, wake } = state()
   commit(ctx, {
     ...(plan?.phase === 'active' && { plan: { ...plan, phase: 'paused' } }),
     wake: stopped(wake, 'Operator paused the workflow')
   })
-  if (!ctx.isIdle()) ctx.abort()
+  if (interrupt && !ctx.isIdle()) ctx.abort()
   await writeResumeNote(ctx, state(), await pauseWorkers(), notify)
 }
 
@@ -292,8 +323,8 @@ export function createMode(pi: ExtensionAPI, workerSummary: () => readonly Worke
     store.halt()
   }
   const sendTask = (ctx: ExtensionContext, task: string) => sendPotetoTask(pi, ctx, task, modeContext)
-  const pause = (ctx: ExtensionContext, pauseWorkers: () => Promise<boolean>) =>
-    pauseModeRun(ctx, store.state, commit, pauseWorkers, notify)
+  const pause = (ctx: ExtensionContext, pauseWorkers: () => Promise<boolean>, interrupt = true) =>
+    pauseModeRun(ctx, store.state, commit, pauseWorkers, notify, interrupt)
   const onToolResult = (event: ToolResultEvent, ctx: ExtensionContext) => {
     const verdict = verificationFromTool(event)
     if (verdict) store.setVerification(ctx, verdict)
@@ -302,6 +333,7 @@ export function createMode(pi: ExtensionAPI, workerSummary: () => readonly Worke
     state: store.state,
     refresh: store.refresh,
     onToolResult,
+    reminder: playbookReminder(store.state),
     restoreBranch,
     reopen,
     shutdown,

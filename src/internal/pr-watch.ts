@@ -85,7 +85,8 @@ export const watchPrParameters = Type.Object(
       Type.Array(Type.Integer({ minimum: 1, maximum: MAX_PR_NUMBER }), {
         minItems: 1,
         maxItems: MAX_STACK,
-        uniqueItems: true
+        uniqueItems: true,
+        description: 'Bottom-to-top PR numbers. Only with mode queued-stack.'
       })
     ),
     owner: Type.Optional(Type.String({ pattern: '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$', maxLength: 39 })),

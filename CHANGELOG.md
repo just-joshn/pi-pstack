@@ -24,6 +24,7 @@ ADDED:
 - The system prompt shows an active wake loop's interval, wake count, limit, and stop predicate.
 - When the parent's diff base is earlier than `HEAD`, local workers also get `uncommitted.diff`, a patch of only the uncommitted changes against `HEAD`.
 - Add `docs/reference/FLOWCHART-CONFORMANCE.md` and `scripts/audit-upstream.py` to compare shipped resources against pinned pstack 0.15.50 and Team Kit 1.2.0.
+- In poteto mode with no active run, a tool result that shows a bundled playbook now tells the model to start that playbook with `pstack_plan` before it runs the steps.
 
 CHANGED:
 
@@ -35,6 +36,8 @@ CHANGED:
 - A worker fails when Pi reports a thinking level other than the one pstack selected for it.
 - `pstack.worker` entries record how each worker starts (`queued` or `resumed`) and how it ends (`done`, `stopped`, or `failed`).
 - The todo widget shows the route, the step count, active workers, the wake loop state, and the verification state.
+- Starting the Pause safely playbook during an active run pauses that run. The run keeps its tasks, its wake loop stops, its workers are cancelled, and a resume note is saved. The run is no longer replaced by a new task list.
+- `pstack_plan` accepts only the 22 playbook ids as `route`. Its prompt guideline tells the model to update each task as soon as the task is done.
 
 FIXED:
 
@@ -44,6 +47,9 @@ FIXED:
 - Arena blinding no longer corrupts a transcript when the candidate's model id has no provider prefix.
 - Poteto-agent kickoffs include the path of the poteto-mode skill, so the skill's relative links resolve.
 - Development installs override `cross-spawn` 7.0.x with 7.1.2 to fix GHSA-ghv9-86vm-4v8m, so `npm audit` passes again. Pi 1.7.0 still bundles cross-spawn 7.0.6.
+- Arena no longer marks a judge `INCONCLUSIVE` when the judge read the blinded transcripts through relative paths. The read audit resolves each path the way the Pi `read` tool does.
+- `pstack_plan finish` reports whether tasks are still open or evidence is missing. The `evidence` parameter says that `finish` needs it.
+- `pstack_watch_pr` documents that `stackPrs` works only with `mode: "queued-stack"`.
 
 ## 0.5.3 (2026-11-29)
 

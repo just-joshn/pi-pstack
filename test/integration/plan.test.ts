@@ -6,6 +6,7 @@ import type { BuildSystemPromptOptions } from '@earendil-works/pi-coding-agent'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { packageRoot, potetoFileContext } from '../../src/lib/resources.ts'
+import { playbookRoutes } from '../../src/lib/playbooks.ts'
 import { ROOT_WAKE_SECONDS } from '../../src/lib/state.ts'
 import { fixture } from './fixture.ts'
 import { type Host, host, planned, readResult, type ToolResponse } from './host.ts'
@@ -562,4 +563,104 @@ test('a due wake that cannot continue at agent_before_settle is delivered on age
   h.emit('agent_settled', { aborted: false })
   expect(h.messages).toHaveLength(1)
   expect(h.messages[0]).toContain('Wake 1/2')
+})
+
+test('the plan schema offers exactly the playbook ids as routes and asks for an update after each task', () => {
+  const tool = host().tools.get('pstack_plan')
+  const schema = fixture('{ parameters: { properties: { route: unknown } } }', tool).parameters.properties.route
+  const routes = fixture('{ enum: string[] }', schema).enum
+  expect(routes).toStrictEqual([...playbookRoutes])
+  expect(routes).toContain('runtime-forensics')
+  const { promptGuidelines } = fixture('{ promptGuidelines: string[] }', tool)
+  expect(promptGuidelines.join('\n')).toMatch(/pstack_plan action update[\s\S]*before you start the next task/)
+})
+
+test('finish names the missing condition and the schema says it needs evidence', async () => {
+  const h = host()
+  const schema = fixture(
+    '{ parameters: { properties: { evidence: { description: string } } } }',
+    h.tools.get('pstack_plan')
+  )
+  expect(schema.parameters.properties.evidence.description).toMatch(/finish/)
+  await h.call('pstack_plan', { action: 'custom', goal: 'verify', steps: ['check'] })
+  await expect(h.call('pstack_plan', { action: 'finish', evidence: 'green' })).rejects.toThrow(
+    /every task done or skipped/
+  )
+  await h.call('pstack_plan', { action: 'update', task: 1, status: 'done', evidence: 'passed' })
+  await expect(h.call('pstack_plan', { action: 'finish' })).rejects.toThrow(/evidence that the goal is met/)
+  expect(planned(await h.call('pstack_plan', { action: 'finish', evidence: 'green' })).plan?.finishedEvidence).toBe(
+    'green'
+  )
+})
+
+const playbook = (route: string) => readFile(join(packageRoot, `skills/poteto-mode/playbooks/${route}.md`), 'utf8')
+const CAT_N_WIDTH = 6
+const numbered = (text: string) =>
+  text
+    .split('\n')
+    .map((line, i) => `${String(i + 1).padStart(CAT_N_WIDTH)}\t${line}`)
+    .join('\n')
+const toolResult = (h: Host, toolName: string, input: Record<string, unknown>, text: string) =>
+  h.emit('tool_result', { toolName, input, isError: false, content: [{ type: 'text', text }] })
+const reminderOf = (patch: unknown) =>
+  patch === undefined ? undefined : fixture('{ content: { text: string }[] }', patch).content.at(-1)?.text
+
+test('a playbook shown in a poteto run with no active plan asks for pstack_plan start before its steps', async () => {
+  const h = host()
+  await h.cmd('poteto-mode', 'fix the parser')
+  await promptSection(h, {
+    messageType: 'custom',
+    message: { customType: 'pstack.poteto-task', content: 'fix the parser' }
+  })
+  const bugFix = await playbook('bug-fix')
+  const viaRead = await toolResult(h, 'read', { path: 'playbooks/bug-fix.md' }, bugFix)
+  expect(fixture('{ content: { text: string }[] }', viaRead).content[0]?.text).toBe(bugFix)
+  expect(reminderOf(viaRead)).toMatch(/pstack_plan action start/)
+  const command = 'P=/pkg/skills/poteto-mode; cat -n $P/playbooks/trace-forensics.md'
+  const viaShell = await toolResult(h, 'bash', { command }, numbered(await playbook('trace-forensics')))
+  expect(reminderOf(viaShell)).toMatch(/pstack_plan action start/)
+  const failedLater = await h.emit('tool_result', {
+    toolName: 'bash',
+    input: { command: 'cat $P/playbooks/authoring-a-skill.md; ls -R .pi' },
+    isError: true,
+    content: [{ type: 'text', text: `${await playbook('authoring-a-skill')}\nls: .pi: No such file or directory` }]
+  })
+  expect(reminderOf(failedLater)).toMatch(/pstack_plan action start/)
+  const source = 'export function parseQuery(input) {\n  return input\n}'
+  expect(await toolResult(h, 'read', { path: 'src/query-parser.mjs' }, source)).toBeUndefined()
+  await h.call('pstack_plan', { action: 'start', route: 'bug-fix', goal: 'fix the parser' })
+  expect(await toolResult(h, 'read', { path: 'playbooks/bug-fix.md' }, bugFix)).toBeUndefined()
+})
+
+test('a playbook shown outside poteto-mode or during a paused run is left alone', async () => {
+  const h = host()
+  const bugFix = await playbook('bug-fix')
+  await promptSection(h)
+  expect(await toolResult(h, 'read', { path: 'playbooks/bug-fix.md' }, bugFix)).toBeUndefined()
+  await h.cmd('poteto-mode', '--on')
+  await h.call('pstack_plan', { action: 'start', route: 'bug-fix', goal: 'fix the parser' })
+  await h.cmd('pstack-pause')
+  await promptSection(h)
+  expect(h.state().plan?.phase).toBe('paused')
+  expect(await toolResult(h, 'read', { path: 'playbooks/bug-fix.md' }, bugFix)).toBeUndefined()
+})
+
+test('starting Pause safely during an active run pauses that run instead of replacing it', async () => {
+  const h = host()
+  let aborted = false
+  h.ctx.isIdle = () => false
+  h.ctx.abort = () => {
+    aborted = true
+  }
+  await h.call('pstack_plan', { action: 'start', route: 'autonomous-run', goal: 'drive the eval to green' })
+  await h.call('pstack_plan', { action: 'update', task: 1, status: 'done', evidence: 'predicate written' })
+  await h.call('pstack_wake', { action: 'start', seconds: 3600, max: 24, predicate: 'eval green' })
+  const run = h.state().plan?.runId
+  const started = await h.call('pstack_plan', { action: 'start', route: 'pause-safely', goal: 'stop for the night' })
+  expect(started.content[0]?.text).toContain('### Pause safely')
+  expect(h.state().plan).toMatchObject({ runId: run, route: 'autonomous-run', phase: 'paused' })
+  expect(h.state().plan?.tasks[0]).toMatchObject({ status: 'done', evidence: 'predicate written' })
+  expect(h.state().wake?.running).toBe(false)
+  expect(aborted, 'the agent finishes its own safe stop').toBe(false)
+  await expect(readFile(join(h.artifacts, 'resume.json'), 'utf8')).resolves.toContain(run ?? 'missing run')
 })
