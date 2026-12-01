@@ -97,6 +97,7 @@ export type StopSignal = {
   trigger: (name: NodeJS.Signals) => void
 }
 
+/** One promise the check and its caller both watch for SIGINT and SIGTERM. */
 export const createStopSignal = (): StopSignal => {
   let name: NodeJS.Signals | undefined
   let release: () => void = () => undefined
@@ -265,6 +266,7 @@ const run = async (check: Check, io: Io, stop: StopSignal): Promise<number> => {
 
 const sanitizeDirName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, '_')
 
+/** The worker job and default output folder for a command. Missing inputs fail before anything is staged. */
 const planJob = (command: Command): { job: Job; defaultOut: string } => {
   if (command.mode === 'tla') {
     const { specFile } = command
@@ -273,6 +275,7 @@ const planJob = (command: Command): { job: Job; defaultOut: string } => {
     return { job: { mode: 'tla', specFile, configFile }, defaultOut: specFile.replace(/\.tla$/, '-chart') }
   }
   const { leanFile, theorem, flags } = command
+  // The replay seam reads recorded facts, so the Lean file itself need not exist then.
   if (!process.env.STATECHART_LEAN_REPLAY && !fs.existsSync(leanFile))
     throw new Error(`Cannot find Lean file ${leanFile}.`)
   if (flags.view !== undefined && !fs.existsSync(flags.view))
@@ -291,6 +294,10 @@ const checkCommand = async (command: Command, io: Io, stop: StopSignal): Promise
   return run({ stage, done: path.join(stage, 'done'), dest, out, job, view: command.flags.view }, io, stop)
 }
 
+/**
+ * Run the command and return its exit code. The entry point below turns that
+ * into `process.exit`, which keeps the whole flow testable in process.
+ */
 export const statechartMain = async (
   argv: readonly string[],
   io: Io = processIo,

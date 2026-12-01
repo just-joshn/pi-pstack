@@ -109,18 +109,24 @@ export async function extractFactsBatch(input: {
   return runExtractor({ pkg, absFile, toolchain, theorems: input.theorems, setup, signal: input.signal })
 }
 
+function replaySource(file: string) {
+  const absolute = path.resolve(file)
+  try {
+    return path.join(fs.realpathSync(path.dirname(absolute)), path.basename(absolute))
+  } catch {
+    return absolute
+  }
+}
+
 const replayFacts = (replay: string, input: { file: string; theorem: string }): Facts => {
   const replayFile =
     fs.existsSync(replay) && fs.statSync(replay).isDirectory() ? path.join(replay, 'facts.json') : replay
   const facts = parseFacts(readFactsFile(replayFile))
-  const targetMatches =
-    facts.target === input.theorem ||
-    facts.target.endsWith(`.${input.theorem}`) ||
-    shortName(facts.target) === shortName(input.theorem)
-  const fileMatches = path.basename(facts.file) === path.basename(input.file)
-  if (!targetMatches || !fileMatches) {
+  const expectedFile = replaySource(path.resolve(path.dirname(replayFile), facts.file))
+  const target = input.theorem.includes('.') ? facts.target : shortName(facts.target)
+  if (target !== input.theorem || expectedFile !== replaySource(input.file)) {
     throw new Error(
-      `STATECHART_LEAN_REPLAY facts (${facts.file} ${facts.target}) do not match requested ${path.basename(input.file)} ${input.theorem}.`
+      `STATECHART_LEAN_REPLAY facts (${facts.file} ${facts.target}) do not match requested ${input.file} ${input.theorem}. Expected source at ${expectedFile}.`
     )
   }
   return facts

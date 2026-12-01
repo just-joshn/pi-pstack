@@ -56,6 +56,7 @@ const buildPool = (input: {
   )
 }
 
+/** Split the pool among the closed goals by reach, then hand leftovers to the first one. */
 const assignOpens = (input: {
   ev: Event
   mine: readonly GoalId[]

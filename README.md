@@ -114,7 +114,7 @@ Write workers can request named project MCP servers with `mcpServers`. Pi must t
 
 Set `runtime: "sdk"` to run a local worker as an in-process Pi SDK session instead of a separate `pi` process. Remote workers and `mcpServers` grants need the default subprocess runtime.
 
-A foreground worker has a 30-minute run deadline. A background worker has no deadline. A completed batch can wake the parent once. On Linux and macOS, an independent guard stops the local Pi process group if its parent dies. A saved worker can resume only after its prior writer is proven gone. Use `pstack_workers` to list, wait for or stop a worker. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue that worker after it exits. A delegate with an explicit `base` gets a detached checkout at that revision even when it is read-only. For read-only work on a separately provisioned machine, configure a [remote worker target](docs/reference/REMOTE-WORKERS.md). Pstack never falls back to local execution when you request that target.
+A foreground worker has a 30-minute run deadline. A background worker has no deadline. A completed batch can wake the parent once. On Linux and macOS, an independent guard stops the local Pi process group if its parent dies. A saved worker can resume only after its prior writer is proven gone. Use `pstack_workers` to list, wait for or stop a worker. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue after confirmed shutdown. If an SDK host exits without confirming shutdown, start a fresh worker instead. Exit older Pi hosts before resuming workers with an upgraded package. A delegate with an explicit `base` gets a detached checkout at that revision even when it is read-only. For read-only work on a separately provisioned machine, configure a [remote worker target](https://github.com/just-joshn/pi-pstack/blob/main/docs/reference/REMOTE-WORKERS.md). Pstack never falls back to local execution when you request that target.
 
 ## Picking models
 
@@ -128,7 +128,7 @@ Pstack looks for the configured role model or a supported fallback. `auto` and `
 
 - Workers run on your computer, with your computer's permissions. A worktree keeps their changes apart, but it is not a locked box. Do not give pstack secrets or code you do not trust.
 - `pstack_ship` requires approval for exact GitHub PR heads and their trunk base. It stops if a head or base changes. The Shipping playbook checks patch identity and handles retargeting before the next PR.
-- `pstack_watch_pr` runs the bundled read-only GitHub watcher with `gh` and Bun. For an Origin repository, use `forge: "origin"` to run `origin pr view --checks` or `origin pr checks --watch`. Both integrations save evidence and can wake the parent. `pstack_ship` does not merge on Origin.
+- `pstack_watch_pr` runs the bundled read-only GitHub watcher with `gh` and Bun. The npm install provides its `commander` dependency. The watcher never installs anything or writes to the package when it starts. To run the skill outside this package, run `bun install --frozen-lockfile --ignore-scripts` once in `skills/poteto-mode/scripts`. For an Origin repository, use `forge: "origin"` to run `origin pr view --checks` or `origin pr checks --watch`. Both integrations save evidence and can wake the parent in TUI or RPC mode. Use `pstack_watch_pr` with `action: "list"` and the watch `id` to retrieve a recent background result on the same branch. `pstack_ship` does not merge on Origin.
 - The `ci-watcher` worker can run commands in your own folder, so it can check your pull requests.
 
 ## Host an Autopilot-full root
@@ -194,7 +194,7 @@ If a run fails before staging, use **Re-run jobs** on its GitHub Actions run. If
 
 ### Sync GitHub releases
 
-After npm publishes an approved version, the [Sync GitHub releases workflow](.github/workflows/sync-github-releases.yml) checks for missing GitHub releases once an hour. It starts at `0.5.0`. It verifies npm signatures and provenance from `stage-npm.yml` on `main`, then uses the verified commit for the tag and changelog. It never writes to npm or moves a Git tag. Keep [immutable GitHub releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) enabled.
+After npm publishes an approved version, the [Sync GitHub releases workflow](https://github.com/just-joshn/pi-pstack/blob/main/.github/workflows/sync-github-releases.yml) checks for missing GitHub releases once an hour. It starts at `0.5.0`. It verifies npm signatures and provenance from `stage-npm.yml` on `main`, then uses the verified commit for the tag and changelog. It never writes to npm or moves a Git tag. Keep [immutable GitHub releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) enabled.
 
 To sync without waiting, open **Sync GitHub releases** in **Actions**, click **Run workflow**, and select `main`. Select **Preview** to see which versions would be released without writing any tags or releases.
 
@@ -215,7 +215,7 @@ If any candidate fails provenance or changelog verification, the sync writes not
 | `test/`                  | Vitest suites and standalone Statechart checks.               |
 | `tests/`                 | Test fixtures and the release writer shell check.             |
 
-The bundled skills, plans, agents, guide and Benny come from the upstream projects. Preserve runtime-independent wording when making a port. The [flowchart audit](docs/reference/FLOWCHART-CONFORMANCE.md) distinguishes shipped behavior from conditional and unverified parity.
+The bundled skills, plans, agents, guide and Benny come from the upstream projects. Preserve runtime-independent wording when making a port. The [flowchart audit](https://github.com/just-joshn/pi-pstack/blob/main/docs/reference/FLOWCHART-CONFORMANCE.md) distinguishes shipped behavior from conditional and unverified parity.
 
 ## Where it came from
 

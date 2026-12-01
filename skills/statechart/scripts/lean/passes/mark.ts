@@ -105,6 +105,7 @@ type TaintIndex = {
   taint: ReadonlyMap<string, Taint>
 }
 
+/** Everything a declaration reaches through its uses, other than the target and a sorryAx its own sorries explain. */
 const reachedTaint = (index: TaintIndex, d: Decl): Taint => {
   const result = directDeclTaint(d, index.targetUserName)
   const seen = new Set<string>([d.name])
@@ -175,6 +176,7 @@ const targetErrors = (facts: Facts) =>
 
 const firstLineOf = (text: string): string | undefined => text.split(/\r?\n/)[0]?.trim()
 
+/** Text of the smallest step that an event with no assigned goals took and `accept` approves. Ties go to the later event. */
 const smallestStepText = (input: StepLookup, accept: (ev: Event, step: Step) => boolean): string | undefined => {
   let best: { text: string; size: number } | undefined
   for (const ev of input.allEvents) {
@@ -338,6 +340,7 @@ const summarizeTargetDoubts = (facts: Facts, trust: Trust): TargetDoubts => {
   }
 }
 
+/** With no mark on any block, put the target's doubt on each root so the chart never looks clean. */
 const markRootsWithTargetDoubt = (input: {
   roots: readonly RootBlock[]
   doubts: TargetDoubts

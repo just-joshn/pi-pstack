@@ -275,6 +275,7 @@ const edgeLabelOf = (chart: Chart, frame: Frame): string | undefined => {
   return clipLine(rendered.join(', '), width)
 }
 
+/** Draw a block and everything under it. Ids count up from `start` in pre-order. */
 const emitBlock = (chart: Chart, frame: Frame, start: number): Emitted => {
   const { block, stableId, ancestorRawTags, ancestorTainted } = frame
   const id = `b${start}`

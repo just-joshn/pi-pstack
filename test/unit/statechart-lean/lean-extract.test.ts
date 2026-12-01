@@ -152,24 +152,30 @@ test('refuses to read oversized replay facts', async () => {
   await expect(extractFacts({ file: leanFile, theorem: 'main' })).rejects.toThrow(/within the output limit/)
 })
 
-describe('extractFacts', () => {
+describe('recorded facts replay', () => {
   test('replays recorded facts from a folder or a file', async () => {
+    const file = path.join(corpusDir('Clean'), 'Clean.lean')
     vi.stubEnv('STATECHART_LEAN_REPLAY', corpusDir('Clean'))
-    await expect(extractFacts({ file: leanFile, theorem: 'main' })).resolves.toStrictEqual(loadFacts('Clean'))
+    await expect(extractFacts({ file, theorem: 'main' })).resolves.toStrictEqual(loadFacts('Clean'))
     vi.stubEnv('STATECHART_LEAN_REPLAY', path.join(corpusDir('Clean'), 'facts.json'))
-    await expect(extractFacts({ file: leanFile, theorem: 'Clean.main' })).resolves.toStrictEqual(loadFacts('Clean'))
+    await expect(extractFacts({ file, theorem: 'Clean.main' })).resolves.toStrictEqual(loadFacts('Clean'))
   })
 
   test.each([
-    ['theorem', 'Clean.lean', 'other'],
-    ['file', 'Elsewhere.lean', 'main']
-  ])('rejects replayed facts for another %s', async (_name, file, theorem) => {
+    ['theorem', 'recorded', 'Clean.lean', 'other'],
+    ['qualified theorem with the same name', 'recorded', 'Clean.lean', 'Other.main'],
+    ['file', 'other', 'Elsewhere.lean', 'main'],
+    ['file with the same basename', 'other', 'Clean.lean', 'Clean.main']
+  ])('rejects replayed facts for another %s', async (_name, location, name, theorem) => {
     vi.stubEnv('STATECHART_LEAN_REPLAY', corpusDir('Clean'))
-    await expect(extractFacts({ file: path.join(work, file), theorem })).rejects.toThrow(
+    const file = path.join(location === 'recorded' ? corpusDir('Clean') : work, name)
+    await expect(extractFacts({ file, theorem })).rejects.toThrow(
       /STATECHART_LEAN_REPLAY facts \(Clean\.lean Clean\.main\) do not match requested/
     )
   })
+})
 
+describe('live extraction', () => {
   test('runs a custom extractor command through node and parses its output', async () => {
     vi.stubEnv('STATECHART_LEAN_EXTRACT_CMD', path.join(work, 'extract.mjs'))
     const { calls } = fakeProcesses(() => ({ stdout: readFixture('Clean', 'facts.json') }))

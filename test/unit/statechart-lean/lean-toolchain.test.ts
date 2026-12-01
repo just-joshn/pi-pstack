@@ -335,11 +335,11 @@ describe('resolveToolchain from mise', () => {
   })
 
   test.each([
-    ['the install fails', (args: string[]) => (args[0] === 'where' ? { status: 1 } : { status: 1 })],
-    ['mise cannot start', () => ({ startError: new Error('no mise') })]
+    ['the install fails', { status: 1 }],
+    ['mise cannot start', { startError: new Error('no mise') }]
   ])('reports that Lean cannot be found when %s', async (_name, reply) => {
     platformStub('linux', 'x64')
-    byFile({ mise: ({ args }) => reply(args) })
+    byFile({ mise: () => reply })
     await expect(resolveToolchain(NEED)).rejects.toThrow(/Cannot find Lean/)
   })
 

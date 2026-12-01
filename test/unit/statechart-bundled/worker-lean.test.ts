@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { workerMain } from '../../../skills/statechart/scripts/worker.ts'
 import { corpusDir } from '../statechart-lean/lean-fixtures.ts'
 
+const clean = path.join(corpusDir('Clean'), 'Clean.lean')
+const withSorry = path.join(corpusDir('WithSorry'), 'WithSorry.lean')
 const dirs: string[] = []
 let stage: string
 let work: string
@@ -36,7 +38,7 @@ afterEach(() => {
 
 describe('workerMain in Lean mode', () => {
   test('writes the report, both charts, and the facts of a clean proof', async () => {
-    const exit = await workerMain(['lean', stage, path.join(work, 'Clean.lean'), 'main', '0'])
+    const exit = await workerMain(['lean', stage, clean, 'main', '0'])
     expect(exit).toBe(0)
     expect(stderr).toBe('')
     expect(fs.readdirSync(path.join(stage, 'done')).sort()).toStrictEqual([
@@ -51,14 +53,14 @@ describe('workerMain in Lean mode', () => {
   })
 
   test('shows raw tactics when asked', async () => {
-    await workerMain(['lean', stage, path.join(work, 'Clean.lean'), 'main', '1'])
+    await workerMain(['lean', stage, clean, 'main', '1'])
     expect(doneFile('proof.mmd')).toMatch(/induction n with/)
   })
 
   test('applies the view module the caller names', async () => {
     const view = path.join(work, 'view.mjs')
     fs.writeFileSync(view, 'export const title = { lemmas: "Viewed lemmas", proof: "Viewed proof" }\n')
-    const exit = await workerMain(['lean', stage, path.join(work, 'Clean.lean'), 'main', '0', view])
+    const exit = await workerMain(['lean', stage, clean, 'main', '0', view])
     expect(exit).toBe(0)
     expect(doneFile('lemmas.mmd')).toContain('title: "Viewed lemmas"')
     expect(doneFile('proof.mmd')).toContain('title: "Viewed proof"')
@@ -68,7 +70,7 @@ describe('workerMain in Lean mode', () => {
     vi.stubEnv('STATECHART_LEAN_REPLAY', corpusDir('WithSorry'))
     const view = path.join(work, 'view.mjs')
     fs.writeFileSync(view, 'export const lemma = (info) => (info.shortName === "bad_helper" ? null : undefined)\n')
-    const exit = await workerMain(['lean', stage, path.join(work, 'WithSorry.lean'), 'main', '0', view])
+    const exit = await workerMain(['lean', stage, withSorry, 'main', '0', view])
     expect(exit).toBe(2)
     expect(stderr).toMatch(/tried to hide .*bad_helper.*unproven gap \(sorry\)/)
     expect(fs.existsSync(path.join(stage, 'done'))).toBe(false)
@@ -76,7 +78,7 @@ describe('workerMain in Lean mode', () => {
 
   test('exits 1 for an audit finding but still writes the charts', async () => {
     vi.stubEnv('STATECHART_LEAN_REPLAY', corpusDir('WithSorry'))
-    const exit = await workerMain(['lean', stage, path.join(work, 'WithSorry.lean'), 'main', '0'])
+    const exit = await workerMain(['lean', stage, withSorry, 'main', '0'])
     expect(exit).toBe(1)
     expect(doneFile('report.md')).toMatch(/Audit findings/)
   })
@@ -84,7 +86,7 @@ describe('workerMain in Lean mode', () => {
   test('exits 2 when the view module is not valid', async () => {
     const view = path.join(work, 'view.mjs')
     fs.writeFileSync(view, 'export const bogus = 1\n')
-    await expect(workerMain(['lean', stage, path.join(work, 'Clean.lean'), 'main', '0', view])).resolves.toBe(2)
+    await expect(workerMain(['lean', stage, clean, 'main', '0', view])).resolves.toBe(2)
     expect(stderr).toMatch(/exports bogus/)
   })
 })

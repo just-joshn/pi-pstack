@@ -50,7 +50,8 @@ describe('statechart CLI on recorded Lean runs', () => {
   })
 
   test('writes <short-name>-proof beside the Lean file by default', () => {
-    const result = run([path.join(dir, 'Clean.lean'), 'Clean.main'], replay('Clean'))
+    fs.copyFileSync(path.join(corpusDir('Clean'), 'facts.json'), path.join(dir, 'facts.json'))
+    const result = run(['Clean.lean', 'Clean.main'], envOf([['STATECHART_LEAN_REPLAY', dir]]))
     expect(result.status, result.stderr).toBe(0)
     expect(fs.readdirSync(path.join(dir, 'main-proof')).sort()).toStrictEqual([
       'facts.json',
@@ -66,36 +67,47 @@ describe('statechart CLI on recorded Lean runs', () => {
     expect(result.stderr).toMatch(/do not match requested/)
     expect(fs.existsSync(path.join(dir, 'bad'))).toBe(false)
   })
+})
 
-  test('applies --tactics and --view and rejects a view that hides a sorry', () => {
-    const viewFile = path.join(dir, 'view.mjs')
-    fs.writeFileSync(viewFile, 'export const title = { lemmas: "Doubling", proof: "Induction" }\n')
-    const out = path.join(dir, 'viewed')
-    const viewed = run(['Clean.lean', 'main', '--tactics', '--view', viewFile, '--out', out], replay('Clean'))
-    expect(viewed.status, viewed.stderr).toBe(0)
-    expect(readOut(out, 'proof.mmd')).toMatch(/induction n with/)
-    expect(readOut(out, 'lemmas.mmd')).toMatch(/title: "Doubling"/)
+test('applies --tactics and --view and rejects a view that hides a sorry', () => {
+  const viewFile = path.join(dir, 'view.mjs')
+  fs.writeFileSync(viewFile, 'export const title = { lemmas: "Doubling", proof: "Induction" }\n')
+  const out = path.join(dir, 'viewed')
+  const viewed = run(
+    [path.join(corpusDir('Clean'), 'Clean.lean'), 'main', '--tactics', '--view', viewFile, '--out', out],
+    replay('Clean')
+  )
+  expect(viewed.status, viewed.stderr).toBe(0)
+  expect(readOut(out, 'proof.mmd')).toMatch(/induction n with/)
+  expect(readOut(out, 'lemmas.mmd')).toMatch(/title: "Doubling"/)
 
-    const badView = path.join(dir, 'bad-view.mjs')
-    fs.writeFileSync(badView, 'export const lemma = (info) => (info.shortName === "bad_helper" ? null : undefined)\n')
-    const bad = run(
-      ['WithSorry.lean', 'main', '--view', badView, '--out', path.join(dir, 'rejected')],
-      replay('WithSorry')
-    )
-    expect(bad.status).toBe(2)
-    expect(bad.stderr).toMatch(/tried to hide .*bad_helper.*unproven gap \(sorry\)/)
-    expect(fs.existsSync(path.join(dir, 'rejected'))).toBe(false)
-  })
+  const badView = path.join(dir, 'bad-view.mjs')
+  fs.writeFileSync(badView, 'export const lemma = (info) => (info.shortName === "bad_helper" ? null : undefined)\n')
+  const bad = run(
+    [
+      path.join(corpusDir('WithSorry'), 'WithSorry.lean'),
+      'main',
+      '--view',
+      badView,
+      '--out',
+      path.join(dir, 'rejected')
+    ],
+    replay('WithSorry')
+  )
+  expect(bad.status).toBe(2)
+  expect(bad.stderr).toMatch(/tried to hide .*bad_helper.*unproven gap \(sorry\)/)
+  expect(fs.existsSync(path.join(dir, 'rejected'))).toBe(false)
 })
 
 const launchers = process.platform === 'win32' ? [] : [LAUNCHER]
 
 describe('statechart POSIX launcher', () => {
   test.each(launchers)('dispatches a .lean file and writes the default proof folder', (launcher) => {
+    fs.copyFileSync(path.join(corpusDir('Clean'), 'facts.json'), path.join(dir, 'facts.json'))
     const result = spawnSync(launcher, [path.join(dir, 'Clean.lean'), 'Clean.main'], {
       encoding: 'utf8',
       timeout: TIMEOUT_MS,
-      env: { ...process.env, ...replay('Clean') }
+      env: { ...process.env, ...envOf([['STATECHART_LEAN_REPLAY', dir]]) }
     })
     expect(result.status, result.stderr).toBe(0)
     expect(fs.existsSync(path.join(dir, 'main-proof', 'proof.mmd'))).toBe(true)
@@ -138,7 +150,7 @@ describe('statechart CLI Lean input checks', () => {
 
     const empty = path.join(dir, 'empty')
     fs.mkdirSync(empty)
-    expect(run(['Clean.lean', 'main', '--out', empty], replay('Clean')).status).toBe(0)
+    expect(run([path.join(corpusDir('Clean'), 'Clean.lean'), 'main', '--out', empty], replay('Clean')).status).toBe(0)
     expect(fs.existsSync(path.join(empty, 'lemmas.mmd'))).toBe(true)
   })
 })

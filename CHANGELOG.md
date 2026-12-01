@@ -34,19 +34,19 @@ CHANGED:
 - Update bundled skills, playbooks, and guide pages to use native Pi `/skill:<name>` invocations and current command names.
 - While a run is paused, pstack blocks `pstack_delegate`, `pstack_ship`, `pstack_wake` starts, `pstack_watch_pr` watches, and `pstack_worktree` changes until the operator resumes the run.
 - A worker fails when Pi reports a thinking level other than the one pstack selected for it.
-- `pstack.worker` entries record how each worker starts (`queued` or `resumed`) and how it ends (`done`, `stopped`, or `failed`).
+- Foreground and background workers record how they start (`queued` or `resumed`) and end (`done`, `stopped`, or `failed`) in `pstack.worker` entries.
 - The todo widget shows the route, the step count, active workers, the wake loop state, and the verification state.
-- Starting the Pause safely playbook during an active run pauses that run. The run keeps its tasks, its wake loop stops, its workers are cancelled, and a resume note is saved. The run is no longer replaced by a new task list.
+- Starting Pause safely keeps the current run and tasks, stops the wake loop, cancels workers, and saves a resume note.
 - `pstack_plan` accepts only the 22 playbook ids as `route`. Its prompt guideline tells the model to update each task as soon as the task is done.
 
 FIXED:
 
-- Record `pstack.worker` entries for foreground delegations as well as background batches, and point todo-widget overflow text to `pstack_plan show` instead of the removed `/pstack-status` command.
+- The todo widget's overflow text points to `pstack_plan show` instead of the removed `/pstack-status` command.
 - A wake that comes due during a turn that cannot continue now fires when Pi settles. Before, it waited one more full interval.
 - A background batch with a stopped worker still wakes the parent when the other workers finish.
 - Arena blinding no longer corrupts a transcript when the candidate's model id has no provider prefix.
 - Poteto-agent kickoffs include the path of the poteto-mode skill, so the skill's relative links resolve.
-- Development installs override `cross-spawn` 7.0.x with 7.1.2 to fix GHSA-ghv9-86vm-4v8m, so `npm audit` passes again. Pi 1.7.0 still bundles cross-spawn 7.0.6.
+- Development installs override `cross-spawn` 7.0.x with 7.1.2 to fix GHSA-ghv9-86vm-4v8m. Pi 1.7.0 still bundles cross-spawn 7.0.6.
 - Arena no longer marks a judge `INCONCLUSIVE` when the judge read the blinded transcripts through relative paths. The read audit resolves each path the way the Pi `read` tool does.
 - `pstack_plan finish` reports whether tasks are still open or evidence is missing. The `evidence` parameter says that `finish` needs it.
 - `pstack_watch_pr` documents that `stackPrs` works only with `mode: "queued-stack"`.
@@ -56,6 +56,10 @@ FIXED:
 - Remote worker recovery no longer conflates remote read-only workers with local writer leases.
 - `pstack_watch_pr` handles macOS zombie process-group signals cleanly and skips `SIGKILL` after a clean exit.
 - `pstack_plan start` checks for concurrent plan changes before committing after operator confirmation.
+- Torn checkpoints preserve holds, and paused checklists stay visible. Replacing a plan stops its wake. Unlimited hourly wakes require an approved Autopilot-full run. RPC locks use the canonical session path.
+- Shipping marks only a confirmed landing for the active run verified. Watches update verification only for their starting run. Lookups never update it. Background watches require TUI or RPC. Retrieve a result using `pstack_watch_pr` with `action: "list"` and the watch `id`.
+- The GitHub watcher uses the installed Commander dependency. Remote workers respect output backpressure. Lean replay requires the recorded source path and qualified theorem.
+- Worker claims and receipts match a single attempt. Failed admission releases the queue. Cancelled or timed-out SDK startup keeps its claim until disposal. Exit older Pi hosts before upgrading. Use a fresh worker if an SDK host exits without a release receipt.
 
 ## 0.5.3 (2026-11-29)
 

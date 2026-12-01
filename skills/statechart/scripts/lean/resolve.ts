@@ -137,6 +137,7 @@ async function fromMise(input: Wanted): Promise<Toolchain | undefined> {
   return { lean, lake, env }
 }
 
+/** Find a Lean toolchain at the supported version: `LEAN_SYSROOT`, then `PATH`, then a checksum-pinned mise install. */
 export async function resolveToolchain(input: {
   pkgDir: string
   pinnedVersion: string | undefined

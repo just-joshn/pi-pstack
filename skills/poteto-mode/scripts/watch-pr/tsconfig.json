@@ -5,6 +5,6 @@
     "moduleResolution": "Bundler",
     "types": ["bun-types"]
   },
-  "include": ["*.ts", "../bootstrap.ts", "../../../../test/unit/watch-pr-bundled/types.compile.ts"],
+  "include": ["*.ts", "../../../../test/unit/watch-pr-bundled/types.compile.ts"],
   "exclude": ["../node_modules"]
 }

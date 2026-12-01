@@ -41,8 +41,8 @@ describe('lean CLI', () => {
   })
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  const run = (args: string[], replay: string) =>
-    spawnSync(process.execPath, [ENTRY, ...args], {
+  const run = ([file, ...args]: [string, ...string[]], replay: string) =>
+    spawnSync(process.execPath, [ENTRY, path.join(CORPUS, replay, file), ...args], {
       cwd: dir,
       encoding: 'utf8',
       timeout: 30_000,

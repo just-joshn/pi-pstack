@@ -73,6 +73,7 @@ const collect = (child: ChildProcess, signal: AbortSignal | undefined) =>
     child.on('close', finish)
   })
 
+/** Run one child to completion, never rejecting. An aborted signal kills it with SIGKILL. */
 export function runChild(input: RunChildInput): Promise<SpawnResult> {
   if (input.signal?.aborted) return Promise.resolve(failed(new Error('aborted'), 'SIGTERM'))
   try {

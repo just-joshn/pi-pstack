@@ -75,6 +75,7 @@ const nodeLines = (input: { lemma: Lemma; customLabel: string | undefined; short
   return lemma.decl.doc ? [summarizeDoc(lemma.decl.doc, LINE_WIDTH), name] : [name]
 }
 
+/** The one trust class a node shows, with the kinds of doubt below it when it only depends on a gap. */
 const trustClass = (input: { own: readonly Doubt[]; below: readonly Doubt[]; isTarget: boolean }) => {
   const { own, below, isTarget } = input
   for (const kind of ['error', 'sorry', 'native', 'axiom'] as const) {

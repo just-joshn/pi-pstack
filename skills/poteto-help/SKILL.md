@@ -10,7 +10,7 @@ Answer the user's question about pstack, hand them a prompt they can send, and l
 
 A message that asks for work, such as "use pstack to fix this bug", is not a help question. Read [`poteto-mode`](../poteto-mode/SKILL.md), do the work under it, and mention once that `/poteto-mode --on` keeps it on.
 
-This file maps questions to the skills and guide pages that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map. The links here point into the installed package, which the user may not be able to open, so give the user the file's public copy: `https://github.com/just-joshn/pi-pstack/blob/main/src/` followed by its path.
+Read the linked skill or guide page before answering. Follow that file if it disagrees with this map. Link to the public copy at `https://github.com/just-joshn/pi-pstack/blob/main/` followed by the path from the package root.
 
 ## Find out what they need
 

@@ -54,12 +54,14 @@
     "test:package": "node scripts/smoke-package.ts",
     "verify": "npm run check && npm run test:coverage && npm run audit && npm run pack:check && npm run test:package"
   },
+  "dependencies": {
+    "commander": "15.1.0"
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
-    "commander": "15.1.0",
     "typebox": "1.4.7",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
