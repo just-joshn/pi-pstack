@@ -9,8 +9,8 @@ import { isKeyRelease, matchesKey } from '@earendil-works/pi-tui'
 import { arenaJudgment } from './arena.ts'
 import { activeWorkerBatches, type BackgroundWorkers, workerBatchEntry } from './background.ts'
 import { gitIn } from './git.ts'
-import { authorizeProjectMcp, writeMcpGrant } from '../jobs/mcp-authorize.ts'
-import { type AuthorizedRemote, authorizeRemote, runRemoteWorker } from '../jobs/remote-transport.ts'
+import { authorizeProjectMcp, writeMcpGrant } from './mcp-authorize.ts'
+import { type AuthorizedRemote, authorizeRemote, runRemoteWorker } from './remote-transport.ts'
 import { type DelegateParams, parameters, type Thinking, thinkingLevels } from '../lib/delegate-parameters.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import { isServerName, type McpGrant } from '../lib/mcp-access.ts'
@@ -186,17 +186,44 @@ interface WorkerRecord {
   remote?: { target: string; repo: string; sha: string }
 }
 const isThinking = (value: unknown): value is Thinking => thinkingLevels.some((level) => level === value)
+const isOptionalString = (value: unknown) => value === undefined || typeof value === 'string'
+const isOptionalNullableString = (value: unknown) => value === undefined || value === null || typeof value === 'string'
+const isOptionalBoolean = (value: unknown) => value === undefined || typeof value === 'boolean'
+const isRemoteRef = (value: unknown): value is { target: string; repo: string; sha: string } =>
+  isRecord(value) && typeof value.target === 'string' && typeof value.repo === 'string' && typeof value.sha === 'string'
 const isWorkerRecord = (value: unknown): value is WorkerRecord =>
   isRecord(value) &&
   ['id', 'sessionDir', 'cwd', 'model'].every((key) => typeof value[key] === 'string') &&
   typeof value.readOnly === 'boolean' &&
-  (value.base === undefined || value.base === null || typeof value.base === 'string') &&
-  (value.detached === undefined || typeof value.detached === 'boolean') &&
+  isOptionalString(value.role) &&
+  isOptionalNullableString(value.base) &&
+  isOptionalNullableString(value.branch) &&
+  isOptionalBoolean(value.detached) &&
+  isOptionalBoolean(value.shell) &&
+  isOptionalString(value.extension) &&
+  (value.runtime === undefined || value.runtime === 'rpc' || value.runtime === 'sdk') &&
+  (value.remote === undefined || isRemoteRef(value.remote)) &&
   (value.mcpServers === undefined || (Array.isArray(value.mcpServers) && value.mcpServers.every(isServerName))) &&
   isThinking(value.thinking)
 
-function supportedThinking(ctx: ExtensionContext, model: string, requested: Thinking): Thinking {
-  const resolved = modelsInScope(ctx).find((candidate) => modelName(candidate) === model)
+function scopedModelLookup(ctx: ExtensionContext) {
+  const byId = new Map(modelsInScope(ctx).map((candidate) => [modelName(candidate), candidate]))
+  return (id: string) => byId.get(id)
+}
+
+function holdWorkerPaths<T>(
+  active: BusyPaths,
+  sessionDir: string,
+  cwd: string,
+  lockCwd: boolean,
+  work: () => Promise<T>
+) {
+  const run = () => active.hold(sessionDir, work)
+  return lockCwd ? active.hold(cwd, run) : run()
+}
+
+function supportedThinking(lookup: (id: string) => SdkModel | undefined, model: string, requested: Thinking): Thinking {
+  const resolved = lookup(model)
   if (!resolved) fail(`Worker model ${model} is no longer available`)
   const allowed = getSupportedThinkingLevels(resolved)
   const level = thinkingLevels.findLast(
@@ -248,7 +275,7 @@ function launchLocalWorker(
     prompt: run.prompt
   })
   return runWorkerProcess({
-    bin: piBin,
+    bin: piBin(),
     args,
     cwd: worker.cwd,
     lease: { dir: dirname(worker.sessionDir), id: worker.id },
@@ -327,7 +354,7 @@ async function launchWorker(
     readOnly: request.readOnly,
     shell: request.shell,
     thinking: supportedThinking(
-      ctx,
+      options.sdkModel ?? scopedModelLookup(ctx),
       request.model,
       request.thinking ?? effort(request.modelRole, options.budget, request.model)
     ),
@@ -350,23 +377,19 @@ async function launchWorker(
   })
 }
 
+const resumeAllowed = new Set<string>(['mode', 'tasks', 'thinking', 'resume', 'model', 'background'])
 const launchOptions = [
   'readOnly',
   'mcpServers',
-  'role',
-  'modelRole',
-  'models',
-  'base',
-  'remote',
-  'rubric',
-  'concurrency',
-  'runtime'
-] as const
+  ...Object.keys(parameters.properties).filter(
+    (key) => !resumeAllowed.has(key) && key !== 'readOnly' && key !== 'mcpServers'
+  )
+]
 function assertResumable(p: DelegateParams) {
   if (p.mode !== 'single' || p.tasks.length !== 1 || p.model)
     fail('Resume takes mode single, one follow-up task, and no model')
   if (p.background) fail('Resume runs in the foreground; omit background')
-  if (launchOptions.some((option) => p[option] !== undefined))
+  if (Object.entries(p).some(([key, value]) => value !== undefined && !resumeAllowed.has(key)))
     fail(`Resume continues the worker as it was; omit ${launchOptions.join(', ')}`)
 }
 
@@ -385,10 +408,13 @@ async function loadResumableWorker(
   if (worker.remote) fail(`Worker ${worker.id} ran remotely and cannot be resumed; start a new remote worker`)
   const sessions = (await readdir(sessionDir, { recursive: true })).filter((f) => f.endsWith('.jsonl'))
   if (!sessions.length) fail(`Worker ${worker.id} has no session to resume; start a new worker`)
+  if (worker.runtime === 'sdk' && sessions.length !== 1)
+    fail(`SDK worker ${worker.id} has ${sessions.length} transcripts in ${sessionDir}; start a new worker`)
   if (workers.background.state(worker.id) || workers.active.has(worker.sessionDir))
     fail(`Worker ${worker.id} is still running; resume it after it exits`)
   await workers.background.writerSettled(worker.id, sessionDir, signal)
-  return { worker, sessionDir }
+  const [only] = sessions
+  return { worker, sessionDir, resumeFile: sessions.length === 1 && only ? join(sessionDir, only) : undefined }
 }
 
 async function resumeWorker(
@@ -398,8 +424,7 @@ async function resumeWorker(
   p: DelegateParams & { resume: string },
   options: Pick<RunnerOptions, 'signal' | 'log'>
 ) {
-  const { worker, sessionDir } = await loadResumableWorker(ctx, workers, p, options.signal)
-  // The earlier approval covered the earlier process; resuming asks again about the entries as they are now.
+  const { worker, sessionDir, resumeFile } = await loadResumableWorker(ctx, workers, p, options.signal)
   const mcp = worker.mcpServers?.length
     ? await authorizeProjectMcp(pi, ctx, worker.mcpServers, options.signal)
     : undefined
@@ -415,20 +440,18 @@ async function resumeWorker(
     sessionDir
   }
   pi.appendEntry(workerBatchEntry, { dir: batchDir, workers: [{ ...resumed, status: 'resumed' }] })
-  const sdkModel = (id: string) => modelsInScope(ctx).find((candidate) => modelName(candidate) === id)
-  const resumeFile = await singleTranscript(sessionDir)
-  const run = (stop: AbortSignal) =>
-    workers.active.hold(sessionDir, async () =>
+  const sdkModel = scopedModelLookup(ctx)
+  const lockCwd = !worker.readOnly || Boolean(worker.detached)
+  const outcome = await trackedRun(workers.background, batchDir, worker, { ...options, fields: { report } }, (stop) =>
+    holdWorkerPaths(workers.active, sessionDir, worker.cwd, lockCwd, async () =>
       execWorker({ ...options, signal: stop, sdkModel }, worker, {
-        thinking: supportedThinking(ctx, worker.model, p.thinking ?? worker.thinking),
+        thinking: supportedThinking(sdkModel, worker.model, p.thinking ?? worker.thinking),
         prompt: p.tasks.join('\n'),
         report,
         ...(resumeFile && { resumeFile }),
         mcpGrant: mcp && (await writeMcpGrant(sessionDir, mcp))
       })
     )
-  const outcome = await trackedRun(workers.background, batchDir, worker, { ...options, fields: { report } }, (stop) =>
-    worker.readOnly && !worker.detached ? run(stop) : workers.active.hold(worker.cwd, () => run(stop))
   )
   if (outcome.status === 'rejected') {
     pi.appendEntry(workerBatchEntry, {
@@ -457,15 +480,12 @@ function createRunner(pi: ExtensionAPI, ctx: ExtensionContext, active: BusyPaths
     const checkout = detached
       ? await createWorktree(gitIn(pi, ctx.cwd, options.signal), ctx, id, base)
       : { path: options.remote ? join(options.dir, id) : ctx.cwd, base: options.remote?.sha ?? null }
-    const work = async () => ({
+    return holdWorkerPaths(active, join(options.dir, id), checkout.path, detached, async () => ({
       id,
       model: request.model,
       ...checkout,
-      ...(await active.hold(join(options.dir, id), () =>
-        launchWorker(ctx, request, options, id, { ...checkout, detached })
-      ))
-    })
-    return detached ? active.hold(checkout.path, work) : work()
+      ...(await launchWorker(ctx, request, options, id, { ...checkout, detached }))
+    }))
   }
 }
 
@@ -550,7 +570,7 @@ async function prepareBatch(
     base,
     remote,
     runtime: p.runtime,
-    sdkModel: (id) => modelsInScope(ctx).find((candidate) => modelName(candidate) === id),
+    sdkModel: scopedModelLookup(ctx),
     detachReadOnly: p.base !== undefined,
     workerRubric: p.mode === 'arena' ? undefined : p.rubric,
     log
@@ -572,22 +592,24 @@ interface WorkerHandle {
   sessionDir: string
 }
 
+type WorkerOutput = Awaited<ReturnType<ReturnType<typeof createRunner>>>
+
 function settledWorkerEntries(
   handles: readonly WorkerHandle[],
-  outcomes: readonly PoolResult<unknown>[],
+  outcomes: readonly PoolResult<WorkerOutput>[],
   wasStopped?: (id: string) => boolean
 ) {
   return handles.map((handle, i) => {
     const outcome = outcomes[i]
-    if (outcome?.status === 'fulfilled' && isRecord(outcome.value)) {
+    if (outcome?.status === 'fulfilled') {
       const value = outcome.value
       return {
         ...handle,
-        ...(typeof value.path === 'string' && { cwd: value.path }),
+        cwd: value.path,
         branch: null,
         status: 'done',
-        ...(typeof value.report === 'string' && { report: value.report }),
-        ...(typeof value.transcript === 'string' || value.transcript === null ? { transcript: value.transcript } : {})
+        report: value.report,
+        transcript: value.transcript
       }
     }
     const status = wasStopped?.(handle.id) ? 'stopped' : 'failed'
@@ -715,9 +737,7 @@ export function registerDelegation(pi: ExtensionAPI, active: BusyPaths, backgrou
         stopOnCtrlC?.()
       }
     },
-    renderCall(args, theme: RenderTheme) {
-      return renderWorkerCall(args, theme)
-    },
+    renderCall: renderWorkerCall,
     renderResult(result, options, theme: RenderTheme, context) {
       const [first] = result.content
       const fallback = first?.type === 'text' ? first.text : ''

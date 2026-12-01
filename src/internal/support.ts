@@ -1,28 +1,26 @@
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, rename, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { StringEnum } from '@earendil-works/pi-ai'
 import {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_LINES,
   type ExtensionAPI,
   type ExtensionContext,
+  getAgentDir,
   truncateHead
 } from '@earendil-works/pi-coding-agent'
-import { Type } from 'typebox'
 
-import { isRecord } from '../lib/validation.ts'
+import { isRecord, stringEnum } from '../lib/validation.ts'
 
-export const agentDir = () => process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent')
-export const piBin = process.env.PSTACK_PI_BIN ?? 'pi'
+export { stringEnum }
+export const agentDir = () => getAgentDir()
+export const piBin = () => process.env.PSTACK_PI_BIN ?? 'pi'
 export const artifacts = (ctx: ExtensionContext) =>
   join(agentDir(), 'pstack', 'sessions', ctx.sessionManager.getSessionId())
 export const text = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value, null, 2))
 const TRUNCATION_NOTICE = '\n[Output truncated. Request a narrower result or read the listed artifacts.]'
-/** Owner-only permission for persisted pstack artifacts. */
 const PRIVATE_FILE_MODE = 0o600
 
 export function result(value: unknown) {
@@ -36,7 +34,6 @@ export function result(value: unknown) {
     : output
   return { content: [{ type: 'text' as const, text: bounded }], details: undefined }
 }
-export const stringEnum = <const T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(StringEnum(values))
 export function fail(message: string): never {
   throw new Error(message)
 }

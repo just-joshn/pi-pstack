@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { checkpoints, initialState, rootWake, startPlan } from '../../src/lib/state.ts'
-import { rootSupervisor } from '../../src/lib/supervision.ts'
+import { rootSupervisor } from '../../src/internal/supervision.ts'
 import { host, readResult } from './host.ts'
 
 const EXPIRED = 0

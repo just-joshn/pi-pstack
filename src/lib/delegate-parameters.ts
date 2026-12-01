@@ -1,13 +1,14 @@
 import { type Static, Type } from 'typebox'
 
-import { stringEnum } from '../internal/support.ts'
+import { stringEnum } from './validation.ts'
 
 const modes = ['single', 'swarm', 'arena', 'interrogate'] as const
+export const MAX_DELEGATE_ITEMS = 8
 export const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
 export type Thinking = (typeof thinkingLevels)[number]
 export const parameters = Type.Object({
   mode: stringEnum(modes),
-  tasks: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 8 }),
+  tasks: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: MAX_DELEGATE_ITEMS }),
   role: Type.Optional(Type.String()),
   modelRole: Type.Optional(Type.String()),
   model: Type.Optional(
@@ -19,7 +20,7 @@ export const parameters = Type.Object({
   models: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
       minItems: 1,
-      maxItems: 8,
+      maxItems: MAX_DELEGATE_ITEMS,
       description:
         'Exact provider/model IDs or aliases: one per seat for arena and interrogate, in place of the configured panel, or one per task for swarm, such as a model race.'
     })
@@ -48,7 +49,7 @@ export const parameters = Type.Object({
   mcpServers: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
       minItems: 1,
-      maxItems: 8,
+      maxItems: MAX_DELEGATE_ITEMS,
       uniqueItems: true,
       description:
         "Names of servers in this project's .pi/mcp.json to give write workers (readOnly false). Worker checkouts are untrusted, so the operator approves each exact entry first; refused without an interactive UI, for read-only workers and in Benny runs."
@@ -56,7 +57,7 @@ export const parameters = Type.Object({
   ),
   rubric: Type.Optional(Type.String()),
   base: Type.Optional(Type.String()),
-  concurrency: Type.Optional(Type.Integer({ minimum: 1, maximum: 8 })),
+  concurrency: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_DELEGATE_ITEMS })),
   runtime: Type.Optional(stringEnum(['rpc', 'sdk']))
 })
 export type DelegateParams = Static<typeof parameters>

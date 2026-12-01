@@ -1,16 +1,20 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import type { AuthorizedRemote } from '../jobs/remote-transport.ts'
+import type { AuthorizedRemote } from './remote-transport.ts'
 import type { Thinking } from '../lib/delegate-parameters.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import { mcpExtensions, mcpGrantArgs, mcpTools } from '../lib/mcp-access.ts'
 import { packageRoot, potetoFileContext } from '../lib/resources.ts'
-import { workerIsolation } from '../models.ts'
+import { workerBaseIsolation, workerIsolation } from '../models.ts'
 import type { ParentDiff } from './parent-diff.ts'
 
-const readTools = 'read,grep,find,ls'
+const READ_ONLY_TOOLS = ['read', 'grep', 'find', 'ls'] as const
 const OMITTED_PATHS_SHOWN = 50
+
+export const workerReadOnlyTools = (shell?: boolean) => (shell ? [...READ_ONLY_TOOLS, 'bash'] : [...READ_ONLY_TOOLS])
+
+export const workerMcpEnabled = (readOnly: boolean) => !readOnly && !isBennyRun()
 
 export function workerArgs(options: {
   model: string
@@ -24,13 +28,13 @@ export function workerArgs(options: {
   prompt: string
 }) {
   const benny = isBennyRun()
-  const mcp = !options.readOnly && !benny
+  const mcp = workerMcpEnabled(options.readOnly)
   return [
     '--mode',
     'json',
     ...(mcp
       ? [
-          ...workerIsolation.filter((f) => f !== '--no-mcp'),
+          ...workerBaseIsolation,
           ...mcpExtensions.flatMap((extension) => ['-e', extension]),
           ...(options.mcpGrant ? mcpGrantArgs(options.mcpGrant) : [])
         ]
@@ -38,8 +42,8 @@ export function workerArgs(options: {
     ...(options.extension && !benny ? ['-e', options.extension] : []),
     '--tools',
     options.readOnly
-      ? `${readTools}${options.shell ? ',bash' : ''}`
-      : [readTools, 'bash,edit,write', ...(mcp ? mcpTools : [])].join(','),
+      ? workerReadOnlyTools(options.shell).join(',')
+      : [...READ_ONLY_TOOLS, 'bash', 'edit', 'write', ...(mcp ? mcpTools : [])].join(','),
     '--session-dir',
     options.sessionDir,
     '--session-id',
@@ -71,18 +75,18 @@ export async function workerPrompt(
 ) {
   const kickoffPath = join(packageRoot, 'skills', 'poteto-mode', 'worker.md')
   const routerPath = join(packageRoot, 'skills', 'poteto-mode', 'SKILL.md')
+  const [kickoff, contract, router] = await Promise.all([
+    readFile(kickoffPath, 'utf8'),
+    request.contract ? readFile(join(packageRoot, 'agents', request.contract), 'utf8') : Promise.resolve(undefined),
+    request.role === 'poteto-agent' ? readFile(routerPath, 'utf8') : Promise.resolve(undefined)
+  ])
   return [
     options.remote
       ? 'Read the worker.md text below before anything else.'
       : `Read ${kickoffPath} before anything else.`,
-    await readFile(kickoffPath, 'utf8'),
-    request.contract
-      ? (await readFile(join(packageRoot, 'agents', request.contract), 'utf8')).replace(/^---\n[\s\S]*?\n---\n/, '')
-      : 'Independent scoped worker.',
-    request.role === 'poteto-agent' &&
-      [!options.remote && potetoFileContext(routerPath), await readFile(routerPath, 'utf8')]
-        .filter(Boolean)
-        .join('\n\n'),
+    kickoff,
+    contract ? contract.replace(/^---\n[\s\S]*?\n---\n/, '') : 'Independent scoped worker.',
+    router !== undefined && [!options.remote && potetoFileContext(routerPath), router].filter(Boolean).join('\n\n'),
     options.remote &&
       `Remote worker: your checkout is ${options.remote.target.repo} at ${options.remote.sha}, read-only. Parent filesystem paths are not accessible here.`,
     `Assigned task: ${request.task}`,

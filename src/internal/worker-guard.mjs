@@ -5,15 +5,17 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { groupExists, isToken, processStart, publishReceipt, writeLeaseSync } from './worker-lease.mjs'
+import {
+  groupExists,
+  isObject,
+  isToken,
+  processStart,
+  publishReceipt,
+  signalGroup,
+  writeLeaseSync
+} from './worker-lease.mjs'
 
 /**
- * A per-worker guard that owns one Pi process group. The supervising Pi process holds an IPC channel to it; when that
- * channel closes, however the supervisor died, the guard cancels precisely the group it spawned, waits for the kernel
- * to report the group empty, and only then publishes a terminal receipt. It exits with the worker and runs no longer.
- *
- * Usage: node worker-guard.mjs --dir <batch dir> --id <worker id> --run <run id> -- <pi file> [pi args...]
- *
  * @typedef {import('./worker-lease.mjs').Outcome} Outcome
  * @typedef {import('./worker-lease.mjs').GuardIdentity} GuardIdentity
  * @typedef {{ code: number | null, signal: string | null }} Exit
@@ -45,13 +47,6 @@ const CLAIM_MODE = 0o600
 const usage = 'Usage: node worker-guard.mjs --dir <dir> --id <id> --run <run> -- <file> [args...]'
 const stopSignals = /** @type {const} */ (['SIGTERM', 'SIGINT', 'SIGHUP'])
 
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
-
-/** The supervisor's end of the lifetime pipe is the Node IPC channel this process was started with. */
 export function processChannel() {
   /** @type {Channel} */
   const channel = {
@@ -71,7 +66,6 @@ export function processChannel() {
 }
 
 class Guard {
-  /** Aborted with the reason the worker is being stopped; the guard itself never aborts it. */
   stopped = new AbortController()
   /** @type {number | undefined} */
   pgid = undefined
@@ -81,10 +75,8 @@ class Guard {
   escalation = undefined
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   deadline = undefined
-  /** Aborted when SIGKILL was sent and the worker had still not gone after the wait this guard allows. */
   unkillable = new AbortController()
   terminated = false
-  /** Aborted once the worker is settled, so closing the channel ourselves cannot start another cancellation. */
   settled = new AbortController()
 
   /** @param {GuardOptions} options */
@@ -98,7 +90,6 @@ class Guard {
     return this.stopped.signal.reason === 'supervisor-lost' ? 'supervisor-lost' : 'cancelled'
   }
 
-  /** Asks the group to stop with SIGTERM and escalates to SIGKILL after the grace period. */
   stop(/** @type {'cancelled' | 'supervisor-lost'} */ reason) {
     if (this.settled.signal.aborted) return
     if (!this.stopped.signal.aborted) this.stopped.abort(reason)
@@ -122,14 +113,8 @@ class Guard {
   /** @param {NodeJS.Signals} name Sent only to the group this guard spawned. */
   signal(name) {
     if (this.pgid === undefined) return
-    try {
-      process.kill(-this.pgid, name)
-    } catch (error) {
-      // macOS answers EPERM, not ESRCH, for a group whose only members are zombies waiting to be reaped.
-      if (isObject(error) && (error.code === 'ESRCH' || error.code === 'EPERM')) return
-      // Any other failure leaves the group populated, which the wait for emptiness then reports as stuck.
-      process.stderr.write(`worker guard could not signal its group: ${String(error)}\n`)
-    }
+    const error = signalGroup(this.pgid, name)
+    if (error !== undefined) process.stderr.write(`worker guard could not signal its group: ${String(error)}\n`)
   }
 
   /** @param {unknown} message */
@@ -140,8 +125,6 @@ class Guard {
   }
 
   /**
-   * Polls only once the leader has exited, to find stragglers; while the leader runs, nothing is polled.
-   *
    * @param {number} pgid
    * @returns {Promise<boolean>} whether the group is empty; false only when SIGKILL did not clear it in time
    */

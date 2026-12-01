@@ -73,8 +73,9 @@ async function runPlanAction(
       const next = startPlan(route, goal)
       const approved = await approveRun(ctx, route, goal)
       const playbook = await readPlaybook(route)
-      session.commit(ctx, { plan: next })
+      if (session.state().plan !== plan) fail('The active plan changed before confirmation')
       if (approved) pi.appendEntry('pstack.authorization', { action: 'start-run', route, runId: next.runId, goal })
+      session.commit(ctx, { plan: next })
       return { state: summary(session.state()), ...playbook }
     }
     case 'custom':

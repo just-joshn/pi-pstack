@@ -4,8 +4,8 @@ import { createServer } from 'node:net'
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 
-import { exhaustedWake, type Plan, ROOT_WAKE_SECONDS, type State } from './state.ts'
-import { isRecord } from './validation.ts'
+import { exhaustedWake, isRootWake, type Plan, type State } from '../lib/state.ts'
+import { isRecord } from '../lib/validation.ts'
 
 const LOCK_PORT_BASE = 49_152
 const LOCK_PORT_SPAN = 16_384
@@ -47,7 +47,7 @@ export function rootSupervisor() {
       ctx.mode === 'rpc' && owned !== undefined && plan?.phase === 'active' && plan.runId === owned.runId,
     async restore(ctx: ExtensionContext, { plan, wake }: State) {
       const root = requestedRoot(ctx, plan)
-      if (!root || !wake?.running || wake.seconds !== ROOT_WAKE_SECONDS || exhaustedWake(wake)) return undefined
+      if (!root || !wake?.running || !isRootWake(wake, plan?.route) || exhaustedWake(wake)) return undefined
       const pending = epoch
       try {
         const release = await claimRoot(root.path)

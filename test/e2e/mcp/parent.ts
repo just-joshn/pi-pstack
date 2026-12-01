@@ -2,26 +2,24 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
+import { isRecord } from '../../../src/lib/validation.ts'
 import { scriptedModel, type workspace } from './harness.ts'
 import { piCli } from './pinned-pi.ts'
 
 const pstack = fileURLToPath(new URL('../../../extensions/pstack.ts', import.meta.url))
 const PARENT_TIMEOUT_MS = 90_000
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+const STDERR_LIMIT = 4096
+const LINE_PREVIEW_LIMIT = 200
 
 interface Parent {
-  /** Pi's project trust for the parent, as `--approve` or `--no-approve` decides it. */
   trusted: boolean
-  /** `rpc` can show the approval dialog; `json` cannot. */
   mode: 'rpc' | 'json'
-  /** What the operator answers when the dialog appears. */
   approve: boolean
   request: object
   tool?: string
   sessionDir?: string
 }
 
-/** Runs a real Pi 1.7.0 parent with the real pstack extension, and reports its approval dialogs and the delegate result. */
 export async function runParent(
   ws: Awaited<ReturnType<typeof workspace>>,
   { trusted, mode, approve, request, tool = 'pstack_delegate', sessionDir }: Parent
@@ -33,15 +31,28 @@ export async function runParent(
     ...(sessionDir ? ['--session-dir', sessionDir] : ['--no-session']),
     ...(mode === 'json' ? ['--', prompt] : [])
   ]
-  const child = spawn(process.execPath, args, { cwd: ws.project, stdio: ['pipe', 'pipe', 'ignore'] })
-  // Without a prompt on stdin, print and JSON modes would wait for more input.
+  const child = spawn(process.execPath, args, { cwd: ws.project, stdio: ['pipe', 'pipe', 'pipe'] })
   if (mode === 'json') child.stdin.end()
+  let stderr = ''
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString('utf8')).slice(-STDERR_LIMIT)
+  })
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   const prompts: string[] = []
   const delegate = Promise.withResolvers<{ isError: boolean; text: string }>()
   const deadline = setTimeout(() => child.kill(), PARENT_TIMEOUT_MS)
   createInterface({ input: child.stdout }).on('line', (line) => {
-    const event: unknown = JSON.parse(line)
+    let event: unknown
+    try {
+      event = JSON.parse(line)
+    } catch {
+      delegate.reject(
+        new Error(
+          `Non-JSON parent stdout line: ${line.slice(0, LINE_PREVIEW_LIMIT)}${stderr ? `\nstderr: ${stderr}` : ''}`
+        )
+      )
+      return
+    }
     if (!isRecord(event)) return
     if (event.type === 'extension_ui_request' && event.method === 'confirm') {
       prompts.push(String(event.message))
@@ -50,7 +61,9 @@ export async function runParent(
       delegate.resolve({ isError: event.isError === true, text: JSON.stringify(event.result) })
     }
   })
-  void exited.then(() => delegate.reject(new Error(`The parent Pi exited before ${tool} finished`)))
+  void exited.then(() =>
+    delegate.reject(new Error(`The parent Pi exited before ${tool} finished${stderr ? `\nstderr: ${stderr}` : ''}`))
+  )
   if (mode === 'rpc') child.stdin.write(`${JSON.stringify({ type: 'prompt', message: prompt })}\n`)
   try {
     return { ...(await delegate.promise), prompts }

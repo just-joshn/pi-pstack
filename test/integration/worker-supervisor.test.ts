@@ -31,7 +31,6 @@ const final = event({
 const settled = event({ type: 'agent_settled', aborted: false })
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
-/** The guard process as the supervisor sees it: an IPC channel, two output pipes, and an exit. */
 class FakeGuard extends EventEmitter {
   pid = 5001
   connected = true
@@ -176,7 +175,6 @@ test('cancelling asks the guard to stop, escalates to kill, and finally reaps wh
   expect(guard.stdout.destroyed).toBe(true)
   expect(kill).not.toHaveBeenCalled()
 
-  // The guard does not answer in time, so the supervisor signals only the guard it spawned and the group it reported.
   await vi.advanceTimersByTimeAsync(termGraceMs)
   expect(guard.kills).toStrictEqual(['SIGKILL'])
   expect(kill).toHaveBeenCalledExactlyOnceWith(-pgid, 'SIGKILL')
@@ -304,4 +302,17 @@ test('a Benny worker’s guard inherits the filtered environment, so Pi never se
   const [, , options] = spawnMock.mock.calls[0] ?? []
   expect(options.env).toHaveProperty(['PSTACK_TEST_PROVIDER_TOKEN'], 'keep')
   expect(options.env).not.toHaveProperty('SLACK_SIGNING_SECRET')
+})
+
+test('a Benny worker still strips Slack and event secrets when options.env is passed', () => {
+  vi.stubEnv('PSTACK_BENNY_RUN', '1')
+  start({
+    env: Object.fromEntries([
+      ['SLACK_BOT_TOKEN', 'secret'],
+      ['PSTACK_EVENT_SECRET', 'secret'],
+      ['KEEP', 'ok']
+    ])
+  })
+  const [, , options] = spawnMock.mock.calls[0] ?? []
+  expect(options.env).toStrictEqual(Object.fromEntries([['KEEP', 'ok']]))
 })

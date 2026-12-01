@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { isRecord } from '../lib/validation.ts'
 import { fail, hasErrorCode } from './support.ts'
 import {
+  FIRST_SIGNALLABLE_GROUP,
   groupStatus,
   guardStatus,
   guardSupported,
@@ -15,7 +16,6 @@ import {
   receiptPath
 } from './worker-lease.mjs'
 
-/** Where one worker's run ended up, as proven by the operating system rather than by a timestamp. */
 export type WriterReport =
   | { settled: true; proof: 'receipt'; outcome: Receipt['outcome'] }
   | { settled: true; proof: 'group-gone'; lease: Lease }
@@ -23,7 +23,6 @@ export type WriterReport =
   | { settled: false; reason: UnsettledReason; detail: string }
 type UnsettledReason = 'guard-live' | 'orphaned' | 'unverified'
 
-/** What a listing or a startup notice shows: the proof or the reason, without the lease behind it. */
 export type WriterSummary =
   | {
       settled: true
@@ -43,12 +42,10 @@ export interface WriterTarget {
   dir: string
   id: string
   sessionDir: string
-  /** The `state` in the worker's saved status file, when one exists. */
   saved: string | undefined
+  remote?: boolean | undefined
 }
 
-/** Process group IDs 0 and 1 mean "mine" and "everything" to kill(2); a persisted value must never reach them. */
-const MIN_GROUP = 2
 const SETTLE_WAIT_MS = 5000
 const POLL_MS = 100
 const TERMINAL_STATES: ReadonlySet<string | undefined> = new Set(['done', 'failed', 'stopped'])
@@ -62,7 +59,6 @@ const advice: Record<UnsettledReason, string> = {
     'Start a fresh worker with the prior report, or confirm that no Pi process still uses its checkout; resuming now could race it.'
 }
 
-/** The parsed file, `undefined` when it is absent, or `null` when it is not valid JSON. */
 async function readState(path: string): Promise<unknown> {
   let text: string
   try {
@@ -81,7 +77,8 @@ async function readState(path: string): Promise<unknown> {
 const startToken = (value: unknown) => (typeof value === 'string' ? value : null)
 
 function parseGroup(value: unknown) {
-  if (!isRecord(value) || !Number.isInteger(value.pgid) || Number(value.pgid) < MIN_GROUP) return undefined
+  if (!isRecord(value) || !Number.isInteger(value.pgid) || Number(value.pgid) < FIRST_SIGNALLABLE_GROUP)
+    return undefined
   return { pgid: Number(value.pgid), start: startToken(value.start) }
 }
 
@@ -138,8 +135,14 @@ async function hasSession(sessionDir: string) {
   }
 }
 
-async function withoutLease({ sessionDir, saved }: WriterTarget): Promise<WriterReport> {
+async function withoutLease({ sessionDir, saved, remote }: WriterTarget): Promise<WriterReport> {
   if (TERMINAL_STATES.has(saved)) return { settled: true, proof: 'supervisor-status' }
+  if (remote)
+    return {
+      settled: false,
+      reason: 'unverified',
+      detail: 'The remote host has not reported worker shutdown.'
+    }
   if (!(await hasSession(sessionDir))) return { settled: true, proof: 'never-launched' }
   const detail = guardSupported()
     ? 'No process-guard record exists for this worker.'
@@ -162,11 +165,6 @@ async function withLease(dir: string, lease: Lease): Promise<WriterReport> {
     : { settled: false, reason: 'orphaned', detail: `Process group ${pgid} is still running and its guard is gone.` }
 }
 
-/**
- * Reads the proof for a worker's latest run without changing anything. A receipt is the guard's proof that the whole
- * group was empty. Without one, the lease's guard and group are checked against the kernel, comparing start times so a
- * reused process ID is not mistaken for the original.
- */
 export async function inspectWriter(target: WriterTarget): Promise<WriterReport> {
   if (!isToken(target.id))
     return { settled: false, reason: 'unverified', detail: 'The worker ID cannot name a process-guard record.' }
@@ -182,7 +180,6 @@ export function summarizeWriter(report: WriterReport): WriterSummary {
   return { settled: true, proof: report.proof }
 }
 
-/** Persists the group's absence as a receipt so later sessions need not probe again. */
 export function recordGroupGone(dir: string, lease: Lease) {
   const receipt: Receipt = {
     v: 1,
@@ -196,7 +193,6 @@ export function recordGroupGone(dir: string, lease: Lease) {
   return publishReceipt(dir, receipt)
 }
 
-/** Waits one polling interval, rejecting with the caller's own abort reason. */
 async function pause(signal: AbortSignal | undefined) {
   try {
     await delay(POLL_MS, undefined, { signal })
@@ -208,14 +204,9 @@ async function pause(signal: AbortSignal | undefined) {
 
 interface SettleOptions {
   signal?: AbortSignal | undefined
-  /** How long to wait for a guard that is still cancelling its worker; defaults to a few seconds. */
   waitMs?: number
 }
 
-/**
- * Settles a worker's writer before anything restarts it. A live guard is given a short, abortable time to finish
- * cancelling; a group that is gone without a receipt is recorded as recovered. Anything else stays unsettled.
- */
 export async function settleWriter(target: WriterTarget, options: SettleOptions = {}) {
   const deadline = Date.now() + (options.waitMs ?? SETTLE_WAIT_MS)
   let report = await inspectWriter(target)
@@ -227,7 +218,6 @@ export async function settleWriter(target: WriterTarget, options: SettleOptions 
   return report
 }
 
-/** Refuses to continue unless the previous run's writer is proven gone. */
 export async function assertWriterSettled(target: WriterTarget, options: SettleOptions = {}) {
   const report = await settleWriter(target, options)
   if (!report.settled)

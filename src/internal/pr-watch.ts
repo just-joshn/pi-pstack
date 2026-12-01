@@ -8,17 +8,11 @@ import { type Static, Type } from 'typebox'
 
 import { packageRoot } from '../lib/resources.ts'
 import { sanitizeTerminal } from '../lib/text.ts'
-import { errorMessage, isRecord, parseJson } from '../lib/validation.ts'
-import {
-  type OriginDone,
-  type OriginOutcome,
-  type OriginTarget,
-  originEnv,
-  originRepo,
-  runOriginWatch
-} from './origin.ts'
+import { errorMessage } from '../lib/validation.ts'
+import { type GithubDone, runGithubWatch } from './github-watch.ts'
+import { type OriginDone, type OriginTarget, originEnv, originRepo, runOriginWatch } from './origin.ts'
 import { artifacts, atomicWrite, fail, result, stringEnum } from './support.ts'
-import { type EvidenceLog, evidenceLog, type Protocol, redact, runWatcher, type WatcherExit } from './watch-process.ts'
+import { type EvidenceLog, evidenceLog, type WatcherExit } from './watch-process.ts'
 
 const BUNDLED_WATCHER = join(packageRoot, 'skills/poteto-mode/scripts/watch-pr/watch-pr')
 
@@ -35,44 +29,6 @@ const SUMMARY_LIMIT = 160
 const CONTINUATION_LIMIT = 800
 const PRIVATE_DIR_MODE = 0o700
 const ID_SUFFIX_LENGTH = 8
-
-/** Set on every watcher so `gh` never prompts, checks for updates or colors output. */
-const FORCED_ENV: readonly (readonly [string, string])[] = [
-  ['GH_PROMPT_DISABLED', '1'],
-  ['GH_NO_UPDATE_NOTIFIER', '1'],
-  ['NO_COLOR', '1']
-]
-const ENV_ALLOWLIST = [
-  'PATH',
-  'SystemRoot',
-  'TEMP',
-  'USERPROFILE',
-  'HOME',
-  'USER',
-  'LOGNAME',
-  'TMPDIR',
-  'LANG',
-  'LC_ALL',
-  'GH_TOKEN',
-  'GITHUB_TOKEN',
-  'GH_ENTERPRISE_TOKEN',
-  'GITHUB_ENTERPRISE_TOKEN',
-  'GH_HOST',
-  'GH_CONFIG_DIR',
-  'XDG_CONFIG_HOME',
-  'XDG_CACHE_HOME',
-  'XDG_DATA_HOME',
-  'HTTPS_PROXY',
-  'HTTP_PROXY',
-  'NO_PROXY',
-  'https_proxy',
-  'http_proxy',
-  'no_proxy',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'NODE_EXTRA_CA_CERTS',
-  'BUN_INSTALL'
-] as const
 
 export const watchPrParameters = Type.Object(
   {
@@ -106,7 +62,6 @@ type WatchParams = Static<typeof watchPrParameters>
 export interface WatchPrOptions {
   executable?: string
   executableArgs?: readonly string[]
-  /** The Origin CLI, and arguments placed before its subcommand. */
   originExecutable?: string
   originExecutableArgs?: readonly string[]
   deadlineGraceMs?: number
@@ -114,79 +69,7 @@ export interface WatchPrOptions {
 
 type Mode = 'single' | 'stack' | 'queued-stack'
 type Forge = 'github' | 'origin'
-type Verdict = { kind: string; sequence: number; raw: Record<string, unknown> } & (
-  | { terminal: false }
-  | { terminal: true; exitCode: number }
-)
-type TerminalVerdict = Extract<Verdict, { terminal: true }>
-type GithubDone = { status: 'verdict'; verdict: TerminalVerdict }
 type Done = GithubDone | OriginDone
-
-const VERDICT_KINDS = new Set([
-  'QUEUE',
-  'STATUS',
-  'WAITING',
-  'ADVANCE',
-  'RETRY',
-  'READY',
-  'COMPLETE',
-  'BLOCKER',
-  'TIMEOUT'
-])
-
-function parseVerdict(line: string): Verdict {
-  const raw = parseJson(line, 'watcher verdict')
-  if (
-    !isRecord(raw) ||
-    raw.schemaVersion !== 1 ||
-    typeof raw.kind !== 'string' ||
-    !VERDICT_KINDS.has(raw.kind) ||
-    !Number.isInteger(raw.sequence) ||
-    typeof raw.terminal !== 'boolean'
-  )
-    fail('Unexpected watcher verdict shape')
-  const common = { kind: raw.kind, sequence: Number(raw.sequence), raw }
-  if (!raw.terminal) return { ...common, terminal: false }
-  if (!Number.isInteger(raw.exitCode)) fail('Terminal verdict has no exit code')
-  return { ...common, terminal: true, exitCode: Number(raw.exitCode) }
-}
-
-const prNumber = (value: unknown) =>
-  isRecord(value) && typeof value.number === 'number' ? `#${value.number}` : undefined
-
-function summarize({ kind, raw }: Verdict) {
-  const detail = [
-    prNumber(raw.frontier),
-    isRecord(raw.blocker) && typeof raw.blocker.kind === 'string' ? raw.blocker.kind : undefined,
-    Array.isArray(raw.rows) ? `${raw.rows.length} PRs` : undefined,
-    Array.isArray(raw.queue) ? `${raw.queue.length} queued` : undefined,
-    typeof raw.remaining === 'number' ? `${raw.remaining} left` : undefined,
-    typeof raw.consecutiveFailures === 'number' ? `${raw.consecutiveFailures} query errors` : undefined
-  ].filter((part) => part !== undefined)
-  return sanitizeTerminal(detail.length ? `${kind} ${detail.join(', ')}` : kind, SUMMARY_LIMIT)
-}
-
-/** The bundled GitHub watcher prints one JSON verdict per line and ends with a terminal one. */
-function verdictProtocol(onVerdict: (verdict: Verdict, line: string) => void): Protocol<GithubDone> {
-  let terminal: TerminalVerdict | undefined
-  return {
-    line(line) {
-      if (!line.trim()) return
-      if (terminal) fail('Output after the terminal verdict')
-      const verdict = parseVerdict(line)
-      onVerdict(verdict, line)
-      if (verdict.terminal) terminal = verdict
-    },
-    end(code, signal, pending) {
-      if (pending.length) return { status: 'failed', reason: 'incomplete verdict line' }
-      if (!terminal)
-        return { status: 'failed', reason: `watcher exited (${signal ?? code}) without a terminal verdict` }
-      if (terminal.exitCode !== code)
-        return { status: 'failed', reason: `watcher exited ${code} after verdict ${terminal.exitCode}` }
-      return { status: 'verdict', verdict: terminal }
-    }
-  }
-}
 
 export interface WatchReport {
   id: string
@@ -194,7 +77,6 @@ export interface WatchReport {
   mode: Mode
   background: boolean
   startedAt: string
-  /** `verdict` is a GitHub watcher verdict. `completed` is an Origin command that ran to its end. */
   outcome: WatcherExit<Done>['status']
   summary: string
   evidence: string
@@ -206,7 +88,6 @@ export interface WatchReport {
   evidenceError?: string
   continuationError?: string
   verdict?: Record<string, unknown>
-  /** Origin status text, bounded. The evidence file holds the rest. */
   output?: string
   snapshotError?: string
 }
@@ -216,10 +97,33 @@ export interface WatchDetails {
   summary: string
 }
 
-type Plan = { mode: Mode; background: boolean; hardTimeoutMs: number; pr: number | undefined } & (
-  | { forge: 'github'; argv: string[] }
-  | { forge: 'origin'; target: OriginTarget; watching: boolean }
-)
+interface PlanBase {
+  forge: Forge
+  mode: Mode
+  background: boolean
+  hardTimeoutMs: number
+  pr: number | undefined
+  evidenceExt: 'ndjson' | 'log'
+}
+
+interface DriverResult {
+  exit: WatcherExit<Done>
+  summary?: string | undefined
+  extra?: Pick<WatchReport, 'exitCode' | 'verdict' | 'output' | 'snapshotError'> | undefined
+}
+
+interface DriverContext {
+  cwd: string
+  signal: AbortSignal
+  evidence: EvidenceLog
+  onProgress: (summary: string) => void
+  options: Required<WatchPrOptions>
+}
+
+interface PlannedWatch extends PlanBase {
+  run: (ctx: DriverContext) => Promise<DriverResult>
+  continuationNote: (report: WatchReport) => string
+}
 
 const ORIGIN_UNSUPPORTED = [
   'stackPrs',
@@ -229,33 +133,54 @@ const ORIGIN_UNSUPPORTED = [
   'allowDraft'
 ] as const
 
-/** Origin has no stack watcher: its CLI polls one change on its own schedule, so only a single `pr` is accepted. */
-function originPlan(p: WatchParams): Plan {
+const isSuccessOutcome = (outcome: WatchReport['outcome']) => outcome === 'verdict' || outcome === 'completed'
+
+function planOrigin(p: WatchParams, timeoutSeconds: number): PlannedWatch {
   if (p.pr === undefined) fail('forge origin requires pr')
   const unsupported: string[] = ORIGIN_UNSUPPORTED.filter((name) => p[name] !== undefined)
   if (p.mode !== undefined && p.mode !== 'single') unsupported.push('mode')
   if (unsupported.length) fail(`forge origin does not support ${unsupported.join(', ')}`)
-  if (p.statusOnly && p.background) fail('statusOnly runs in the foreground')
-  const seconds = p.statusOnly ? STATUS_ONLY_TIMEOUT_SECONDS : (p.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS)
+  const target: OriginTarget = { pr: p.pr, repo: originRepo(p.owner, p.repo) }
+  const watching = p.statusOnly !== true
+  const hardTimeoutMs = timeoutSeconds * MILLISECONDS_PER_SECOND
   return {
     forge: 'origin',
     mode: 'single',
     background: p.background === true,
-    // The CLI has no deadline of its own, so the local cap is the deadline.
-    hardTimeoutMs: seconds * MILLISECONDS_PER_SECOND,
+    hardTimeoutMs,
     pr: p.pr,
-    target: { pr: p.pr, repo: originRepo(p.owner, p.repo) },
-    watching: p.statusOnly !== true
+    evidenceExt: 'log',
+    async run(ctx) {
+      const outcome = await runOriginWatch({
+        executable: ctx.options.originExecutable,
+        args: ctx.options.originExecutableArgs,
+        cwd: ctx.cwd,
+        env: originEnv(),
+        signal: ctx.signal,
+        hardTimeoutMs,
+        target,
+        watching,
+        evidence: ctx.evidence,
+        onProgress: ctx.onProgress
+      })
+      return {
+        exit: outcome.exit,
+        summary: outcome.summary,
+        extra: {
+          ...(outcome.exit.status === 'completed' && { exitCode: outcome.exit.exitCode }),
+          ...(outcome.output !== undefined && { output: outcome.output }),
+          ...(outcome.snapshotError !== undefined && { snapshotError: outcome.snapshotError })
+        }
+      }
+    },
+    continuationNote: (report) =>
+      `The Origin output for #${report.pr} is in ${report.evidence}. Read it, apply the babysit or shipping policy, and re-read live state with \`origin pr view ${report.pr} --checks\` before acting.`
   }
 }
 
-function plan(p: WatchParams, graceMs: number): Plan {
-  if (p.forge === 'origin') return originPlan(p)
+function planGithub(p: WatchParams, timeoutSeconds: number, graceMs: number): PlannedWatch {
   const mode = p.mode ?? 'single'
   if (p.stackPrs && mode !== 'queued-stack') fail('stackPrs requires mode queued-stack')
-  if (p.statusOnly && p.background) fail('statusOnly runs in the foreground')
-  const timeoutSeconds = p.statusOnly ? STATUS_ONLY_TIMEOUT_SECONDS : (p.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS)
-  // Each value is attached to its flag with `=`, so none can be read as another option.
   const argv = [
     ...(p.owner ? [`--owner=${p.owner}`] : []),
     ...(p.repo ? [`--repo=${p.repo}`] : []),
@@ -270,23 +195,39 @@ function plan(p: WatchParams, graceMs: number): Plan {
     ...(p.allowDraft ? ['--allow-draft'] : []),
     ...(p.statusOnly ? ['--status-only'] : [])
   ]
+  const hardTimeoutMs = timeoutSeconds * MILLISECONDS_PER_SECOND + graceMs
   return {
     forge: 'github',
-    argv,
     mode,
-    pr: p.pr,
     background: p.background === true,
-    hardTimeoutMs: timeoutSeconds * MILLISECONDS_PER_SECOND + graceMs
+    hardTimeoutMs,
+    pr: p.pr,
+    evidenceExt: 'ndjson',
+    async run(ctx) {
+      const exit = await runGithubWatch({
+        executable: ctx.options.executable,
+        args: ctx.options.executableArgs,
+        argv,
+        cwd: ctx.cwd,
+        signal: ctx.signal,
+        hardTimeoutMs,
+        evidence: ctx.evidence,
+        onProgress: ctx.onProgress
+      })
+      return {
+        exit,
+        extra: exit.status === 'verdict' ? { exitCode: exit.verdict.exitCode, verdict: exit.verdict.raw } : undefined
+      }
+    },
+    continuationNote: (report) =>
+      `Verdict lines and status are in ${report.evidence}. Read the terminal verdict there, apply the babysit or shipping policy to it, and re-read live PR state before acting.`
   }
 }
 
-function watcherEnv() {
-  const env: NodeJS.ProcessEnv = Object.fromEntries(FORCED_ENV)
-  for (const name of ENV_ALLOWLIST) {
-    const value = process.env[name]
-    if (value !== undefined) env[name] = value
-  }
-  return env
+function planWatch(p: WatchParams, graceMs: number): PlannedWatch {
+  if (p.statusOnly && p.background) fail('statusOnly runs in the foreground')
+  const timeoutSeconds = p.statusOnly ? STATUS_ONLY_TIMEOUT_SECONDS : (p.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS)
+  return p.forge === 'origin' ? planOrigin(p, timeoutSeconds) : planGithub(p, timeoutSeconds, graceMs)
 }
 
 type StatusUi = ExtensionContext['ui']
@@ -295,10 +236,7 @@ type OnProgress = (id: string, summary: string) => void
 class Watch {
   readonly id: string
   readonly number: number
-  readonly forge: Forge
-  readonly mode: Mode
-  readonly pr: number | undefined
-  readonly background: boolean
+  readonly plan: PlannedWatch
   readonly startedAt = new Date().toISOString()
   readonly controller = new AbortController()
   readonly settled = Promise.withResolvers<WatchReport>()
@@ -306,20 +244,12 @@ class Watch {
   onProgress: OnProgress | undefined
   last = 'starting'
 
-  constructor(
-    number: number,
-    { forge, mode, pr, background }: Plan,
-    ui: StatusUi | undefined,
-    onProgress: OnProgress | undefined
-  ) {
+  constructor(number: number, plan: PlannedWatch, ui: StatusUi | undefined, onProgress: OnProgress | undefined) {
     this.number = number
     this.id = `watch-${number}-${randomUUID().slice(0, ID_SUFFIX_LENGTH)}`
-    this.forge = forge
-    this.mode = mode
-    this.pr = pr
-    this.background = background
+    this.plan = plan
     this.ui = ui
-    this.onProgress = background ? undefined : onProgress
+    this.onProgress = plan.background ? undefined : onProgress
   }
 
   observe(summary: string) {
@@ -336,17 +266,13 @@ class Watch {
 }
 
 const headline = (report: WatchReport) =>
-  report.outcome === 'verdict' || report.outcome === 'completed'
+  isSuccessOutcome(report.outcome)
     ? report.summary
     : `${report.outcome}${report.reason ? `: ${sanitizeTerminal(report.reason, SUMMARY_LIMIT)}` : ''}`
 
-function continuation(report: WatchReport) {
+function continuation(report: WatchReport, note: string) {
   const exit = report.exitCode === undefined ? '' : ` (exit ${report.exitCode})`
-  const finished = `PR watch ${report.id} finished: ${headline(report)}${exit}.`
-  const content =
-    report.forge === 'origin'
-      ? `${finished} The Origin output for #${report.pr} is in ${report.evidence}. Read it, apply the babysit or shipping policy, and re-read live state with \`origin pr view ${report.pr} --checks\` before acting.`
-      : `${finished} Verdict lines and status are in ${report.evidence}. Read the terminal verdict there, apply the babysit or shipping policy to it, and re-read live PR state before acting.`
+  const content = `PR watch ${report.id} finished: ${headline(report)}${exit}. ${note}`
   return {
     customType: 'pstack-watch-pr',
     content: content.slice(0, CONTINUATION_LIMIT),
@@ -364,68 +290,38 @@ async function stopped(watch: Watch) {
   }
 }
 
-type Seen = Omit<OriginOutcome, 'exit'> & { exit: WatcherExit<Done> }
-
 class Watches {
   readonly pi: ExtensionAPI
-  readonly executable: string
-  readonly executableArgs: readonly string[]
-  readonly originExecutable: string
-  readonly originExecutableArgs: readonly string[]
-  readonly graceMs: number
+  readonly options: Required<WatchPrOptions>
   readonly active = new Map<string, Watch>()
-  closed: boolean = false
-  paused: boolean = false
+  admission: 'open' | 'paused' | 'closed' = 'open'
+  stopping: Promise<boolean> | undefined = undefined
   counter = 0
 
   constructor(pi: ExtensionAPI, options: WatchPrOptions) {
     this.pi = pi
-    this.executable = options.executable ?? BUNDLED_WATCHER
-    this.executableArgs = options.executableArgs ?? []
-    this.originExecutable = options.originExecutable ?? 'origin'
-    this.originExecutableArgs = options.originExecutableArgs ?? []
-    this.graceMs = options.deadlineGraceMs ?? DEADLINE_GRACE_MS
+    this.options = {
+      executable: options.executable ?? BUNDLED_WATCHER,
+      executableArgs: options.executableArgs ?? [],
+      originExecutable: options.originExecutable ?? 'origin',
+      originExecutableArgs: options.originExecutableArgs ?? [],
+      deadlineGraceMs: options.deadlineGraceMs ?? DEADLINE_GRACE_MS
+    }
   }
 
-  async watch(watch: Watch, ctx: ExtensionContext, watchPlan: Plan, log: EvidenceLog): Promise<Seen> {
-    const { hardTimeoutMs } = watchPlan
-    const signal = watch.controller.signal
-    if (watchPlan.forge === 'origin')
-      return runOriginWatch({
-        executable: this.originExecutable,
-        args: this.originExecutableArgs,
-        cwd: ctx.cwd,
-        env: originEnv(),
-        signal,
-        hardTimeoutMs,
-        target: watchPlan.target,
-        watching: watchPlan.watching,
-        evidence: log,
-        onProgress: (summary) => watch.observe(summary)
-      })
-    const exit = await runWatcher({
-      executable: this.executable,
-      argv: [...this.executableArgs, ...watchPlan.argv],
-      cwd: ctx.cwd,
-      env: watcherEnv(),
-      signal,
-      hardTimeoutMs,
-      redact,
-      protocol: verdictProtocol((verdict, line) => {
-        log.append(line, verdict.terminal)
-        watch.observe(summarize(verdict))
-      })
-    })
-    return { exit }
-  }
-
-  async observe(watch: Watch, ctx: ExtensionContext, watchPlan: Plan, files: EvidenceFiles) {
+  async observe(watch: Watch, ctx: ExtensionContext, files: EvidenceFiles) {
     const log = evidenceLog(files.evidence)
-    let seen: Seen
+    let seen: DriverResult
     try {
       await mkdir(files.dir, { recursive: true, mode: PRIVATE_DIR_MODE })
       await atomicWrite(files.status, JSON.stringify({ ...files.base, state: 'running' }))
-      seen = await this.watch(watch, ctx, watchPlan, log)
+      seen = await watch.plan.run({
+        cwd: ctx.cwd,
+        signal: watch.controller.signal,
+        evidence: log,
+        onProgress: (summary) => watch.observe(summary),
+        options: this.options
+      })
     } catch (error) {
       seen = { exit: { status: 'failed', reason: errorMessage(error), stderr: '' } }
     }
@@ -435,28 +331,24 @@ class Watches {
   report(
     watch: Watch,
     files: EvidenceFiles,
-    seen: Seen & { dropped: number; failure?: string | undefined }
+    seen: DriverResult & { dropped: number; failure?: string | undefined }
   ): WatchReport {
-    const { exit, dropped, failure } = seen
+    const { exit, dropped, failure, extra } = seen
     return {
       ...files.base,
       outcome: exit.status,
       summary: seen.summary ?? watch.last,
-      ...(exit.status === 'verdict' && { exitCode: exit.verdict.exitCode }),
-      ...(exit.status === 'completed' && { exitCode: exit.exitCode }),
-      ...(seen.output !== undefined && { output: seen.output }),
-      ...(seen.snapshotError !== undefined && { snapshotError: seen.snapshotError }),
+      ...extra,
       ...(exit.status === 'failed' && { reason: exit.reason }),
       ...(exit.status === 'failed' && exit.stderr && { stderr: exit.stderr }),
       ...(dropped && { evidenceDropped: dropped }),
-      ...(failure && { evidenceError: failure }),
-      ...(exit.status === 'verdict' && { verdict: exit.verdict.raw })
+      ...(failure && { evidenceError: failure })
     }
   }
 
-  async run(watch: Watch, ctx: ExtensionContext, watchPlan: Plan): Promise<WatchReport> {
+  async run(watch: Watch, ctx: ExtensionContext): Promise<WatchReport> {
     const files = evidenceFiles(ctx, watch)
-    const seen = await this.observe(watch, ctx, watchPlan, files)
+    const seen = await this.observe(watch, ctx, files)
     const report = this.report(watch, files, seen)
     const persist = async () => {
       const { verdict: _verdict, output: _output, ...status } = report
@@ -465,7 +357,7 @@ class Watches {
     }
     try {
       await persist()
-      if (report.outcome === 'verdict' || report.outcome === 'completed') {
+      if (isSuccessOutcome(report.outcome)) {
         this.pi.appendEntry('pstack.verdict', {
           source: 'watch-pr',
           id: report.id,
@@ -478,13 +370,16 @@ class Watches {
         })
       }
       if (
-        watch.background &&
+        watch.plan.background &&
         !watch.controller.signal.aborted &&
-        !this.closed &&
+        this.admission !== 'closed' &&
         (ctx.mode === 'tui' || ctx.mode === 'rpc')
       ) {
         try {
-          this.pi.sendMessage(continuation(report), { triggerTurn: true, deliverAs: 'followUp' })
+          this.pi.sendMessage(continuation(report, watch.plan.continuationNote(report)), {
+            triggerTurn: true,
+            deliverAs: 'followUp'
+          })
         } catch (error) {
           report.continuationError = errorMessage(error)
           await persist()
@@ -500,16 +395,16 @@ class Watches {
   }
 
   async start(ctx: ExtensionContext, p: WatchParams, signal: AbortSignal | undefined, onProgress: OnProgress) {
-    const watchPlan = plan(p, this.graceMs)
-    if (this.closed) fail('The session has shut down')
-    if (this.paused) fail('The watcher session is pausing')
+    const watchPlan = planWatch(p, this.options.deadlineGraceMs)
+    if (this.admission === 'closed') fail('The session has shut down')
+    if (this.admission === 'paused') fail('The watcher session is pausing')
     if (this.active.size >= MAX_WATCHES) fail(`At most ${MAX_WATCHES} PR watches can run at once`)
     this.counter += 1
     const watch = new Watch(this.counter, watchPlan, ctx.hasUI ? ctx.ui : undefined, onProgress)
     this.active.set(watch.id, watch)
     watch.observe('starting')
-    void this.run(watch, ctx, watchPlan).then(watch.settled.resolve)
-    if (watch.background && !signal?.aborted) return watch
+    void this.run(watch, ctx).then(watch.settled.resolve)
+    if (watch.plan.background && !signal?.aborted) return watch
     const abort = () => watch.controller.abort()
     if (signal?.aborted) abort()
     else signal?.addEventListener('abort', abort, { once: true })
@@ -521,11 +416,11 @@ class Watches {
   }
 
   list() {
-    return Array.from(this.active.values(), ({ id, forge, mode, background, startedAt, last }) => ({
+    return Array.from(this.active.values(), ({ id, plan, startedAt, last }) => ({
       id,
-      forge,
-      mode,
-      background,
+      forge: plan.forge,
+      mode: plan.mode,
+      background: plan.background,
       startedAt,
       last
     }))
@@ -539,13 +434,19 @@ class Watches {
     return { id: watch.id, outcome: report?.outcome ?? 'stopping' }
   }
 
-  async stopAll() {
-    this.paused = true
-    const running = Array.from(this.active.values())
-    for (const watch of running) watch.controller.abort()
-    const outcomes = await Promise.all(running.map(stopped))
-    this.paused = false
-    return outcomes.every((outcome) => outcome !== undefined)
+  stopAll(close = false) {
+    if (close) this.admission = 'closed'
+    else if (this.admission === 'open') this.admission = 'paused'
+    this.stopping ??= (async () => {
+      const running = Array.from(this.active.values())
+      for (const watch of running) watch.controller.abort()
+      const outcomes = await Promise.all(running.map(stopped))
+      return outcomes.every((outcome) => outcome !== undefined)
+    })().finally(() => {
+      if (this.admission === 'paused') this.admission = 'open'
+      this.stopping = undefined
+    })
+    return this.stopping
   }
 }
 
@@ -558,9 +459,9 @@ interface EvidenceFiles {
 
 function evidenceFiles(ctx: ExtensionContext, watch: Watch): EvidenceFiles {
   const dir = join(artifacts(ctx), 'watch-pr')
-  // The GitHub watcher writes one JSON verdict per line. Origin output is plain text.
-  const evidence = join(dir, `${watch.id}.${watch.forge === 'origin' ? 'log' : 'ndjson'}`)
-  const { id, forge, mode, background, startedAt, pr } = watch
+  const { id, plan, startedAt } = watch
+  const { forge, mode, background, pr, evidenceExt } = plan
+  const evidence = join(dir, `${id}.${evidenceExt}`)
   return {
     dir,
     evidence,
@@ -572,8 +473,7 @@ function evidenceFiles(ctx: ExtensionContext, watch: Watch): EvidenceFiles {
 export function registerWatchPr(pi: ExtensionAPI, options: WatchPrOptions = {}) {
   const watches = new Watches(pi, options)
   pi.on('session_shutdown', async () => {
-    watches.closed = true
-    await watches.stopAll()
+    await watches.stopAll(true)
     for (const watch of watches.active.values()) watch.release()
   })
   pi.on('session_tree', async () => {
@@ -585,8 +485,8 @@ export function registerWatchPr(pi: ExtensionAPI, options: WatchPrOptions = {}) 
     description: `Observe a PR (default action watch). forge github (default) watches a PR, connected stack or queued stack with the bundled read-only watch-pr executable and needs gh and bun; verdicts stream as progress and the terminal verdict returns with evidence paths. forge origin needs pr and runs \`origin pr checks <pr> --watch\` and then \`origin pr view <pr> --checks\` once; the Origin CLI polls every 10 seconds, has no stack watcher, and a completed watch returns the CLI's exit code (0 checks passed, 1 failed or none reported) with its text in the evidence file, so re-read the PR before acting. statusOnly returns one status in the foreground. background returns an id and wakes the parent once on a terminal result. Limits: ${MAX_WATCHES} concurrent watches, local runtime cap ${DEFAULT_TIMEOUT_SECONDS}s unless timeoutSeconds is set (maximum ${MAX_TIMEOUT_SECONDS}), stackPrs at most ${MAX_STACK}. action list shows running watches and action stop cancels one by id. Never writes to GitHub or Origin.`,
     parameters: watchPrParameters,
     async execute(_id, p, signal, onUpdate, ctx) {
-      if (p.action === 'list') return { ...result(watches.list()), details: undefined }
-      if (p.action === 'stop') return { ...result(await watches.stop(p.id)), details: undefined }
+      if (p.action === 'list') return result(watches.list())
+      if (p.action === 'stop') return result(await watches.stop(p.id))
       const progress: OnProgress = (id, summary) =>
         onUpdate?.({ content: [{ type: 'text', text: summary }], details: { id, state: 'running', summary } })
       const started = await watches.start(ctx, p, signal, progress)
@@ -598,7 +498,7 @@ export function registerWatchPr(pi: ExtensionAPI, options: WatchPrOptions = {}) 
         }
       }
       const { id, outcome, summary } = started
-      const isError = outcome !== 'verdict' && outcome !== 'completed'
+      const isError = !isSuccessOutcome(outcome)
       return { ...result(started), details: { id, state: outcome, summary }, isError }
     }
   })

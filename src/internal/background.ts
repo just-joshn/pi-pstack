@@ -18,9 +18,9 @@ import {
 } from './worker-recovery.ts'
 import type { BusyPaths } from './worktrees.ts'
 
-export interface BackgroundJob {
+export interface BackgroundJob<T = unknown> {
   id: string
-  run: (signal: AbortSignal) => Promise<unknown>
+  run: (signal: AbortSignal) => Promise<T>
 }
 
 export const workerBatchEntry = 'pstack.worker'
@@ -125,10 +125,10 @@ async function enqueue(registry: Registry, dir: string, ids: readonly string[], 
   return queue
 }
 
-async function startBackground(
+async function startBackground<T>(
   registry: Registry,
   dir: string,
-  jobs: readonly BackgroundJob[],
+  jobs: readonly BackgroundJob<T>[],
   concurrency: number,
   onAdmitted?: () => void
 ) {
@@ -237,11 +237,38 @@ function workerSummary(registry: Registry) {
     .map(({ id, state }) => ({ id, state }))
 }
 
+function workerWidgetRefresher(registry: Registry, ctx: ExtensionContext): (() => void) | undefined {
+  if (!ctx.hasUI || ctx.mode !== 'tui') return undefined
+  const limit = 8
+  return () => {
+    const active = workerSummary(registry)
+    const rows = active.slice(0, limit).map(({ id, state }) => `${id} ${state}`)
+    if (active.length > limit) rows.push(`${active.length - limit} more workers in pstack_workers`)
+    ctx.ui.setWidget('pstack-workers', rows.length ? rows : undefined)
+  }
+}
+
+async function checkWriterSettled(id: string, sessionDir: string, signal?: AbortSignal) {
+  const dir = dirname(sessionDir)
+  const [status, record] = await Promise.all([readJson(statusFile(dir, id)), readJson(join(sessionDir, 'worker.json'))])
+  const saved = status?.state
+  await assertWriterSettled(
+    {
+      dir,
+      id,
+      sessionDir,
+      saved: typeof saved === 'string' ? saved : undefined,
+      remote: isRecord(record?.remote)
+    },
+    { signal }
+  )
+}
+
 export function backgroundWorkers() {
   const registry: Registry = { workers: new Map(), admission: 'open' }
   let pausing: Promise<boolean> | undefined
   return {
-    start: (dir: string, jobs: readonly BackgroundJob[], concurrency: number, onAdmitted?: () => void) =>
+    start: <T>(dir: string, jobs: readonly BackgroundJob<T>[], concurrency: number, onAdmitted?: () => void) =>
       startBackground(registry, dir, jobs, concurrency, onAdmitted),
     foreground: <T>(
       dir: string,
@@ -256,25 +283,13 @@ export function backgroundWorkers() {
     },
     summary: () => workerSummary(registry),
     attachWidget(ctx: ExtensionContext) {
-      if (!ctx.hasUI || ctx.mode !== 'tui') return
-      registry.refresh = () => {
-        const active = workerSummary(registry)
-        const limit = 8
-        const rows = active.slice(0, limit).map(({ id, state }) => `${id} ${state}`)
-        if (active.length > limit) rows.push(`${active.length - limit} more workers in pstack_workers`)
-        ctx.ui.setWidget('pstack-workers', rows.length ? rows : undefined)
-      }
-      registry.refresh()
+      const refresh = workerWidgetRefresher(registry, ctx)
+      if (!refresh) return
+      registry.refresh = refresh
+      refresh()
     },
     wait: (id: string, signal?: AbortSignal) => waitForWorker(registry.workers.get(id), signal),
-    async writerSettled(id: string, sessionDir: string, signal?: AbortSignal) {
-      const dir = dirname(sessionDir)
-      const saved = (await readJson(statusFile(dir, id)))?.state
-      await assertWriterSettled(
-        { dir, id, sessionDir, saved: typeof saved === 'string' ? saved : undefined },
-        { signal }
-      )
-    },
+    writerSettled: (id: string, sessionDir: string, signal?: AbortSignal) => checkWriterSettled(id, sessionDir, signal),
     async stop(id: string) {
       const worker = registry.workers.get(id)
       if (!worker || worker.state === 'admitting') fail(`No queued or running worker ${id} in this session`)
@@ -350,13 +365,13 @@ async function workerState(dir: string, id: string, background: BackgroundWorker
   const report =
     state !== 'interrupted'
       ? undefined
-      : isRecord(record?.remote)
-        ? {
-            settled: false as const,
-            reason: 'unverified' as const,
-            detail: 'The remote host has not reported worker shutdown.'
-          }
-        : await inspectWriter({ dir, id, sessionDir, saved: typeof saved === 'string' ? saved : undefined })
+      : await inspectWriter({
+          dir,
+          id,
+          sessionDir,
+          saved: typeof saved === 'string' ? saved : undefined,
+          remote: isRecord(record?.remote)
+        })
   return { dir, id, sessionDir, status, state, unsettled, report, record }
 }
 
@@ -397,6 +412,17 @@ async function eachWorker<T>(root: string, visit: (dir: string, id: string) => P
     })
   )
   return found.flat()
+}
+
+async function findWorker(root: string, id: string, background: BackgroundWorkers, active: BusyPaths) {
+  const batches = (await entries(root)).filter((e) => e.isDirectory())
+  for (const batch of batches) {
+    const dir = join(root, batch.name)
+    const listed = await entries(dir)
+    const found = listed.some((e) => (e.isDirectory() && e.name === id) || e.name === `${id}${STATUS_SUFFIX}`)
+    if (found) return workerRow(dir, id, background, active)
+  }
+  return undefined
 }
 
 export async function listWorkers(root: string, background: BackgroundWorkers, active: BusyPaths) {
@@ -461,15 +487,16 @@ export function registerBackground(pi: ExtensionAPI, background: BackgroundWorke
         if (!p.id) fail('Worker id is required to wait')
         await background.wait(p.id, signal)
         const root = join(artifacts(ctx), 'workers')
-        const find = async () => (await listWorkers(root, background, active)).find((w) => w.id === p.id)
+        const find = () => findWorker(root, p.id ?? '', background, active)
         const row = await find()
         if (!row) fail(`No recorded worker ${p.id} in this session`)
         if (row.writer && !row.writer.settled && row.writer.reason === 'guard-live') {
           const saved = typeof row.state === 'string' ? row.state : undefined
           const target = { dir: dirname(row.sessionDir), id: row.id, sessionDir: row.sessionDir, saved }
           await settleWriter(target, { signal, waitMs: WRITER_WAIT_MS })
+          return result((await find()) ?? row)
         }
-        return result((await find()) ?? row)
+        return result(row)
       }
       return result(await listWorkers(join(artifacts(ctx), 'workers'), background, active))
     }

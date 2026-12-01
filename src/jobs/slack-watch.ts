@@ -16,7 +16,6 @@ export interface Watched {
   path: string
   channel: string
 }
-/** The part of a spawned runner the watcher drives. */
 export type RunnerChild = EventEmitter & {
   readonly connected: boolean
   disconnect: () => void
@@ -52,7 +51,6 @@ export function slackHistory(token: string, fetcher: typeof fetch = fetch): Watc
     let cursor = ''
     do {
       const query = new URLSearchParams({ channel, oldest, limit: '200', cursor })
-      // Slack pagination requires the cursor returned by the previous page.
       const response = await fetcher(`https://slack.com/api/conversations.history?${query.toString()}`, {
         headers: { authorization: `Bearer ${token}` }
       })
@@ -93,7 +91,6 @@ export async function pollOnce(jobs: readonly Watched[], statePath: string, io: 
   await save()
   const started: { job: string; ts: string }[] = []
   for (const channel of known) {
-    // Poll channels serially to limit requests to Slack.
     const oldest = state[channel] ?? ''
     const history = await io.history(channel, oldest)
     const sorted = history.filter((m) => oldestFirst({ ts: oldest }, m) < 0).toSorted(oldestFirst)
@@ -119,7 +116,6 @@ export async function pollOnce(jobs: readonly Watched[], statePath: string, io: 
 
 const runner = fileURLToPath(new URL('run-job.mjs', import.meta.url))
 
-/** Writes the signed trigger the runner reads, and returns its path. */
 export async function writeTriggerEvent(secret: string, job: string, trigger: SlackTrigger) {
   const payload = JSON.stringify(trigger)
   const signature = createHmac('sha256', secret).update(payload).digest('hex')
@@ -130,7 +126,6 @@ export async function writeTriggerEvent(secret: string, job: string, trigger: Sl
   return event
 }
 
-/** Resolves once the runner claims the run, and rejects if it never does. */
 export async function awaitAdmission(
   child: RunnerChild,
   timeoutMs = admissionTimeoutMs,
@@ -171,7 +166,6 @@ export function startRun(secret: string, launch: LaunchRunner = spawn): WatchIo[
       detached: true,
       stdio: ['ignore', 'ignore', 'ignore', 'ipc']
     })
-    // A late child-process error must not crash the watcher after a timeout.
     child.on('error', ignoreError)
     try {
       await awaitAdmission(child)

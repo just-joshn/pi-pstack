@@ -7,12 +7,6 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 /**
- * The files one worker process leaves for later sessions, shared by the guard that writes them and the extension that
- * reads them. This module has no TypeScript imports because the guard runs under plain Node from an installed package.
- *
- * - `<id>.guard.json` is the lease: who guards the worker, and which process group the worker runs in.
- * - `<id>.<run>.receipt.json` is the terminal receipt: the group was verified empty, so no writer remains.
- *
  * @typedef {{ pid: number, start: string | null }} GuardIdentity
  * @typedef {{ pgid: number, start: string | null }} GroupIdentity
  * @typedef {{
@@ -41,24 +35,40 @@ const PS_TIMEOUT_MS = 2000
 /** Zero-based index of `starttime` after the command name in `/proc/<pid>/stat` (field 22, counted from field 3). */
 const PROC_START_INDEX = 19
 /** Process group IDs 0 and 1 mean "mine" and "everything" to kill(2); a persisted value must never reach them. */
-const FIRST_SIGNALLABLE_GROUP = 2
+export const FIRST_SIGNALLABLE_GROUP = 2
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 
-/** Worker ids and run ids become file names, so only a flat token is accepted. */
 /**
  * @param {unknown} value
  * @returns {value is string}
  */
 export const isToken = (value) => typeof value === 'string' && TOKEN.test(value)
 
-/** The process guard needs POSIX sessions and process groups. */
 export const guardSupported = () => process.platform !== 'win32'
 
 /**
  * @param {unknown} value
  * @returns {value is Record<string, unknown>}
  */
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+export const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * Signal a process group. Returns undefined on success or when the group is already gone
+ * (including macOS EPERM for zombie-only groups), or the unexpected error otherwise.
+ * @param {number} pgid
+ * @param {NodeJS.Signals} signal
+ * @returns {unknown}
+ */
+export function signalGroup(pgid, signal) {
+  try {
+    process.kill(-pgid, signal)
+    return undefined
+  } catch (error) {
+    // macOS answers EPERM, not ESRCH, for a group whose only members are zombies waiting to be reaped.
+    if (isObject(error) && (error.code === 'ESRCH' || error.code === 'EPERM')) return undefined
+    return error
+  }
+}
 /**
  * @param {unknown} error
  * @param {string} code
@@ -83,9 +93,6 @@ export const leasePath = (dir, id) => join(dir, `${token(id)}.guard.json`)
 export const receiptPath = (dir, id, run) => join(dir, `${token(id)}.${token(run)}.receipt.json`)
 
 /**
- * Replaces the lease atomically. The guard calls this synchronously right after it spawns the worker so the window in
- * which the group exists but is unrecorded is as short as the file system allows.
- *
  * @param {string} dir
  * @param {Lease} lease
  */
@@ -102,9 +109,6 @@ export function writeLeaseSync(dir, lease) {
 }
 
 /**
- * Publishes a receipt for a run exactly once. The first publisher wins, whether it is the guard or a later recovery,
- * and a reader never sees a partial file.
- *
  * @param {string} dir
  * @param {Receipt} receipt
  */
@@ -145,8 +149,6 @@ async function procStart(pid) {
 }
 
 /**
- * A process start time identifies one process incarnation, so a reused PID cannot be mistaken for the original.
- *
  * @param {number} pid
  * @returns {Promise<string | null | undefined>} the start token, `null` when no such process exists, or `undefined`
  * when this host cannot tell
@@ -171,9 +173,6 @@ export async function processStart(pid) {
 }
 
 /**
- * Compares a recorded start token with the process that holds the PID now. An undecidable comparison reports the
- * original as alive, because a wrong "gone" could start a second writer.
- *
  * @param {string | null} recorded
  * @param {string | null | undefined} current
  */
@@ -194,9 +193,6 @@ export async function guardStatus({ pid, start }) {
 }
 
 /**
- * Whether any member of the worker's process group still exists. A group keeps its ID while a member lives, so the
- * leader's start time only has to disambiguate a group that ended and whose ID was later reused.
- *
  * @param {GroupIdentity} group
  * @returns {Promise<'alive' | 'gone'>}
  */

@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access, open } from 'node:fs/promises'
+import { access } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import type { Git } from '../internal/git.ts'
+import { isNodeScript, piCommand } from '../jobs/pi-command.ts'
+import { readBoundedJson } from '../lib/fs.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import {
   checkProbe,
@@ -14,6 +15,7 @@ import {
   MAX_REMOTE_PROMPT_BYTES,
   normalizeRepo,
   PROBE_TYPE,
+  type ProbeCheck,
   parseRemoteConfig,
   REMOTE_CONFIG_FILE,
   REMOTE_PROTOCOL,
@@ -27,54 +29,29 @@ import {
   transportEnv
 } from '../lib/remote-workers.ts'
 import { errorMessage, isRecord, parseJson } from '../lib/validation.ts'
-import { agentDir, atomicWrite, fail, hasErrorCode } from '../internal/support.ts'
-import { runWorkerProcess, type WorkerActivity, type WorkerRunOutcome } from '../internal/worker-process.ts'
-import { resolveWorktreeCommit } from '../internal/worktrees.ts'
-import { piCommand } from './pi-command.ts'
+import type { Git } from './git.ts'
+import { agentDir, atomicWrite, fail } from './support.ts'
+import { runWorkerProcess, type WorkerActivity, type WorkerRunOutcome } from './worker-process.ts'
+import { resolveWorktreeCommit } from './worktrees.ts'
 
 const MAX_CONFIG_BYTES = 65_536
-const GROUP_OR_OTHER_WRITE = 0o022
 const PROBE_TIMEOUT_MS = 30_000
 const PROBE_MAX_BYTES = 65_536
 const execFileAsync = promisify(execFile)
 
 export const remoteConfigPath = () => join(agentDir(), 'pstack', REMOTE_CONFIG_FILE)
 
-/**
- * Reads the operator's configuration, or returns undefined when none exists.
- * The file must belong to the user running Pi and must not be writable by anyone else.
- */
 export async function loadRemoteConfig(path = remoteConfigPath()): Promise<RemoteConfig | undefined> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch((error: unknown) => {
-    if (hasErrorCode(error, 'ENOENT')) return undefined
-    throw error
+  const value = await readBoundedJson(path, {
+    maxBytes: MAX_CONFIG_BYTES,
+    label: `remote worker configuration ${path}`,
+    optional: true,
+    ownerOnly: true,
+    changedError: 'Remote worker configuration changed while being read'
   })
-  if (!file) return undefined
-  try {
-    const info = await file.stat()
-    if (!info.isFile() || info.size > MAX_CONFIG_BYTES)
-      fail(`${path} must be a regular file of at most ${MAX_CONFIG_BYTES} bytes`)
-    if (process.platform !== 'win32' && info.uid !== process.getuid?.())
-      fail(`${path} must be owned by the user running Pi`)
-    if (process.platform !== 'win32' && info.mode & GROUP_OR_OTHER_WRITE)
-      fail(`${path} must not be writable by group or others`)
-    const bytes = Buffer.alloc(info.size + 1)
-    let offset = 0
-    while (offset < bytes.length) {
-      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset)
-      if (!bytesRead)
-        return parseRemoteConfig(
-          parseJson(bytes.subarray(0, offset).toString('utf8'), `remote worker configuration ${path}`)
-        )
-      offset += bytesRead
-    }
-    fail('Remote worker configuration changed while being read')
-  } finally {
-    await file.close()
-  }
+  return value === undefined ? undefined : parseRemoteConfig(value)
 }
 
-/** Resolves an executable to one absolute path now, so a later PATH change cannot redirect the transport. */
 export async function resolveExecutable(bin: string, searchPath = process.env.PATH ?? '') {
   const candidates = isAbsolute(bin)
     ? [bin]
@@ -83,7 +60,7 @@ export async function resolveExecutable(bin: string, searchPath = process.env.PA
         .filter(Boolean)
         .map((dir) => join(dir, bin))
   for (const candidate of candidates) {
-    const mode = piCommand(candidate, [])[0] === candidate ? constants.X_OK : constants.R_OK
+    const mode = isNodeScript(candidate) ? constants.R_OK : constants.X_OK
     if (
       await access(candidate, mode).then(
         () => true,
@@ -103,9 +80,7 @@ export interface RemoteSelection {
 }
 export interface AuthorizedRemote {
   target: RemoteTarget
-  /** The full commit every worker in the batch is pinned to. */
   sha: string
-  /** The transport executable, resolved to an absolute path. */
   bin: string
 }
 
@@ -128,10 +103,6 @@ async function pinnedCommit(git: Git, target: RemoteTarget, base: string | undef
   return sha
 }
 
-/**
- * Decides whether a remote request may proceed, before any local checkout, process or transfer exists.
- * Every refusal is final: nothing falls back to a local worker.
- */
 export async function authorizeRemote(git: Git, selection: RemoteSelection): Promise<AuthorizedRemote> {
   if (isBennyRun()) fail('Remote workers are not available in Benny runs')
   if (selection.mode !== 'single' && selection.mode !== 'swarm') fail('Remote workers take mode single or swarm')
@@ -196,11 +167,6 @@ function requireReceipt(outcome: WorkerRunOutcome, receipt: RemoteReceipt | null
   return { ...outcome, status: 'failed', reason: 'remote runner sent no checkout receipt' }
 }
 
-/**
- * Runs one worker through the operator's transport. The Pi stream is the same one local workers produce,
- * so the existing outcome handling applies. The run is a success only if the runner's receipt named the
- * exact dispatched repository and commit before any other record.
- */
 export async function runRemoteWorker(remote: AuthorizedRemote, run: RemoteRun) {
   const { target, bin, sha } = remote
   if (Buffer.byteLength(run.prompt) > MAX_REMOTE_PROMPT_BYTES) fail('The worker brief is too large for a remote worker')
@@ -252,26 +218,19 @@ export async function runRemoteWorker(remote: AuthorizedRemote, run: RemoteRun) 
 }
 
 export type Readiness =
-  | {
-      state: 'ready' | 'not-ready'
-      checks: { name: string; ok: boolean; detail: string }[]
-      probe: Record<string, unknown> | null
-    }
+  | { state: 'ready'; checks: ProbeCheck[]; probe: Record<string, unknown> }
+  | { state: 'not-ready'; checks: ProbeCheck[]; probe: Record<string, unknown> }
   | { state: 'not-ready'; checks: []; probe: null; reason: string }
 
 function probeRecord(stdout: string) {
   for (const line of stdout.split('\n')) {
     if (!line) continue
-    const parsed: unknown = JSON.parse(line)
+    const parsed = parseJson(line, 'remote probe output')
     if (isRecord(parsed) && parsed.type === PROBE_TYPE) return parsed
   }
   return undefined
 }
 
-/**
- * Asks the runner what it provides, through the same transport a worker would use. This contacts the
- * operator's host; it never sends a repository, a brief or a credential.
- */
 export async function probeRemote(target: RemoteTarget, signal?: AbortSignal): Promise<Readiness> {
   const command = transportCommand(target, 'probe')
   const bin = await resolveExecutable(command.bin)

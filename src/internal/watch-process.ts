@@ -5,6 +5,46 @@ import { StringDecoder } from 'node:string_decoder'
 import { sanitizeTerminal } from '../lib/text.ts'
 import { errorMessage, isRecord } from '../lib/validation.ts'
 import { fail } from './support.ts'
+import { signalGroup } from './worker-lease.mjs'
+
+export const COMMON_ENV_ALLOWLIST = [
+  'PATH',
+  'SystemRoot',
+  'TEMP',
+  'USERPROFILE',
+  'LOCALAPPDATA',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_DATA_HOME',
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS'
+] as const
+
+export function filteredEnv(
+  extraAllowlist: readonly string[],
+  forced: readonly (readonly [string, string])[],
+  source: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = Object.fromEntries(forced)
+  for (const name of [...COMMON_ENV_ALLOWLIST, ...extraAllowlist]) {
+    const value = source[name]
+    if (value !== undefined) env[name] = value
+  }
+  return env
+}
 
 const TERM_GRACE_MS = 2000
 const PIPE_IDLE_MS = 1000
@@ -21,13 +61,9 @@ export const redact = (value: string) => value.replace(SECRET, '[redacted]')
 export type Termination = { status: 'cancelled' | 'timeout' } | { status: 'failed'; reason: string }
 export type WatcherExit<Done extends { status: string }> = (Termination | Done) & { stderr: string }
 
-/** What a watcher's output means: how each line is handled and how its exit is judged. */
 export interface Protocol<Done extends { status: string }> {
-  /** Handle one redacted output line. Throwing fails the run. */
   line(line: string): void
-  /** Called after each burst of output has been split into lines, when a protocol wants to report progress early. */
   chunk?(): void
-  /** Judge a process that closed on its own. `pending` is an unterminated last line. */
   end(code: number | null, signal: NodeJS.Signals | null, pending: string): Termination | Done
 }
 
@@ -78,9 +114,13 @@ class WatcherStream<Done extends { status: string }> {
   }
 
   kill(signal: NodeJS.Signals) {
+    if (process.platform !== 'win32' && this.child.pid) {
+      if (signalGroup(this.child.pid, signal) !== undefined)
+        this.termination ??= { status: 'failed', reason: 'could not signal the watcher' }
+      return
+    }
     try {
-      if (process.platform !== 'win32' && this.child.pid) process.kill(-this.child.pid, signal)
-      else this.child.kill(signal)
+      this.child.kill(signal)
     } catch (error) {
       if (!isRecord(error) || error.code !== 'ESRCH')
         this.termination ??= { status: 'failed', reason: 'could not signal the watcher' }
@@ -148,7 +188,7 @@ class WatcherStream<Done extends { status: string }> {
     clearTimeout(this.killTimer)
     clearTimeout(this.drainTimer)
     this.run.signal.removeEventListener('abort', this.onAbort)
-    this.kill('SIGKILL')
+    if (this.termination || code !== 0 || signal) this.kill('SIGKILL')
     const stderr = this.run.redact(sanitizeTerminal(this.errors + this.stderr.end(), STDERR_LIMIT)).trim()
     this.resolve({ ...this.ended(code, signal), stderr })
   }

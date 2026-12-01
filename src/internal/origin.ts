@@ -1,39 +1,10 @@
 import { sanitizeTerminal } from '../lib/text.ts'
 import { isRecord, parseJson } from '../lib/validation.ts'
 import { fail } from './support.ts'
-import { type EvidenceLog, type Protocol, redact, runWatcher, type WatcherExit } from './watch-process.ts'
+import { type EvidenceLog, filteredEnv, type Protocol, redact, runWatcher, type WatcherExit } from './watch-process.ts'
 
 const SECRET_ENV = ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'] as const
-/** Everything the CLI reads to find its credentials, endpoint and proxy; nothing else is passed down. */
-const ENV_ALLOWLIST = [
-  'PATH',
-  'SystemRoot',
-  'TEMP',
-  'USERPROFILE',
-  'LOCALAPPDATA',
-  'HOME',
-  'USER',
-  'LOGNAME',
-  'TMPDIR',
-  'LANG',
-  'LC_ALL',
-  'XDG_CONFIG_HOME',
-  'XDG_CACHE_HOME',
-  'XDG_DATA_HOME',
-  'HTTPS_PROXY',
-  'HTTP_PROXY',
-  'NO_PROXY',
-  'https_proxy',
-  'http_proxy',
-  'no_proxy',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'NODE_EXTRA_CA_CERTS',
-  'CURSOR_ORIGIN_ENDPOINT',
-  'ORIGIN_REPO',
-  ...SECRET_ENV
-] as const
-/** Keeps the CLI from prompting, checking for updates or coloring output. */
+const ORIGIN_ENV_ALLOWLIST = ['CURSOR_ORIGIN_ENDPOINT', 'ORIGIN_REPO', ...SECRET_ENV] as const
 const FORCED_ENV: readonly (readonly [string, string])[] = [
   ['ORIGIN_NON_INTERACTIVE', '1'],
   ['CO_NO_UPDATE_NOTIFIER', '1'],
@@ -55,16 +26,9 @@ const CHECK_LINE = /^\s+- (.+): (queued|in_progress|rerequested|completed)(?: \(
 const REFRESH_HEADER = /^Refreshing checks status every \d+ seconds\./
 const LIST_START = /^\s*(?:CI checks:|No checks reported\.)$/
 
-export function originEnv(source: NodeJS.ProcessEnv = process.env) {
-  const env: NodeJS.ProcessEnv = Object.fromEntries(FORCED_ENV)
-  for (const name of ENV_ALLOWLIST) {
-    const value = source[name]
-    if (value !== undefined) env[name] = value
-  }
-  return env
-}
+export const originEnv = (source: NodeJS.ProcessEnv = process.env) =>
+  filteredEnv(ORIGIN_ENV_ALLOWLIST, FORCED_ENV, source)
 
-/** Redacts GitHub-style tokens and the exact credential values this CLI was given. */
 export function originRedactor(env: NodeJS.ProcessEnv = process.env) {
   const secrets = SECRET_ENV.flatMap((name) => {
     const value = env[name]
@@ -75,7 +39,6 @@ export function originRedactor(env: NodeJS.ProcessEnv = process.env) {
 
 export interface OriginTarget {
   pr: number
-  /** `org/name`. Without it the CLI reads the repository from the current checkout's origin remote. */
   repo?: string | undefined
 }
 
@@ -85,7 +48,6 @@ export function originRepo(owner: string | undefined, repo: string | undefined) 
   return `${owner}/${repo}`
 }
 
-// Each value is attached to its flag with `=`, so none can be read as another option.
 const repoFlag = ({ repo }: OriginTarget) => (repo ? [`--repo=${repo}`] : [])
 export const originStatusArgv = (target: OriginTarget) => [
   'pr',
@@ -128,7 +90,6 @@ const text = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= MAX_FIELD_LENGTH
 const sha = (value: unknown): value is string => typeof value === 'string' && SHA.test(value)
 
-/** Validates `origin pr view --json` output. A moved head or base is only trusted when it is a full SHA. */
 export function parseOriginPr(stdout: string, number: number): OriginPr {
   const value = parseJson(stdout, 'origin pr response')
   if (
@@ -167,17 +128,11 @@ export function summarizeChecks(lines: readonly string[]) {
 
 export interface CheckFrame {
   text: string
-  /** The CLI printed its "refreshing" header, so it was going to poll again. */
   polling: boolean
-  /** The frame holds a check list or the "No checks reported." line. */
   listed: boolean
   summary: string
 }
 
-/**
- * Splits `origin pr checks --watch` output into one frame per poll. The CLI prints its refresh header and then the
- * check list, and prints the final list alone.
- */
 export function checkFrames() {
   let lines: string[] = []
   let omitted = false
@@ -194,7 +149,6 @@ export function checkFrames() {
     return frame
   }
   return {
-    /** The open frame, when it holds a check list, so a caller can report progress before the next poll. */
     peek(): Pick<CheckFrame, 'summary'> | undefined {
       return lines.some((line) => LIST_START.test(line)) ? { summary: summarizeChecks(lines) } : undefined
     },
@@ -213,7 +167,6 @@ export function checkFrames() {
 export type OriginDone = { status: 'completed'; exitCode: number }
 const completed = (exitCode: number): OriginDone => ({ status: 'completed', exitCode })
 
-/** A watch counts as finished only when the last poll printed no refresh header, which is the CLI's last frame. */
 function checksProtocol(sink: {
   frame: (frame: CheckFrame, final: boolean) => void
   progress: (summary: string) => void
@@ -229,7 +182,6 @@ function checksProtocol(sink: {
       const done = frames.push(sanitizeTerminal(line, MAX_CHECK_LINE))
       if (done) emit(done, false)
     },
-    // The CLI writes a whole poll at once, so the end of a burst is usually the end of a frame.
     chunk() {
       const open = frames.peek()
       if (open) sink.progress(open.summary)
@@ -247,10 +199,6 @@ function checksProtocol(sink: {
   }
 }
 
-/**
- * Keeps the first and the last lines of a long text. A status prints its title first and its checks last, so
- * losing either end would lose what the reader needs.
- */
 function collector(headLimit: number, tailLimit: number) {
   const head: string[] = []
   const tail: string[] = []
@@ -281,7 +229,6 @@ function collector(headLimit: number, tailLimit: number) {
   }
 }
 
-/** Keeps the start (title, head, base) and the end (checks) of a long status text, which hides only the middle. */
 export function excerpt(value: string) {
   if (value.length <= OUTPUT_HEAD + OUTPUT_TAIL) return value
   const omitted = value.length - OUTPUT_HEAD - OUTPUT_TAIL
@@ -296,14 +243,12 @@ function statusSummary(output: string) {
 
 export interface OriginRun {
   executable: string
-  /** Arguments placed before the subcommand, for a wrapper script. */
   args: readonly string[]
   cwd: string
   env: NodeJS.ProcessEnv
   signal: AbortSignal
   hardTimeoutMs: number
   target: OriginTarget
-  /** Watch the checks and then read the status once; false reads the status only. */
   watching: boolean
   evidence: Pick<EvidenceLog, 'append'>
   onProgress: (summary: string) => void
@@ -311,9 +256,7 @@ export interface OriginRun {
 export interface OriginOutcome {
   exit: WatcherExit<OriginDone>
   summary?: string
-  /** Status text, bounded for the model. Its full form is in the evidence file. */
   output?: string
-  /** Why the status read after a finished watch failed. The watch result stands without it. */
   snapshotError?: string
 }
 
@@ -376,7 +319,6 @@ async function watchChecks(run: OriginRun, exec: Exec) {
   return { exit, summary }
 }
 
-/** Runs the status read for a one-shot call, or watches the checks and then reads the status once. */
 export async function runOriginWatch(run: OriginRun): Promise<OriginOutcome> {
   const exec = runner(run)
   if (!run.watching) {

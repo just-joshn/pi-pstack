@@ -12,6 +12,7 @@ import { absentCommit, environmentOf, oversizedPrompt, pushedRepo, scratch, fake
 const sha = absentCommit('c')
 const repo = '/srv/git/project.git'
 const waitOptions = { timeout: 10_000, interval: 25 }
+const EXIT_BAD_REQUEST = 2
 const EXIT_TIMEOUT = 124
 const EXIT_STOPPED = 143
 
@@ -275,4 +276,18 @@ test('a probe reports what the host provides and nothing secret', async () => {
   })
   expect(String(record?.git)).toMatch(/^git version/)
   expect(JSON.stringify(record)).not.toContain('sk-secret')
+})
+
+test('aborting or failing stdin while waiting for a request exits cleanly without hanging', async () => {
+  const { environment } = await provisioned()
+  const aborted = io(environment)
+  const abortedDone = serve(aborted)
+  aborted.controller.abort()
+  expect(await abortedDone).toBe(EXIT_STOPPED)
+
+  const errored = io(environment)
+  const erroredDone = serve(errored)
+  errored.stdin.destroy(new Error('pipe broken'))
+  expect(await erroredDone).toBe(EXIT_BAD_REQUEST)
+  expect(errored.stderrText()).toMatch(/pipe broken/)
 })

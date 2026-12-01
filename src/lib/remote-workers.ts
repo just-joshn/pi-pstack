@@ -3,10 +3,10 @@ import { isAbsolute } from 'node:path'
 import { isRecord } from './validation.ts'
 
 export const REMOTE_PROTOCOL = 1
-export const RECEIPT_TYPE = 'pstack_remote_receipt'
+const RECEIPT_TYPE = 'pstack_remote_receipt'
 export const PROBE_TYPE = 'pstack_remote_probe'
 export const REMOTE_CONFIG_FILE = 'remote-workers.json'
-export const DEFAULT_REMOTE_TIMEOUT_MS = 1_800_000
+const DEFAULT_REMOTE_TIMEOUT_MS = 1_800_000
 const MIN_REMOTE_TIMEOUT_MS = 1000
 const MAX_REMOTE_TIMEOUT_MS = 14_400_000
 /** One argument may not exceed 128 KiB on Linux, and the runner passes the prompt as one argument. */
@@ -36,7 +36,6 @@ export type RemoteTransport =
       host: string
       user?: string
       port?: number
-      /** Absolute path of the runner on the remote host. It becomes the remote command, so it is shell-inert. */
       runner: string
     }
   | { type: 'exec'; command: readonly [string, ...string[]] }
@@ -44,11 +43,9 @@ export type RemoteTransport =
 export interface RemoteTarget {
   name: string
   transport: RemoteTransport
-  /** The one repository the runner may fetch for this target. */
   repo: string
   environment: { id: string; isolation: Isolation; description?: string }
   timeoutMs: number
-  /** Parent environment variables, beyond the base set, that reach the transport process. */
   passEnv: readonly string[]
 }
 export type RemoteConfig = ReadonlyMap<string, RemoteTarget>
@@ -123,13 +120,14 @@ function parseEnvironment(value: unknown, label: string): RemoteTarget['environm
   const environment = record(value, label)
   exactKeys(environment, ['id', 'isolation', 'description'], label)
   const { isolation, description } = environment
-  if (!isolations.some((known) => known === isolation))
+  const matchedIsolation = isolations.find((known) => known === isolation)
+  if (!matchedIsolation)
     reject(`${label}.isolation`, `must be one of ${isolations.join(', ')}; use "shared" when the host runs other work`)
   if (description !== undefined && !(typeof description === 'string' && description.length <= MAX_TEXT))
     reject(`${label}.description`, `must be text of at most ${MAX_TEXT} characters`)
   return {
     id: text(environment.id, `${label}.id`, NAME, 'a lowercase name of letters, digits and hyphens'),
-    isolation: isolations.find((known) => known === isolation) ?? 'shared',
+    isolation: matchedIsolation,
     ...(typeof description === 'string' && { description })
   }
 }
@@ -167,7 +165,6 @@ function parseTarget(name: string, value: unknown): RemoteTarget {
   }
 }
 
-/** Parses the operator's configuration. Every unknown key is an error, so a typo cannot silently weaken a target. */
 export function parseRemoteConfig(value: unknown): RemoteConfig {
   const config = record(value, 'the file')
   exactKeys(config, ['version', 'targets'], 'the file')
@@ -182,10 +179,6 @@ export function parseRemoteConfig(value: unknown): RemoteConfig {
   )
 }
 
-/**
- * Reduces a repository URL to host and path so an ssh, https or path spelling of one repository compare equal.
- * Returns undefined for anything that is not an attributable repository.
- */
 export function normalizeRepo(url: string): string | undefined {
   const value = url.trim().replaceAll('\\', '/')
   if (!value || value.startsWith('-') || /[\s\0]/.test(value)) return undefined
@@ -207,7 +200,6 @@ export function targetKind(target: RemoteTarget) {
   return target.transport.type === 'ssh' ? `ssh ${target.transport.host}` : `exec ${target.transport.command[0]}`
 }
 
-/** The argv that reaches the remote runner. The request itself travels on stdin, never in an argument. */
 export function transportCommand(target: RemoteTarget, mode: 'run' | 'probe') {
   const { transport } = target
   const suffix = mode === 'probe' ? ['--probe'] : []
@@ -229,7 +221,6 @@ export function transportCommand(target: RemoteTarget, mode: 'run' | 'probe') {
   }
 }
 
-/** The transport process gets a short allowlist, not this process's environment, so no credential leaks by default. */
 export function transportEnv(target: RemoteTarget, parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
     [...BASE_ENV, ...target.passEnv].flatMap((name) => {
@@ -239,10 +230,6 @@ export function transportEnv(target: RemoteTarget, parent: NodeJS.ProcessEnv): N
   )
 }
 
-/**
- * Stated in every receipt and status report. The runner's answers are self-reported and prove neither place nor
- * isolation. A runner that reports this machine's own host name contradicts a declared machine or VM boundary.
- */
 export function isolationNote(isolation: Isolation, onLocalHost = false) {
   const declaredMachine = isolation === 'machine' || isolation === 'vm'
   return {
@@ -290,7 +277,6 @@ type Checked<T> = { ok: true; value: T } | { ok: false; reason: string }
 
 const stringFields = ['id', 'repo', 'sha', 'head', 'node', 'platform', 'arch', 'host'] as const
 
-/** Accepts a receipt only when it names this exact worker, repository and commit, and the checkout reached that commit. */
 export function checkReceipt(
   event: Record<string, unknown>,
   expected: Pick<RemoteReceipt, 'id' | 'repo' | 'sha'>
@@ -307,7 +293,6 @@ export function checkReceipt(
   return { ok: true, value: fields }
 }
 
-/** Gates a record stream: the receipt must come first, and nothing from an unverified checkout is accepted. */
 export function receiptGate(expected: Pick<RemoteReceipt, 'id' | 'repo' | 'sha'>) {
   let receipt: RemoteReceipt | undefined
   return {
@@ -333,7 +318,6 @@ export interface ProbeCheck {
 const probeString = (event: Record<string, unknown>, key: string) =>
   typeof event[key] === 'string' && event[key] !== '' ? event[key] : undefined
 
-/** Turns a probe record into readiness checks. Ready means every check passed, not that the host is isolated. */
 export function checkProbe(event: Record<string, unknown>, target: RemoteTarget, localHost: string) {
   const allowed = Array.isArray(event.allowedRepos) ? event.allowedRepos.map(String) : []
   const maxRuntime = typeof event.maxRuntimeMs === 'number' ? event.maxRuntimeMs : 0

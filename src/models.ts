@@ -10,6 +10,7 @@ import {
   getAgentDir
 } from '@earendil-works/pi-coding-agent'
 
+import { MAX_DELEGATE_ITEMS } from './lib/delegate-parameters.ts'
 import {
   aliases,
   applyConfigPatch,
@@ -17,8 +18,6 @@ import {
   defaultConfig,
   effort,
   judgeRole,
-  type LoadedConfig,
-  migrateConfig,
   panelRoles,
   parseModelConfig,
   type Role,
@@ -27,6 +26,7 @@ import {
   roles,
   validateConfig
 } from './lib/models.ts'
+import { type LoadedConfig, migrateConfig } from './lib/models-migration.ts'
 import { errorMessage, isRecord, parseJson } from './lib/validation.ts'
 import { modelName, WORKER_MODEL_ENTRY } from './internal/model-probe.ts'
 import { atomicWrite, fail, hasErrorCode, type Notify, piBin, text } from './internal/support.ts'
@@ -35,8 +35,6 @@ export { modelName } from './internal/model-probe.ts'
 
 const canonicalConfigPath = () => join(getAgentDir(), 'pstack', 'models.json')
 const legacyConfigPath = () => join(getAgentDir(), 'pstack-models.json')
-/** A panel seat list is bounded by the delegate tool's model array limit. */
-const MAX_PANEL_SEATS = 8
 
 type StoredConfig =
   | { source: 'canonical' | 'legacy'; path: string; value: unknown }
@@ -72,14 +70,14 @@ export async function readConfig(available: readonly string[]): Promise<RoleConf
   }
 }
 
-export const workerIsolation = [
+export const workerBaseIsolation = [
   '--no-approve',
   '--no-extensions',
   '--no-skills',
   '--no-prompt-templates',
-  '--no-themes',
-  '--no-mcp'
-]
+  '--no-themes'
+] as const
+export const workerIsolation = [...workerBaseIsolation, '--no-mcp']
 export const modelsInScope = (ctx: ExtensionContext) =>
   ctx.scopedModels.length ? ctx.scopedModels.map((m) => m.model) : ctx.modelRegistry.getAvailable()
 const modelProbePath = fileURLToPath(new URL('./internal/model-probe.ts', import.meta.url))
@@ -110,7 +108,7 @@ function readModelProbe(stdout: string) {
 
 async function registeredModels(pi: ExtensionAPI, extension: string, options: ExecOptions) {
   const run = await pi.exec(
-    piBin,
+    piBin(),
     [...workerIsolation, '-e', extension, '-e', modelProbePath, '--mode', 'json', '--no-session', '--no-context-files'],
     options
   )
@@ -139,12 +137,13 @@ export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, 
     maxBuffer: MODEL_PROBE_MAX_BYTES,
     ...(signal && { signal })
   }
+  const bin = piBin()
   const [baseline, ...listings] = await Promise.all([
-    pi.exec(piBin, [...workerIsolation, '--list-models'], options),
+    pi.exec(bin, [...workerIsolation, '--list-models'], options),
     ...loaded.map((extension) => registeredModels(pi, extension, options))
   ])
   if (signal?.aborted) fail('Cancelled')
-  if (!probeSucceeded(baseline)) fail(`Could not list worker models: ${piBin} --list-models failed`)
+  if (!probeSucceeded(baseline)) fail(`Could not list worker models: ${bin} --list-models failed`)
   const reports = loaded.flatMap((extension, i) =>
     [...new Set(listings[i] ?? [])].filter((listed) => wanted.has(listed)).map((listed) => [listed, extension] as const)
   )
@@ -164,7 +163,7 @@ async function chooseRole(ctx: ExtensionContext, role: Role, available: string[]
   const options = [...(role === judgeRole ? [] : aliases), ...available, ...(panel ? ['Done'] : [])]
   const chosen: string[] = []
   const label = `${role}${needsModel ? ' (needs a model)' : ''}`
-  while (chosen.length < (panel ? MAX_PANEL_SEATS : 1)) {
+  while (chosen.length < (panel ? MAX_DELEGATE_ITEMS : 1)) {
     const value = await ctx.ui.select(`${label}: ${chosen.join(', ') || '(none)'}`, options)
     if (!value) return undefined
     if (value === 'Done') {
@@ -178,10 +177,9 @@ async function chooseRole(ctx: ExtensionContext, role: Role, available: string[]
 
 async function chooseConfig(ctx: ExtensionContext, loaded: LoadedConfig, available: string[]) {
   const { config, unresolved } = loaded
-  const budget = await ctx.ui.select(
-    'Reasoning budget',
-    budgets.map((b) => `${b} — ${effort('feature, refactoring', b)} reasoning`)
-  )
+  const budgetOptions = new Map(budgets.map((b) => [`${b} — ${effort('feature, refactoring', b)} reasoning`, b]))
+  const selectedBudget = await ctx.ui.select('Reasoning budget', [...budgetOptions.keys()])
+  const budget = selectedBudget ? budgetOptions.get(selectedBudget) : undefined
   if (!budget) return undefined
   const selections = { ...config.roles }
   for (const role of roles) {
@@ -198,7 +196,7 @@ async function chooseConfig(ctx: ExtensionContext, loaded: LoadedConfig, availab
     if (!chosen) return undefined
     selections[role] = chosen
   }
-  return { ...config, budget: budget.split(' ')[0], roles: selections }
+  return { ...config, budget, roles: selections }
 }
 
 function describeRoles(config: RoleConfig, notes: readonly string[]) {

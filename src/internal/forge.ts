@@ -10,10 +10,10 @@ import { fail, result, stringEnum, text } from './support.ts'
 
 const checksFields =
   'number,url,headRefOid,state,isDraft,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,baseRefName'
-/** Output ceilings for `gh` calls: PR reads may carry a large check roll-up, merges stay small. */
 const GH_MAX_BUFFER = 4_194_304
 const MERGE_MAX_BUFFER = 1_048_576
 const ORIGIN_STDERR_LIMIT = 500
+const DEFAULT_EXEC_TIMEOUT_MS = 30_000
 
 const verificationVerdicts = ['PASS', 'PASS+NOTES', 'FAIL'] as const
 export interface Proof {
@@ -106,16 +106,36 @@ function isStatus(value: unknown, number: number): value is PullRequestStatus {
   )
 }
 
-async function fetchPr(pi: ExtensionAPI, ctx: ExtensionContext, id: number | string, signal?: AbortSignal) {
-  const r = await pi.exec('gh', ['pr', 'view', String(id), '--json', checksFields], {
+async function execOrFail(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  bin: string,
+  args: string[],
+  label: string,
+  options: {
+    timeout?: number
+    maxBuffer: number
+    signal?: AbortSignal | undefined
+    formatStderr?: (s: string) => string
+  }
+) {
+  const r = await pi.exec(bin, args, {
     cwd: ctx.cwd,
-    timeout: 30000,
-    maxBuffer: GH_MAX_BUFFER,
-    ...(signal && { signal })
+    timeout: options.timeout ?? DEFAULT_EXEC_TIMEOUT_MS,
+    maxBuffer: options.maxBuffer,
+    ...(options.signal && { signal: options.signal })
   })
-  if (r.truncated || r.killed) fail('gh pr view failed: output truncated or process stopped')
-  if (r.code !== 0) fail(`gh pr view failed: ${r.stderr}`)
-  const payload = parseJson(r.stdout, 'gh pr response')
+  if (r.truncated || r.killed) fail(`${label} failed: output truncated or process stopped`)
+  if (r.code !== 0) fail(`${label} failed: ${options.formatStderr ? options.formatStderr(r.stderr) : r.stderr}`)
+  return r.stdout
+}
+
+async function fetchPr(pi: ExtensionAPI, ctx: ExtensionContext, id: number | string, signal?: AbortSignal) {
+  const stdout = await execOrFail(pi, ctx, 'gh', ['pr', 'view', String(id), '--json', checksFields], 'gh pr view', {
+    maxBuffer: GH_MAX_BUFFER,
+    signal
+  })
+  const payload = parseJson(stdout, 'gh pr response')
   const number = typeof id === 'number' ? id : Number(id.split('/').at(-1))
   if (!isStatus(payload, number) || (typeof id === 'string' && payload.url !== id)) {
     fail(`Unexpected GitHub PR response for ${id}`)
@@ -123,32 +143,28 @@ async function fetchPr(pi: ExtensionAPI, ctx: ExtensionContext, id: number | str
   return payload
 }
 
-/** Reads one Origin change with `origin pr view --json`. Read-only; the repository comes from the checkout's remote. */
 async function fetchOriginPr(pi: ExtensionAPI, ctx: ExtensionContext, number: number, signal?: AbortSignal) {
-  const r = await pi.exec('origin', originPrArgv({ pr: number }), {
-    cwd: ctx.cwd,
-    timeout: 30000,
-    maxBuffer: MERGE_MAX_BUFFER,
-    ...(signal && { signal })
-  })
-  if (r.truncated || r.killed) fail('origin pr view failed: output truncated or process stopped')
   const redact = originRedactor()
-  if (r.code !== 0) fail(`origin pr view failed: ${sanitizeTerminal(redact(r.stderr), ORIGIN_STDERR_LIMIT)}`)
-  return parseOriginPr(redact(r.stdout), number)
+  const stdout = await execOrFail(pi, ctx, 'origin', originPrArgv({ pr: number }), 'origin pr view', {
+    maxBuffer: MERGE_MAX_BUFFER,
+    signal,
+    formatStderr: (stderr) => sanitizeTerminal(redact(stderr), ORIGIN_STDERR_LIMIT)
+  })
+  return parseOriginPr(redact(stdout), number)
 }
 
 const repoUrl = (prUrl: string) => prUrl.replace(/\/pull\/\d+$/, '')
 
 async function defaultBranch(pi: ExtensionAPI, ctx: ExtensionContext, prUrl: string, signal?: AbortSignal) {
-  const r = await pi.exec('gh', ['repo', 'view', repoUrl(prUrl), '--json', 'defaultBranchRef'], {
-    cwd: ctx.cwd,
-    timeout: 30000,
-    maxBuffer: MERGE_MAX_BUFFER,
-    ...(signal && { signal })
-  })
-  if (r.truncated || r.killed) fail('gh repo view failed: output truncated or process stopped')
-  if (r.code !== 0) fail(`gh repo view failed: ${r.stderr}`)
-  const payload = parseJson(r.stdout, 'gh repo response')
+  const stdout = await execOrFail(
+    pi,
+    ctx,
+    'gh',
+    ['repo', 'view', repoUrl(prUrl), '--json', 'defaultBranchRef'],
+    'gh repo view',
+    { maxBuffer: MERGE_MAX_BUFFER, signal }
+  )
+  const payload = parseJson(stdout, 'gh repo response')
   const name = isRecord(payload) && isRecord(payload.defaultBranchRef) ? payload.defaultBranchRef.name : undefined
   if (typeof name !== 'string' || !name) fail(`Unexpected GitHub repository response for ${repoUrl(prUrl)}`)
   return name
@@ -240,7 +256,6 @@ async function mergePrefix(
       return { ...stopped, reason: 'Head or readiness changed' }
     }
 
-    // Confirm each merge before attempting the next PR in the stack.
     const outcome = await mergeOne(pi, ctx, proof, approvedBase, signal)
     if (!outcome.confirmed)
       return {

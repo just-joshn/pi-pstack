@@ -19,7 +19,6 @@ const privateFileMode = 0o600
 const stopGraceMs = 5000
 const skillsTimeoutMs = 60_000
 const secretNames = new Set(['PSTACK_EVENT_SECRET', 'PSTACK_SLACK_TRIGGER_TOKEN'])
-/** A skill file the shared pstack skills resolved to in the project checkout. */
 type SkillFiles = ReadonlyMap<string, string>
 export type Announce = (message: Record<string, unknown>) => Promise<void>
 export type Outcome = { status: string; code: number; error?: string }
@@ -99,7 +98,6 @@ async function claimedRunIsIncomplete(runDir: string) {
   }
 }
 
-/** A prior runner may still be active or may have died after an external effect. Never replay it here. */
 async function reportClaimedRun(runtime: Runtime, runDir: string): Promise<Outcome> {
   const incomplete = await claimedRunIsIncomplete(runDir)
   await acknowledge(runtime, { incomplete, runDir })
@@ -298,7 +296,6 @@ async function runPi(session: Session): Promise<Outcome> {
 
 async function execute(session: Session): Promise<Outcome> {
   const prepared = await prepareBennyRun(session)
-  // A stop during preparation wins over whatever preparation reported.
   return session.signal.aborted ? stopped() : (prepared ?? (await runPi(session)))
 }
 

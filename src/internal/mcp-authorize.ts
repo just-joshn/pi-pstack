@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 
 import { isBennyRun } from '../lib/jobs.ts'
 import { type McpGrant, mcpDigest, mcpGrantFile, readMcpJson, selectProjectServers } from '../lib/mcp-access.ts'
-import { agentDir, atomicWrite, fail, hasErrorCode } from '../internal/support.ts'
+import { agentDir, atomicWrite, fail } from './support.ts'
 
 const REVIEW_LIMIT_CHARS = 8_000
 const HEX_RADIX = 16
@@ -15,15 +15,6 @@ const visible = (text: string) =>
     hiddenCharacter,
     (char) => `\\u${(char.codePointAt(0) ?? 0).toString(HEX_RADIX).padStart(ESCAPE_DIGITS, '0')}`
   )
-
-async function readMcpFile(path: string) {
-  try {
-    return await readMcpJson(path)
-  } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) return undefined
-    throw error
-  }
-}
 
 function approvalText(grant: McpGrant) {
   const entries = Object.entries(grant).map(([name, config]) => `${name}: ${visible(JSON.stringify(config, null, 2))}`)
@@ -36,10 +27,6 @@ function approvalText(grant: McpGrant) {
   return text.length > REVIEW_LIMIT_CHARS ? fail('These MCP server entries are too long to review and approve') : text
 }
 
-/**
- * The operator's approval of named servers from this project's .pi/mcp.json for write workers. Denies, with
- * no side effect, where no operator can answer: Pi's confirmation needs a UI, and a model's request is not consent.
- */
 export async function authorizeProjectMcp(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
@@ -50,8 +37,8 @@ export async function authorizeProjectMcp(
   if (!ctx.isProjectTrusted?.()) fail('Project MCP servers need a trusted project, which this session does not have')
   if (!ctx.hasUI) fail('Project MCP servers for workers need interactive approval, which this Pi mode cannot show')
   const [project, user] = await Promise.all([
-    readMcpFile(join(ctx.cwd, '.pi', 'mcp.json')),
-    readMcpFile(join(agentDir(), 'mcp.json'))
+    readMcpJson(join(ctx.cwd, '.pi', 'mcp.json'), true),
+    readMcpJson(join(agentDir(), 'mcp.json'), true)
   ])
   const grant = selectProjectServers(project, user, names)
   const approved = await ctx.ui.confirm(

@@ -72,6 +72,9 @@ const MAX_WAKE_SECONDS = 86_400
 const MAX_WAKE_ITERATIONS = 100
 export const ROOT_WAKE_SECONDS = 3600
 
+export const isRootWake = (wake: Pick<Wake, 'seconds' | 'max'>, route?: string) =>
+  wake.max === null && wake.seconds === ROOT_WAKE_SECONDS && (route === undefined || route === 'autopilot-full')
+
 const inRange = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 const isWake = (wake: unknown): wake is Wake =>

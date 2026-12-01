@@ -10,6 +10,7 @@ import type {
 } from '@earendil-works/pi-coding-agent'
 import { afterAll, expect, test } from 'vitest'
 
+import { REPORT_LIMIT } from '../../src/internal/worker-events.ts'
 import { runSdkWorker, type SdkSession } from '../../src/internal/worker-sdk.ts'
 import { host, model, noRepository } from './host.ts'
 
@@ -309,6 +310,80 @@ test('SDK worker handles settled abort and thrown prompt errors cleanly', async 
   })
   expect(failedOutcome).toMatchObject({ status: 'failed', reason: 'provider down' })
   expect(failed.captured.disposed).toBe(true)
+})
+
+test('SDK worker enforces stopReason and captures errorMessage', async () => {
+  const sessionDir = join(scratch, 'sdk-stop-reason')
+  await mkdir(sessionDir, { recursive: true })
+  const truncated = fakeCreateSession({
+    onPrompt: (emit) => {
+      emit({ type: 'message_end', message: assistantMessage('earlier ok') })
+      emit({ type: 'message_end', message: { ...assistantMessage(''), stopReason: 'length' } })
+      emit({ type: 'agent_settled', aborted: false })
+    }
+  })
+  const lengthOutcome = await runSdkWorker({
+    cwd: scratch,
+    sessionDir,
+    agentDir: scratch,
+    model: model('anthropic', 'claude'),
+    thinkingLevel: 'low',
+    prompt: 'hit token limit',
+    readOnly: true,
+    createSession: truncated.createSession
+  })
+  expect(lengthOutcome).toMatchObject({
+    status: 'failed',
+    reason: 'worker reached its output token limit',
+    report: ''
+  })
+
+  const errored = fakeCreateSession({
+    onPrompt: (emit) => {
+      emit({
+        type: 'message_end',
+        message: { ...assistantMessage(''), stopReason: 'error', errorMessage: 'upstream 502' }
+      })
+      emit({ type: 'agent_settled', aborted: false })
+    }
+  })
+  const errOutcome = await runSdkWorker({
+    cwd: scratch,
+    sessionDir,
+    agentDir: scratch,
+    model: model('anthropic', 'claude'),
+    thinkingLevel: 'low',
+    prompt: 'provider error',
+    readOnly: true,
+    createSession: errored.createSession
+  })
+  expect(errOutcome).toMatchObject({ status: 'failed', reason: 'worker ended with an error' })
+  expect(errOutcome.diagnostics).toContain('upstream 502')
+})
+
+test('SDK worker truncates oversized reports at REPORT_LIMIT', async () => {
+  const sessionDir = join(scratch, 'sdk-oversized-report')
+  await mkdir(sessionDir, { recursive: true })
+  const oversizedBytes = REPORT_LIMIT + REPORT_LIMIT
+  const oversized = fakeCreateSession({
+    onPrompt: (emit) => {
+      emit({ type: 'message_end', message: assistantMessage('x'.repeat(oversizedBytes)) })
+      emit({ type: 'agent_settled', aborted: false })
+    }
+  })
+  const bigOutcome = await runSdkWorker({
+    cwd: scratch,
+    sessionDir,
+    agentDir: scratch,
+    model: model('anthropic', 'claude'),
+    thinkingLevel: 'low',
+    prompt: 'huge report',
+    readOnly: true,
+    createSession: oversized.createSession
+  })
+  expect(bigOutcome.status).toBe('success')
+  expect(bigOutcome.report.length).toBeLessThanOrEqual(REPORT_LIMIT)
+  expect(bigOutcome.report).toContain('[Report truncated.')
 })
 
 test('pstack_delegate rejects runtime sdk with remote or project mcpServers', async () => {

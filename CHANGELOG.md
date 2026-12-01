@@ -50,6 +50,12 @@ FIXED:
 - Arena no longer marks a judge `INCONCLUSIVE` when the judge read the blinded transcripts through relative paths. The read audit resolves each path the way the Pi `read` tool does.
 - `pstack_plan finish` reports whether tasks are still open or evidence is missing. The `evidence` parameter says that `finish` needs it.
 - `pstack_watch_pr` documents that `stackPrs` works only with `mode: "queued-stack"`.
+- SDK workers (`runtime: "sdk"`) enforce `stopReason === "stop"`, record provider errors in diagnostics, cap saved reports at the report size limit, and stream throttled text previews.
+- Benny worker environment filtering strips inherited Slack and event secret variables even when extra environment overrides are provided.
+- Queued `/poteto-mode` tasks no longer inject poteto-mode instructions twice when the prompt already includes them.
+- Remote worker recovery no longer conflates remote read-only workers with local writer leases.
+- `pstack_watch_pr` handles macOS zombie process-group signals cleanly and skips `SIGKILL` after a clean exit.
+- `pstack_plan start` checks for concurrent plan changes before committing after operator confirmation.
 
 ## 0.5.3 (2026-11-29)
 

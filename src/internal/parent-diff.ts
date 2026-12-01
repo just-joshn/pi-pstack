@@ -5,17 +5,14 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
 import { type Git, gitIn } from './git.ts'
 
-/** Budget for the persisted parent diff, split across tracked and untracked patches. */
 const diffBytes = 2_097_152
 const untrackedLimit = 500
 const untrackedBatch = 8
 
 export interface ParentDiff {
   path: string
-  /** The commit the tracked diff starts from. */
   base: string
   omitted: string[]
-  /** When `base` is earlier than HEAD, a separate patch of only uncommitted tracked and untracked changes against HEAD. */
   uncommittedPath?: string
 }
 
@@ -34,7 +31,6 @@ async function untrackedPatches(git: Git, repo: string, files: string[], budget:
   let next = 0
   while (next < limit && remaining > 0) {
     const batch = files.slice(next, Math.min(next + untrackedBatch, limit))
-    // Apply the remaining byte budget before requesting the next batch.
     const patches = await Promise.allSettled(
       batch.map((file) => git.probe(['diff', '--no-index', '--', '/dev/null', file], repo, remaining))
     )
@@ -67,9 +63,10 @@ export async function saveParentDiff(
   if (top?.code !== 0) return undefined
   const repo = top.stdout.replace(/\r?\n$/, '')
   const base = await parentDiffBaseFromRemoteDefault(git, repo)
-  const [tracked, listed] = await Promise.all([
+  const [tracked, listed, headDiff] = await Promise.all([
     git.probe(['diff', '--no-relative', base], repo),
-    git.probe(['ls-files', '--others', '--exclude-standard', '-z'], repo)
+    git.probe(['ls-files', '--others', '--exclude-standard', '-z'], repo),
+    base !== 'HEAD' ? git.probe(['diff', '--no-relative', 'HEAD'], repo) : Promise.resolve(undefined)
   ])
   if (tracked?.code !== 0 || listed?.code !== 0) return undefined
   const remaining = diffBytes - Buffer.byteLength(tracked.stdout)
@@ -77,18 +74,16 @@ export async function saveParentDiff(
   const files = listed.stdout.split('\0').filter(Boolean)
   const { kept, omitted } = await untrackedPatches(git, repo, files, remaining)
   const path = join(dir, 'parent.diff')
-  await writeFile(path, [tracked.stdout, ...kept].join(''), { mode: 0o600 })
   let uncommittedPath: string | undefined
-  if (base !== 'HEAD') {
-    const headDiff = await git.probe(['diff', '--no-relative', 'HEAD'], repo)
-    if (headDiff?.code === 0) {
-      const uncommitted = [headDiff.stdout, ...kept].join('')
-      const bytes = Buffer.byteLength(uncommitted)
-      if (bytes > 0 && bytes <= diffBytes) {
-        uncommittedPath = join(dir, 'uncommitted.diff')
-        await writeFile(uncommittedPath, uncommitted, { mode: 0o600 })
-      }
+  const writes: Promise<void>[] = [writeFile(path, [tracked.stdout, ...kept].join(''), { mode: 0o600 })]
+  if (headDiff?.code === 0) {
+    const uncommitted = [headDiff.stdout, ...kept].join('')
+    const bytes = Buffer.byteLength(uncommitted)
+    if (bytes > 0 && bytes <= diffBytes) {
+      uncommittedPath = join(dir, 'uncommitted.diff')
+      writes.push(writeFile(uncommittedPath, uncommitted, { mode: 0o600 }))
     }
   }
+  await Promise.all(writes)
   return { path, base, omitted, ...(uncommittedPath && { uncommittedPath }) }
 }

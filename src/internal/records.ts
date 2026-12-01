@@ -9,7 +9,6 @@ import { packageFile } from '../lib/resources.ts'
 import { DECISION_ENTRY } from '../ui.ts'
 import { artifacts, hasErrorCode, type Notify, result, tsvRow } from './support.ts'
 
-/** Bounds for `pstack_history`: default entry count and per-entry text. */
 const DEFAULT_HISTORY_LIMIT = 20
 const ENTRY_TEXT_LIMIT = 4_000
 const DECISION_CARD_LIMIT = 220

@@ -15,20 +15,20 @@ import {
   checkpoints,
   exhaustedWake,
   initialState,
+  isRootWake,
   restore,
-  ROOT_WAKE_SECONDS,
   type State,
   stopped,
   summary,
   type Wake
 } from './lib/state.ts'
-import { rootSupervisor } from './lib/supervision.ts'
+import { rootSupervisor } from './internal/supervision.ts'
 import { isRecord } from './lib/validation.ts'
 import { createWakeScheduler, nextDeadline } from './loop.ts'
 import { planWidget, statusLine, type WorkerWidgetEntry } from './ui.ts'
 
 const routerPath = 'skills/poteto-mode/SKILL.md'
-export const potetoTaskType = 'pstack.poteto-task'
+const potetoTaskType = 'pstack.poteto-task'
 const startReminder =
   'No pstack run is active. Before executing these steps, initialize the task list with pstack_plan action start, the matching playbook as route, and the goal.'
 
@@ -175,6 +175,22 @@ interface ModeEvents {
   modeContext: (persistent: boolean) => Promise<string[]>
 }
 
+function isBlockedWhilePaused(toolName: string, input: Record<string, unknown>) {
+  switch (toolName) {
+    case 'pstack_delegate':
+    case 'pstack_ship':
+      return true
+    case 'pstack_wake':
+      return input.action === 'start'
+    case 'pstack_watch_pr':
+      return input.action === 'watch' || input.action === undefined
+    case 'pstack_worktree':
+      return input.action !== 'audit'
+    default:
+      return false
+  }
+}
+
 function listen(pi: ExtensionAPI, events: ModeEvents) {
   pi.on('session_start', (_event, ctx) => events.reopen(ctx))
   pi.on('session_tree', (_event, ctx) => {
@@ -189,13 +205,7 @@ function listen(pi: ExtensionAPI, events: ModeEvents) {
   pi.on('turn_end', (_event, ctx) => events.refresh(ctx))
   pi.on('tool_call', (event) => {
     if (events.state().plan?.phase !== 'paused') return
-    if (
-      event.toolName === 'pstack_delegate' ||
-      event.toolName === 'pstack_ship' ||
-      (event.toolName === 'pstack_wake' && event.input.action === 'start') ||
-      (event.toolName === 'pstack_watch_pr' && (event.input.action === 'watch' || event.input.action === undefined)) ||
-      (event.toolName === 'pstack_worktree' && event.input.action !== 'audit')
-    )
+    if (isBlockedWhilePaused(event.toolName, event.input))
       return { block: true, reason: 'The pstack run is paused. Resume it with operator confirmation.' }
     return undefined
   })
@@ -206,7 +216,9 @@ function listen(pi: ExtensionAPI, events: ModeEvents) {
     else events.onSettled(ctx)
   })
   pi.on('before_agent_start', async (event) => {
-    const oneShot = event.messageType === 'custom' && event.message.customType === potetoTaskType
+    const hasInlineContext =
+      event.messageType === 'custom' && isRecord(event.message.details) && event.message.details.inlineContext === true
+    const oneShot = event.messageType === 'custom' && event.message.customType === potetoTaskType && !hasInlineContext
     const poteto = events.reminder.beginAgent(oneShot)
     const additions = await systemPromptAdditions(events.state(), events.modeContext, poteto)
     if (additions.length) event.systemPromptOptions.sections['pstack'] = additions.join('\n\n')
@@ -232,29 +244,27 @@ function createModeContext() {
   }
 }
 
-async function writeCompactionCheckpoint(ctx: ExtensionContext, current: State) {
-  if (!current.plan && !current.wake?.running) return
-  const path = join(artifacts(ctx), 'compaction-checkpoint.json')
+async function writeSessionArtifact(
+  ctx: ExtensionContext,
+  state: State,
+  filename: string,
+  extra: Record<string, unknown>
+) {
+  const path = join(artifacts(ctx), filename)
   await atomicWrite(
     path,
-    JSON.stringify(
-      { ...summary(current), cwd: ctx.cwd, session: ctx.sessionManager.getSessionFile(), at: new Date().toISOString() },
-      null,
-      2
-    )
+    JSON.stringify({ ...summary(state), cwd: ctx.cwd, session: ctx.sessionManager.getSessionFile(), ...extra }, null, 2)
   )
+  return path
+}
+
+async function writeCompactionCheckpoint(ctx: ExtensionContext, current: State) {
+  if (!current.plan && !current.wake?.running) return
+  await writeSessionArtifact(ctx, current, 'compaction-checkpoint.json', { at: new Date().toISOString() })
 }
 
 async function writeResumeNote(ctx: ExtensionContext, state: State, workersSettled: boolean, notify: Notify) {
-  const path = join(artifacts(ctx), 'resume.json')
-  await atomicWrite(
-    path,
-    JSON.stringify(
-      { ...summary(state), cwd: ctx.cwd, session: ctx.sessionManager.getSessionFile(), workersSettled },
-      null,
-      2
-    )
-  )
+  const path = await writeSessionArtifact(ctx, state, 'resume.json', { workersSettled })
   const warning = workersSettled ? '' : ' Some workers have not confirmed cancellation.'
   notify(ctx, `Paused. Resume note: ${path}.${warning}`)
 }
@@ -267,7 +277,10 @@ async function sendPotetoTask(
 ) {
   const queued = !ctx.isIdle() || ctx.hasPendingMessages()
   const content = queued ? [...(await modeContext(false)), `Operator request:\n${task}`].join('\n\n') : task
-  pi.sendMessage({ customType: potetoTaskType, content, display: true }, { triggerTurn: true, deliverAs: 'followUp' })
+  pi.sendMessage(
+    { customType: potetoTaskType, content, display: true, ...(queued && { details: { inlineContext: true } }) },
+    { triggerTurn: true, deliverAs: 'followUp' }
+  )
 }
 
 async function pauseModeRun(
@@ -302,7 +315,7 @@ export function createMode(pi: ExtensionAPI, workerSummary: () => readonly Worke
     commit(ctx, { wake: stopped(store.state().wake, evidence) })
   const startWake = (ctx: ExtensionContext, wake: Wake) => {
     clearTimer()
-    const supervised = store.state().plan?.route === 'autopilot-full' && wake.seconds === ROOT_WAKE_SECONDS
+    const supervised = isRootWake(wake, store.state().plan?.route)
     commit(ctx, { wake: supervised ? { ...wake, nextAt: nextDeadline(wake) } : wake })
     schedule(ctx)
   }

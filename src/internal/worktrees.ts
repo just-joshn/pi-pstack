@@ -67,7 +67,6 @@ export function busyPaths() {
 export type BusyPaths = ReturnType<typeof busyPaths>
 
 const validName = (name: string) => /^[a-z0-9][a-z0-9-]{0,48}$/.test(name)
-/** Concurrent git status probes while auditing worktrees. */
 const AUDIT_CONCURRENCY = 4
 
 export async function resolveWorktreeCommit(git: Git, ref: string) {
@@ -103,17 +102,18 @@ export async function createWorktree(git: Git, ctx: ExtensionContext, name: stri
 }
 
 async function audit(git: Git, ref: string, active: BusyPaths) {
-  const trees = await list(git)
-  const base = await resolveWorktreeCommit(git, ref)
+  const [trees, base] = await Promise.all([list(git), resolveWorktreeCommit(git, ref)])
   return pool(trees, AUDIT_CONCURRENCY, async (tree) => {
     const inspectable = !tree.bare && !tree.prunable
-    const dirty = inspectable ? !!(await status(git, tree.path)) : null
-    const ignored = inspectable ? (await ignoredPaths(git, tree.path)).length : null
-    const ancestor = tree.head ? await git.probe(['merge-base', '--is-ancestor', tree.head, base]) : undefined
+    const [treeStatus, ignoredList, ancestor] = await Promise.all([
+      inspectable ? status(git, tree.path) : Promise.resolve(undefined),
+      inspectable ? ignoredPaths(git, tree.path) : Promise.resolve(undefined),
+      tree.head ? git.probe(['merge-base', '--is-ancestor', tree.head, base]) : Promise.resolve(undefined)
+    ])
     return {
       ...tree,
-      dirty,
-      ignored,
+      dirty: inspectable ? Boolean(treeStatus) : null,
+      ignored: ignoredList ? ignoredList.length : null,
       merged: ancestry(ancestor?.code),
       activeWorker: active.has(tree.path),
       base,

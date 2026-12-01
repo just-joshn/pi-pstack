@@ -2,13 +2,13 @@ import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from '@ea
 import { Type } from 'typebox'
 
 import { fail, type Notify, result, stringEnum, text } from './internal/support.ts'
-import { exhaustedWake, ROOT_WAKE_SECONDS, rootWake, type State, type Wake, wakeConfig } from './lib/state.ts'
+import { exhaustedWake, isRootWake, rootWake, type State, type Wake, wakeConfig } from './lib/state.ts'
 
 const MILLISECONDS_PER_SECOND = 1000
 
 export const nextDeadline = (wake: Wake) => Date.now() + wake.seconds * MILLISECONDS_PER_SECOND
 
-export function wakeMessage(count: number, wake: Wake) {
+function wakeMessage(count: number, wake: Wake) {
   const tick = wake.max === null ? `Autopilot-full root tick ${count}` : `Wake ${count}/${wake.max}`
   return {
     customType: 'pstack.wakeup',
@@ -140,7 +140,8 @@ function registerWakeTool(pi: ExtensionAPI, session: LoopSession) {
         if (session.state().plan?.phase === 'paused') fail('The run is paused. Resume it before starting another loop.')
         if (!session.canWake(ctx)) fail('Wake loops require an open interactive Pi session or its authorized RPC root.')
         const rootTick =
-          session.state().plan?.route === 'autopilot-full' && p.seconds === ROOT_WAKE_SECONDS && p.max === undefined
+          isRootWake({ seconds: p.seconds ?? 0, max: p.max ?? null }, session.state().plan?.route) &&
+          p.max === undefined
         session.startWake(
           ctx,
           rootTick

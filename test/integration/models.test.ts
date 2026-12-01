@@ -12,7 +12,6 @@ import {
   defaultConfig,
   effort,
   family,
-  migrateConfig,
   modelFor,
   parseModelConfig,
   resolveDefault,
@@ -23,6 +22,7 @@ import {
   validateConfig,
   vendor
 } from '../../src/lib/models.ts'
+import { migrateConfig } from '../../src/lib/models-migration.ts'
 import {
   configFile,
   delegated,

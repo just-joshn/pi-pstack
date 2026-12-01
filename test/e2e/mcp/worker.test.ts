@@ -4,9 +4,8 @@ import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 
 import { echoServer, runWorker, starts, workspace } from './harness.ts'
-import { writeMcpGrant } from '../../../src/jobs/mcp-authorize.ts'
+import { writeMcpGrant } from '../../../src/internal/mcp-authorize.ts'
 
-// Each case starts real Pi 1.7.0 workers with the offline scripted model.
 const real = { timeout: 120_000 }
 const tool = 'mcp__fixture__echo'
 

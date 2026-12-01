@@ -39,8 +39,6 @@ const execFileAsync = promisify(execFile)
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /**
- * The Pi command for this host. A script path is run by node, as local workers do, so a Pi checkout works too.
- *
  * @param {NodeJS.ProcessEnv} env
  * @param {string[]} args
  * @returns {[string, string[]]}
@@ -57,8 +55,6 @@ const allowedRepos = (env) => (env.PSTACK_REMOTE_ALLOWED_REPOS ?? '').split(/\s+
 const maxRuntimeMs = (env) => Number(env.PSTACK_REMOTE_MAX_RUNTIME_MS) || DEFAULT_MAX_RUNTIME_MS
 
 /**
- * Validates a run request and refuses anything this host was not provisioned for.
- *
  * @param {unknown} value parsed request
  * @param {NodeJS.ProcessEnv} env this host's provisioning
  * @returns {Request}
@@ -84,8 +80,6 @@ export function validateRequest(value, env) {
 }
 
 /**
- * The Pi command line for a read-only worker. It matches the local worker's isolation and tool list.
- *
  * @param {Request} request
  * @param {string} sessionDir
  */
@@ -110,17 +104,20 @@ export function piArguments(request, sessionDir) {
 }
 
 /**
- * Reads the first line of stdin. Anything after it is ignored.
- *
  * @param {NodeJS.ReadableStream} stdin
+ * @param {AbortSignal} signal
  * @returns {Promise<string>}
  */
-function readRequestLine(stdin) {
+function readRequestLine(stdin, signal) {
+  if (signal.aborted) return Promise.reject(new Error('aborted before a request arrived'))
   return new Promise((resolve, reject) => {
     let buffer = ''
     const stop = () => {
       stdin.off('data', onData)
       stdin.off('end', onEnd)
+      stdin.off('close', onEnd)
+      stdin.off('error', onError)
+      signal.removeEventListener('abort', onAbort)
     }
     /** @param {string | Buffer} chunk */
     const onData = (chunk) => {
@@ -138,9 +135,21 @@ function readRequestLine(stdin) {
       stop()
       reject(new Error('stdin closed before a request arrived'))
     }
+    /** @param {Error} error */
+    const onError = (error) => {
+      stop()
+      reject(error)
+    }
+    const onAbort = () => {
+      stop()
+      reject(new Error('aborted before a request arrived'))
+    }
     stdin.setEncoding('utf8')
     stdin.on('data', onData)
     stdin.on('end', onEnd)
+    stdin.on('close', onEnd)
+    stdin.on('error', onError)
+    signal.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -164,8 +173,6 @@ async function git(args, { cwd, env, signal }) {
 }
 
 /**
- * Fetches exactly one commit into an empty repository and returns the commit the checkout is at.
- *
  * @param {Request} request
  * @param {string} dir
  * @param {Io} io
@@ -180,19 +187,24 @@ async function checkout(request, dir, io, signal) {
   return git(['rev-parse', 'HEAD'], at)
 }
 
-/** @param {import('node:child_process').ChildProcess} child @param {NodeJS.Signals} signal */
-function signalGroup(child, signal) {
+const IGNORED_SIGNAL_ERRORS = new Set(['ESRCH', 'EPERM'])
+
+/**
+ * @param {import('node:child_process').ChildProcess} child
+ * @param {NodeJS.Signals} signal
+ * @param {Io['stderr']} stderr
+ */
+function signalGroup(child, signal, stderr) {
   try {
     if (platform() !== 'win32' && child.pid) process.kill(-child.pid, signal)
     else child.kill(signal)
-  } catch {
-    // The worker already exited.
+  } catch (error) {
+    if (!isRecord(error) || !IGNORED_SIGNAL_ERRORS.has(String(error.code)))
+      stderr.write(`remote runner could not signal worker: ${String(error)}\n`)
   }
 }
 
 /**
- * Runs Pi, forwards its records, and bounds its lifetime by the request timeout and by the parent's presence.
- *
  * @param {Request} request
  * @param {{ repoDir: string, sessionDir: string }} dirs
  * @param {Io} io
@@ -225,8 +237,8 @@ function runPi(request, dirs, io, stop) {
     const end = (code) => {
       if (ending !== undefined) return
       ending = code
-      signalGroup(child, 'SIGTERM')
-      kill = setTimeout(() => signalGroup(child, 'SIGKILL'), TERM_GRACE_MS)
+      signalGroup(child, 'SIGTERM', io.stderr)
+      kill = setTimeout(() => signalGroup(child, 'SIGKILL', io.stderr), TERM_GRACE_MS)
     }
     const deadline = setTimeout(() => end(EXIT_TIMEOUT), request.timeoutMs)
     const lost = () => end(EXIT_STOPPED)
@@ -252,7 +264,6 @@ async function serveRun(request, io, stop) {
     const repoDir = join(workdir, 'repo')
     const head = await checkout(request, repoDir, io, stop)
     const { id, repo, sha } = request
-    // The receipt precedes every Pi record, so the parent never accepts output from an unverified checkout.
     const receipt = { type: 'pstack_remote_receipt', v: PROTOCOL, id, repo, sha, head }
     io.stdout.write(
       `${JSON.stringify({ ...receipt, node: process.version, platform: platform(), arch: arch(), host: hostname() })}\n`
@@ -271,8 +282,6 @@ const version = (bin, args, env) =>
   )
 
 /**
- * Answers a readiness probe: what this host provides, with nothing secret.
- *
  * @param {Io} io
  */
 export async function probe(io) {
@@ -298,8 +307,6 @@ export async function probe(io) {
 }
 
 /**
- * Serves one run request from stdin. Returns the process exit code.
- *
  * @param {Io} io
  */
 export async function serve(io) {
@@ -307,9 +314,8 @@ export async function serve(io) {
   if (io.signal?.aborted) gone.abort()
   else io.signal?.addEventListener('abort', () => gone.abort(), { once: true })
   try {
-    const line = await readRequestLine(io.stdin)
+    const line = await readRequestLine(io.stdin, gone.signal)
     const request = validateRequest(JSON.parse(line), io.env)
-    // From here, end of input means the parent is gone and the worker must stop.
     io.stdin.once('end', () => gone.abort())
     io.stdin.once('close', () => gone.abort())
     io.stdin.resume()
@@ -324,7 +330,6 @@ export async function serve(io) {
 export async function main(argv) {
   const stop = new AbortController()
   for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(name, () => stop.abort())
-  // A parent that vanished mid-write must stop the worker, not crash the runner and strand it.
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => stop.abort())
   const io = {
     stdin: process.stdin,

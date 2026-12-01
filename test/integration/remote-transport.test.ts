@@ -9,9 +9,10 @@ import {
   probeRemote,
   resolveExecutable,
   runRemoteWorker
-} from '../../src/jobs/remote-transport.ts'
+} from '../../src/internal/remote-transport.ts'
 import type { RemoteTarget } from '../../src/lib/remote-workers.ts'
 import { isRecord } from '../../src/lib/validation.ts'
+import { alive } from './process-fixtures.ts'
 import {
   absentCommit,
   configFor,
@@ -92,7 +93,6 @@ function seenBy(report: string) {
   return parsed
 }
 
-/** A scripted stand-in for the runner. It reads the request, prints its lines, then exits or hangs. */
 async function scriptedRunner(dir: string, lines: string[], tail: 'exit' | 'hang' = 'exit') {
   const pidFile = join(dir, 'runner.pid')
   const path = join(dir, 'scripted-runner.mjs')
@@ -110,14 +110,6 @@ process.stdin.once('data', () => {
   return { path, pidFile }
 }
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 const readPid = async (path: string) => Number(await readFile(path, 'utf8'))
 const exists = (path: string) =>
   access(path).then(
