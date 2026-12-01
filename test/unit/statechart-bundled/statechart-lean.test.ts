@@ -48,7 +48,6 @@ let dir: string
 let leanFile: string
 let workerArgs: string[]
 
-/** The worker "finishes" by writing a report into its stage folder and exiting with `code`. */
 const scriptWorker = (code = 0) => {
   fake.spawn.mockImplementation((_file: string, args: string[]) => {
     const child = new FakeChild()

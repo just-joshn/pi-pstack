@@ -28,7 +28,6 @@ beforeEach(() => proc.stat.clear())
 const pid = 4301
 const pgid = 4302
 
-/** The kernel's answers to existence probes: which PIDs and which process groups have a member. */
 function kernel(present: { pids?: number[]; groups?: number[]; eperm?: number[] }) {
   vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
     if (signal !== 0) throw new Error('an existence probe must not deliver a signal')

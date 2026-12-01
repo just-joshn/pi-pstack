@@ -41,7 +41,6 @@ type Tool = {
 const hangTimeoutMs = 1500
 const sessionId = 'remote-session'
 
-/** The real delegation tool and command on a real repository, with the real transport and no mocked process. */
 async function harness(work: string, agentDir: string, spawnedBins: string[] = []) {
   vi.stubEnv('PI_CODING_AGENT_DIR', agentDir)
   const tools = new Map<string, Tool>()

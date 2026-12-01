@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 import { expect, onTestFinished, test, vi } from 'vitest'
 
@@ -19,9 +19,7 @@ import {
 } from '../integration/process-fixtures.ts'
 
 const id = 'worker-1-e2e'
-const workerProcess = pathToFileURL(
-  fileURLToPath(new URL('../../src/internal/worker-process.ts', import.meta.url))
-).href
+const workerProcess = new URL('../../src/internal/worker-process.ts', import.meta.url).href
 const guardScript = fileURLToPath(new URL('../../src/internal/worker-guard.mjs', import.meta.url))
 const testTimeoutMs = 30_000
 const settleGraceMs = 250
@@ -43,7 +41,6 @@ await runWorkerProcess({ bin: process.execPath, args: ['-e', ${JSON.stringify(wo
   supervisor.once('exit', () => exited.resolve())
   onTestFinished(() => void supervisor.kill('SIGKILL'))
   const pids = await writerPids(dir)
-  // Whatever the code under test does, this test never leaves its own stand-in running.
   onTestFinished(() => killGroup(pids.leader))
   return { supervisor, exited: exited.promise, ...pids }
 }
@@ -87,7 +84,6 @@ if (posix) {
 
     await noWriterRemains(worker)
     expect(await receipt(dir)).toMatchObject({ outcome: 'supervisor-lost', by: 'guard', exit: { signal: 'SIGTERM' } })
-    // No writer is left to append, so the log stops growing.
     const size = (await stat(join(dir, 'ticks.log'))).size
     await new Promise((resolve) => setTimeout(resolve, settleGraceMs))
     expect((await stat(join(dir, 'ticks.log'))).size).toBe(size)
@@ -123,7 +119,6 @@ if (posix) {
     const worker = await supervise(dir, writerScript(dir, { ignoreTerm: true }))
 
     worker.supervisor.kill('SIGKILL')
-    // The worker ignores TERM, so the guard is still inside its grace period when a new session looks.
     const early = await inspectWriter(targetFor(dir))
     expect(early).toMatchObject({ settled: false, reason: 'guard-live' })
     await expect(assertWriterSettled(targetFor(dir), { waitMs: 0 })).rejects.toThrow(/cannot be resumed/)

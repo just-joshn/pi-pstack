@@ -10,7 +10,6 @@ import { hasErrorCode } from '../../src/internal/support.ts'
 import type { Channel } from '../../src/internal/worker-guard.mjs'
 import { type GuardIdentity, leasePath, processStart, receiptPath } from '../../src/internal/worker-lease.mjs'
 
-/** Whether this OS has the process groups and sessions a guard is built on. Windows tests cover the portable parts. */
 export const posix = process.platform !== 'win32'
 
 export const guardId = 'worker-1-abc'
@@ -18,12 +17,10 @@ export const guardRun = 'run-1'
 
 const FIRST_REAL_PID = 2
 
-/** PIDs 0 and 1 would signal the caller's own group or init, and would make a missing PID look alive. */
 function assertRealPid(pid: number) {
   if (!Number.isInteger(pid) || pid < FIRST_REAL_PID) throw new RangeError(`Not a process ID: ${pid}`)
 }
 
-/** Whether the kernel still has a process with this ID. Test oracle only; the product never signals a bare PID. */
 export function alive(pid: number) {
   assertRealPid(pid)
   try {
@@ -44,14 +41,12 @@ export function groupAlive(pgid: number) {
   }
 }
 
-/** A scratch directory removed with the test. */
 export async function scratch(prefix = 'pstack-guard-') {
   const dir = await mkdtemp(join(tmpdir(), prefix))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   return dir
 }
 
-/** The file's content once it has any: a writer creates the file before it writes, so an empty file is not ready. */
 export const waitForFile = (path: string) =>
   vi.waitFor(
     async () => {
@@ -62,10 +57,6 @@ export const waitForFile = (path: string) =>
     { timeout: 10_000, interval: 10 }
   )
 
-/**
- * A stand-in for Pi: a leader that spawns a grandchild in the same process group and has both append to a log. Both
- * record their PID first, so a test can prove afterwards that neither survived.
- */
 export function writerScript(dir: string, options: { ignoreTerm?: boolean; leaderExits?: boolean } = {}) {
   const pidFile = (name: string) => JSON.stringify(join(dir, `${name}.pid`))
   const log = JSON.stringify(join(dir, 'ticks.log'))
@@ -89,7 +80,6 @@ export async function writerPids(dir: string) {
   return { leader: leader ?? 0, grandchild: grandchild ?? 0 }
 }
 
-/** A detached process group that outlives its caller until the test ends. */
 export async function sleeper(options: { leaderExits?: boolean } = {}) {
   const dir = await scratch('pstack-sleeper-')
   const child = spawn(process.execPath, ['-e', writerScript(dir, options)], { detached: true, stdio: 'ignore' })
@@ -113,7 +103,6 @@ export const identity = async (pid: number): Promise<GuardIdentity> => ({
   start: (await processStart(pid)) ?? null
 })
 
-/** The identity of a guard that has since died, as a lease written by that guard would have recorded it. */
 export async function deadGuard() {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
   const recorded = await identity(child.pid ?? 0)
@@ -128,7 +117,6 @@ export const readReceipt = async (dir: string) =>
   parseJson(await readFile(receiptPath(dir, guardId, guardRun), 'utf8'), 'receipt')
 export const readLease = async (dir: string) => parseJson(await readFile(leasePath(dir, guardId), 'utf8'), 'lease')
 
-/** The supervisor's end of the lifetime pipe, driven by the test instead of by a real parent process. */
 export function supervisor(connected = true) {
   const messages: ((message: unknown) => void)[] = []
   const lost: (() => void)[] = []

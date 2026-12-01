@@ -16,7 +16,6 @@ const settled = event({ type: 'agent_settled', aborted: false })
 const progress = event({ type: 'tool_execution_start', toolName: 'read' })
 const emit = (stream: string) => `process.stdout.write(${JSON.stringify(stream)});`
 
-/** Runs a stand-in for Pi under the guard, recording its lease and receipt in a scratch batch directory. */
 async function guarded(script: string, options: Partial<Parameters<typeof runWorkerProcess>[0]> = {}) {
   const dir = await scratch()
   const outcome = () =>

@@ -5,15 +5,12 @@ export const spawnMock = vi.fn()
 
 const FAKE_PID = 9_100
 
-/** What one fake process does: print, then exit, or fail to start, or run until it is killed. */
 export type Reply = {
   stdout?: string
   stderr?: string
   status?: number
   startError?: Error
-  /** Error reported by a child that did start. It still exits afterwards. */
   runtimeError?: Error
-  /** Emit `close` even after a start error, as a real child can. */
   closeAfterStartError?: boolean
   hang?: boolean
   before?: () => void
@@ -51,7 +48,6 @@ export class FakeChild extends EventEmitter {
   }
 }
 
-/** Route every spawn through `handler`. Calls are recorded in order. */
 export const fakeProcesses = (handler: (call: Call) => Reply) => {
   const calls: Call[] = []
   const children: FakeChild[] = []

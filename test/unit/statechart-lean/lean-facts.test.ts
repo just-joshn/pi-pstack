@@ -4,7 +4,6 @@ import { loadFacts, readFixture } from './lean-fixtures.ts'
 
 type Path = readonly (string | number)[]
 
-/** `node` with the value at `path` replaced. Missing object keys are added. */
 const setAt = (node: unknown, path: Path, value: unknown): unknown => {
   const [key, ...rest] = path
   if (key === undefined) return value

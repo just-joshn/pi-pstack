@@ -16,10 +16,8 @@ const WORKER_TIMEOUT_MS = 60_000
 export const scriptedModel = fileURLToPath(new URL('./scripted-model.ts', import.meta.url))
 const stdioServer = fileURLToPath(new URL('./stdio-server.ts', import.meta.url))
 
-/** An `mcp.json` entry that starts the harmless echo server and records each start in `marker`. */
 export const echoServer = (marker: string) => ({ command: process.execPath, args: [stdioServer, marker] })
 
-/** The scripted model calls this tool and reports what came back, or why the server's tool is missing. */
 export const echoPrompt = (tool: string) =>
   `FAKE_CALL codemode ${JSON.stringify({
     code: `try { return JSON.stringify(await tools.${tool}({ text: "hi" })) } catch (error) { return "UNAVAILABLE " + error.message }`
@@ -40,10 +38,6 @@ async function git(cwd: string, ...args: string[]) {
   if (run.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${run.stderr}`)
 }
 
-/**
- * An isolated Pi home with no user-level MCP servers, and an empty Git project. `configure` commits the project's
- * `.pi/mcp.json`, so a detached checkout of HEAD holds the same file, as a real worker's checkout would.
- */
 export async function workspace() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'pstack-mcp-')))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
@@ -69,10 +63,6 @@ export async function workspace() {
   }
 }
 
-/**
- * Starts one real Pi worker with pstack's own arguments. Benny workers load no provider extension, so the scripted
- * model is added after those arguments instead; it supplies a model and nothing that touches MCP.
- */
 export async function runWorker(
   ws: Awaited<ReturnType<typeof workspace>>,
   options: { cwd: string; readOnly: boolean; tool: string; mcpGrant?: string }

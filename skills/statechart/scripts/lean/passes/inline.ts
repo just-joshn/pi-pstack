@@ -49,7 +49,6 @@ const isInsideParent = (look: Look, parentStep: Step, child: Block): boolean => 
   return first !== undefined && spanStrictlyInside(parentStep.span, first.span)
 }
 
-/** Fold spawned one-step sub-proofs of the block's last step. `again` is set when it absorbed its continuation. */
 const inlineOnce = (look: Look, block: Block): Inlined => {
   const lastStepId = block.steps.at(-1)
   const parentStep = lastStepId === undefined ? undefined : look.stepById.get(lastStepId)

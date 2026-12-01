@@ -4,7 +4,6 @@ import { join } from 'node:path'
 
 import type { ExtensionToolContext } from '@earendil-works/pi-coding-agent'
 
-// The harness comes first: it pins the Pi binary before src/support.ts reads it.
 import { scriptedModel, type workspace } from './harness.ts'
 import { backgroundWorkers } from '../../../src/internal/background.ts'
 import { registerDelegation } from '../../../src/internal/delegate.ts'
@@ -22,15 +21,12 @@ interface Tool {
   ): Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>
 }
 export interface Operator {
-  /** Answer to every approval dialog; its text is kept in `prompts`. */
   confirm?: boolean | ((message: string) => boolean | Promise<boolean>)
   interactive?: boolean
   trusted?: boolean
-  /** False makes the scripted model look built in, so a call gets past model checks that need its extension. */
   providedByExtension?: boolean
 }
 
-/** The real pstack_delegate tool in a parent whose only model is the offline scripted one. */
 export function delegation(ws: Awaited<ReturnType<typeof workspace>>, operator: Operator = {}) {
   const { confirm = false, interactive = true, trusted = true, providedByExtension = true } = operator
   const tools = new Map<string, Tool>()
@@ -77,7 +73,6 @@ export function delegation(ws: Awaited<ReturnType<typeof workspace>>, operator: 
   }
 }
 
-/** The single worker's outcome: its report summary, session directory and checkout. */
 export function onlyWorker(response: Awaited<ReturnType<ReturnType<typeof delegation>['call']>>) {
   const [block] = response.content
   assert(block?.text !== undefined)
@@ -91,7 +86,6 @@ export const exists = (path: string) =>
     () => true,
     () => false
   )
-/** Names of the worker directories a delegate call created under the parent's artifacts. */
 export async function workerDirectories(ws: Awaited<ReturnType<typeof workspace>>) {
   const root = join(ws.agent, 'pstack', 'sessions')
   const sessions = await readdir(root).catch(() => [])

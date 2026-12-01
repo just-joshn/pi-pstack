@@ -481,7 +481,6 @@ describe('fork identity discovery', () => {
   it('requests and parses fork identity from gh before stack discovery', () => {
     const directory = mkdtempSync(join(tmpdir(), 'watch-pr-fork-'))
     try {
-      // The runtime executes the local `pr` fixture when the reader invokes `gh pr ...`.
       if (process.platform === 'win32') copyFileSync(process.execPath, join(directory, 'gh.exe'))
       else symlinkSync(process.execPath, join(directory, 'gh'))
       writeFileSync(

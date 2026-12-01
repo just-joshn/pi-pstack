@@ -36,7 +36,6 @@ function checkAcyclic(lemmas: ReadonlyMap<string, Lemma>, start: string): void {
 
 type Item = { ref: string; through: Through }
 
-/** What one visible lemma has collected while its uses are walked. */
 type Walk = {
   decl: Decl
   to: Map<string, Through>

@@ -1,11 +1,3 @@
-/**
- * Stand-in for the `origin` CLI, modelled on the installed 2026.09.24 build: the same strict flag handling, the
- * same `pr checks --watch` frames and exit codes, and the same `pr view --checks` layout. It reads only its own
- * scenario table, never the network, and records every call next to the script. It implements the two read-only
- * subcommands pstack uses and rejects everything else, so a test that issues a write would fail.
- *
- * The change number selects a scenario.
- */
 export const FAKE_ORIGIN = `const fs = require('node:fs')
 const path = require('node:path')
 const argv = process.argv.slice(2)
@@ -16,7 +8,6 @@ const fail = (text) => {
   process.exit(1)
 }
 
-// The real CLI rejects unknown flags with its usage text and exit 1.
 const accepted = { 'pr view': ['checks', 'color', 'repo', 'json'], 'pr checks': ['watch', 'color', 'repo'] }
 const [group, subcommand, ...rest] = argv
 const flagNames = accepted[group + ' ' + subcommand]

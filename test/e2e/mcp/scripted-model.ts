@@ -1,5 +1,3 @@
-// An offline Pi model provider for tests. It calls the tool named by a "FAKE_CALL <tool> <json arguments>" line
-// in the prompt, then answers with "RESULT" and the tool's output. It contacts no service.
 import { type AssistantMessage, createAssistantMessageEventStream, type Usage } from '@earendil-works/pi-ai'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
@@ -16,7 +14,6 @@ function textOf(content: unknown) {
 }
 
 export default function (pi: ExtensionAPI) {
-  // pstack finds the extension that provides a worker's model through the commands that extensions register.
   pi.registerCommand('scripted-model', {
     description: 'Marks the offline scripted model as loaded',
     handler: async () => undefined

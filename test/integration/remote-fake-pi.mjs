@@ -1,10 +1,4 @@
 /// <reference types="node" />
-/**
- * A stand-in for the Pi executable on the remote host. It reports what it observed in its final message so a
- * test can see the checkout, arguments and environment a real worker would have had. No model is called.
- * The brief selects behavior: MARK=<file> records that it started, PIDFILE=<file> records its pid,
- * MODE:hang keeps it running until it is killed, and MODE:wrong-model reports another model.
- */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, writeFileSync } from 'node:fs'
 

@@ -34,11 +34,6 @@ const killWaitMs = 25
 const exitCode = 3
 const idleObservationMs = 200
 
-/**
- * A process-group world the test controls. The guard signals only `-leaderPid`; the kernel's answers (a populated
- * group, ESRCH once it is empty) and the worker's reactions are scripted, so these tests need no real process groups
- * and run on every OS.
- */
 function world(options: { ignoreTerm?: boolean; stubborn?: boolean } = {}) {
   const state: { members: number } = { members: 1 }
   const signals: (string | number | undefined)[] = []

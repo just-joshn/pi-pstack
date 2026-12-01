@@ -159,7 +159,6 @@ if (posix) {
     const { channel, sent, tell } = supervisor()
     const real = process.kill.bind(process)
     const group = { pgid: 0 }
-    // The kernel is made to claim the group stays populated, while the real signals still stop the stand-in.
     vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
       if (signal === 0 && pid === -group.pgid) return true
       return real(pid, signal ?? 'SIGTERM')

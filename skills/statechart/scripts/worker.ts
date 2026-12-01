@@ -27,9 +27,7 @@ const writeDraft = (stage: string, files: ReadonlyMap<string, Iterable<string | 
   fs.renameSync(draft, path.join(stage, 'done'))
 }
 
-/** Load the operator's view module, or an empty view when none is named. */
 const loadView = async (viewFile: string | undefined): Promise<{ readonly [name: string]: unknown }> =>
-  // The caller selects the executable view module at runtime.
   viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {}
 
 const runTla = async (stage: string, [specFile, configFile, viewFile]: readonly (string | undefined)[]) => {
@@ -50,7 +48,6 @@ const runLean = async (stage: string, [leanFile, theorem, tactics, viewFile]: re
   return exit
 }
 
-/** Run one staged check and write its output into `stage/done`. Argument one picks `tla` or `lean`. */
 export const workerMain = async (argv: readonly string[]) => {
   try {
     const [mode, stage, ...rest] = argv

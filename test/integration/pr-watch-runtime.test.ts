@@ -11,12 +11,9 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { isRecord } from '../../src/lib/validation.ts'
 import { registerWatchPr, watchPrParameters, type WatchPrOptions } from '../../src/internal/pr-watch.ts'
 import { checkedPayload } from './checked-payload.ts'
-import { type Content, fakeHost, toolCaller } from './watch-host.ts'
+import { alive } from './process-fixtures.ts'
+import { type Content, fakeHost, readJson, toolCaller } from './watch-host.ts'
 
-/**
- * Stand-in for the bundled `watch-pr` executable. The PR number selects a scenario and each call records its
- * argv, environment and pid next to the script. No network, `gh` or `bun` is involved.
- */
 const FIXTURE = `const fs = require('node:fs')
 const path = require('node:path')
 const argv = process.argv.slice(2)
@@ -182,20 +179,6 @@ function parse(response: { content: Content; isError?: boolean }) {
   return { ...checkedPayload(reportSchema, JSON.parse(text)), isError: response.isError === true }
 }
 
-async function readJson(path: string) {
-  const value: unknown = JSON.parse(await readFile(path, 'utf8'))
-  assert(isRecord(value))
-  return value
-}
-
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 const ndjson = async (path: string) => (await readFile(path, 'utf8')).split('\n').filter(Boolean)
 
 test('the schema rejects unsafe or unbounded watch requests before any process starts', () => {

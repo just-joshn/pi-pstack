@@ -28,7 +28,6 @@ import { audited, git, repo } from './repo.ts'
 import { flag, loadedExtensions, nth } from './support.ts'
 
 initTheme('dark', false)
-// The fake host must register its worker-process mock before loading delegation.
 const { workerArgs, workerRoles } = await import('../../src/internal/delegate.ts')
 
 const agentContractCount = 4

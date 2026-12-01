@@ -4,8 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SHIPPED = ROOT
+SHIPPED = Path(__file__).resolve().parents[1]
 REVISIONS = json.loads((SHIPPED / "upstream/revisions.json").read_text())
 
 
@@ -48,7 +47,7 @@ def check_public_resources(upstream):
     def public_resources(root):
         return {
             path.relative_to(root)
-            for pattern in ('skills/*/SKILL.md', 'skills/poteto-mode/playbooks/*.md', 'agents/*.md')
+            for pattern in ("skills/*/SKILL.md", "skills/poteto-mode/playbooks/*.md", "agents/*.md")
             for path in root.glob(pattern)
             if path.is_file()
         }
@@ -56,11 +55,11 @@ def check_public_resources(upstream):
     expected = set().union(*(public_resources(root) for root in upstream))
     actual = public_resources(SHIPPED)
     if expected != actual:
-        differences = [f'{status}: {path.as_posix()}'
-                       for status, paths in [('missing', expected - actual), ('unexpected', actual - expected)]
+        differences = [f"{status}: {path.as_posix()}"
+                       for status, paths in [("missing", expected - actual), ("unexpected", actual - expected)]
                        for path in sorted(paths)]
-        raise SystemExit('Public resources differ from the pinned corpus:\n' + '\n'.join(differences))
-    print(f'Pinned public resources: {len(actual)} files, no additions or omissions')
+        raise SystemExit("Public resources differ from the pinned corpus:\n" + "\n".join(differences))
+    print(f"Pinned public resources: {len(actual)} files, no additions or omissions")
 
 
 def main():

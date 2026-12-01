@@ -7,7 +7,6 @@ import { delegated, fulfilled, type Host, host, sandbox } from './host.ts'
 import { commit, git, repo } from './repo.ts'
 import { flag, loadedExtensions } from './support.ts'
 
-// Load after the fake host registers the subprocess mock.
 const { workerArgs } = await import('../../src/internal/delegate.ts')
 
 const stdio = { command: 'node', args: ['server.js', '--token', 'literal-secret'], exposure: 'direct' }
@@ -31,7 +30,6 @@ interface Options {
   mode?: 'tui' | 'print'
   trusted?: boolean
 }
-/** A parent in `cwd` whose workers only record how they were started. */
 function operator(cwd: string, { confirm = true, mode = 'tui', trusted = true }: Options = {}) {
   const runs: { args: string[]; cwd: string | undefined; grant?: unknown; mode?: number }[] = []
   const prompts: string[] = []

@@ -105,7 +105,6 @@ type TaintIndex = {
   taint: ReadonlyMap<string, Taint>
 }
 
-/** Everything a declaration reaches through its uses, other than the target and a sorryAx its own sorries explain. */
 const reachedTaint = (index: TaintIndex, d: Decl): Taint => {
   const result = directDeclTaint(d, index.targetUserName)
   const seen = new Set<string>([d.name])
@@ -176,7 +175,6 @@ const targetErrors = (facts: Facts) =>
 
 const firstLineOf = (text: string): string | undefined => text.split(/\r?\n/)[0]?.trim()
 
-/** Text of the smallest step that an event with no assigned goals took and `accept` approves. Ties go to the later event. */
 const smallestStepText = (input: StepLookup, accept: (ev: Event, step: Step) => boolean): string | undefined => {
   let best: { text: string; size: number } | undefined
   for (const ev of input.allEvents) {
@@ -218,7 +216,6 @@ type MarkContext = {
   directCoveredKeys: Set<string>
 }
 
-/** Marks that come from the block's own steps. Returns the error label to show. */
 const markSteps = (ctx: MarkContext, block: Block, marks: Set<Mark>, childHasError: boolean): string | undefined => {
   let errorLabel = block.errorLabel
   for (const sid of block.steps) {
@@ -232,7 +229,6 @@ const markSteps = (ctx: MarkContext, block: Block, marks: Set<Mark>, childHasErr
   return errorLabel
 }
 
-/** Marks that come from how a leaf block's last goal ended. Returns the error label to show. */
 const markLeaf = (ctx: MarkContext, block: Block, marks: Set<Mark>, label: string | undefined): string | undefined => {
   const lastGoal = ctx.goalById.get(block.last)
   if (block.into.length !== 0 || !lastGoal) return label
@@ -286,7 +282,6 @@ type StepDoubts = {
   stepOwnDoubtKeys: Map<StepId, Set<string>>
 }
 
-/** Which steps carry the target's own sorries and errors, found by position. */
 const locateStepDoubts = (input: {
   facts: Facts
   script: Script
@@ -343,7 +338,6 @@ const summarizeTargetDoubts = (facts: Facts, trust: Trust): TargetDoubts => {
   }
 }
 
-/** With no mark on any block, put the target's doubt on each root so the chart never looks clean. */
 const markRootsWithTargetDoubt = (input: {
   roots: readonly RootBlock[]
   doubts: TargetDoubts

@@ -29,7 +29,6 @@ const SHA_LENGTH = 40
 const PR_ONE = 1
 const PR_TWO = 2
 const PR_THREE = 3
-/** Two previews that reach the forge, each one PR view plus one default-branch lookup. */
 const PR_CALLS = 4
 const head = 'a'.repeat(SHA_LENGTH)
 const changedHead = 'b'.repeat(SHA_LENGTH)
@@ -56,11 +55,8 @@ interface Status {
   baseRefName: string
 }
 interface Forge {
-  /** Default branch reported by the repository. */
   trunk?: string | (() => string)
-  /** PRs already merged before this attempt, as after an interrupted run. */
   landed?: number[]
-  /** Base branch each PR reports. */
   base?: (number: number) => string
 }
 
@@ -467,12 +463,9 @@ test('only a MERGED PR on trunk at the approved head counts as landed, and only 
     [PR_TWO, false],
     [PR_THREE, false]
   ])
-  // Merged into a stack branch, or at a different head, has not landed.
   expect(landedOf([merged(PR_ONE, { baseRefName: 'feature' }), readyPr(PR_TWO)])).toStrictEqual([])
   expect(landedOf([merged(PR_ONE, { headRefOid: 'changed' }), readyPr(PR_TWO)])).toStrictEqual([])
-  // A closed-unmerged PR is neither landed nor ready.
   expect(landedOf([merged(PR_ONE, { state: 'CLOSED' })])).toStrictEqual([])
-  // A landed PR above an open one cannot extend the prefix.
   expect(landedOf([readyPr(PR_ONE), merged(PR_TWO)])).toStrictEqual([[PR_ONE, false]])
 })
 

@@ -16,7 +16,6 @@ const HIDDEN_BY_VIEW = 2
 const REDUCED = 2
 const HIDDEN_BLOCKS = 2
 
-/** Everything `buildReport` takes for a recorded fixture, so a test can change one part. */
 const parts = (name: string, facts: Facts = loadFacts(name)) => {
   const { script } = facts
   if (!script) throw new Error(`${name} has no script`)

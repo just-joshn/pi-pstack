@@ -337,7 +337,6 @@ export const isSyntheticNativeAx = (name: string): boolean => NATIVE_AXIOM_RE.te
 
 export const sortUnique = (items: Iterable<string>): string[] => [...new Set(items)].sort(byText)
 
-/** A lookup that must succeed. A miss means the pass that built the map has a bug. */
 export const must = <K, V>(map: ReadonlyMap<K, V>, key: K): V => {
   const value = map.get(key)
   if (value === undefined) throw new Error(`Missing key ${String(key)}.`)
@@ -346,7 +345,6 @@ export const must = <K, V>(map: ReadonlyMap<K, V>, key: K): V => {
 
 export const edgeKey = (edge: { from: string; to: string }): string => `${edge.from}\0${edge.to}`
 
-/** Breadth-first order from the target, with each lemma's first discoverer as its parent. */
 export const traceFromTarget = (graph: LemmaGraph) => {
   const parent = new Map<string, string | undefined>([[graph.target, undefined]])
   const order: string[] = [graph.target]
@@ -367,7 +365,6 @@ export const hypSig = (h: Hyp): string => (h.value !== undefined ? `${h.type} :=
 export const isTypeBinder = (h: Hyp): boolean =>
   h.type === 'Type' || h.type.startsWith('Type ') || h.type === 'Sort' || h.type.startsWith('Sort ')
 
-/** What a node that rests on doubt says it depends on. */
 export const dependsOnLabel = (kinds: ReadonlySet<DoubtKind> | undefined): string => {
   const parts = [
     ...(kinds?.has('sorry') ? ['unproven gap'] : []),
@@ -378,7 +375,6 @@ export const dependsOnLabel = (kinds: ReadonlySet<DoubtKind> | undefined): strin
   return parts.length === 0 ? 'Depends on unproven gap' : `Depends on ${parts.join(' / ')}`
 }
 
-/** Edge keys along consecutive names of a path. */
 export const pathEdgeKeys = (path: readonly string[]): string[] =>
   path.flatMap((from, i) => {
     const to = path[i + 1]

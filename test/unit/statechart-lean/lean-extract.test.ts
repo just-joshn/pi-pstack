@@ -48,7 +48,6 @@ afterEach(() => {
   for (const made of dirs.splice(0)) fs.rmSync(made, { recursive: true, force: true })
 })
 
-/** A Lean that reports its version, answers `lake setup-file`, and writes `lines` when it runs Extract.lean. */
 const fakeLean = (options: { lines: string[]; extractor?: Partial<Reply>; lake?: Reply }) =>
   fakeProcesses((call: Call) => {
     if (call.args[0] === '--version') return { stdout: BANNER }

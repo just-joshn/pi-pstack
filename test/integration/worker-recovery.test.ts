@@ -38,7 +38,6 @@ const pgid = 4102
 const guard = { pid: guardPid, start: 'ps:guard' }
 const group = { pgid, start: 'ps:group' }
 
-/** What the kernel is scripted to answer about the lease's guard and group; the real probes are tested with processes. */
 function kernelSays(answers: { guard: 'alive' | 'gone'; group: 'alive' | 'gone' }) {
   kernel.guard.mockResolvedValue(answers.guard)
   kernel.group.mockResolvedValue(answers.group)

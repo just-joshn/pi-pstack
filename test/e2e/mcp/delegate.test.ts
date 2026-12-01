@@ -5,7 +5,6 @@ import { expect, test, vi } from 'vitest'
 import { delegation, exists, onlyWorker, workerDirectories } from './delegation.ts'
 import { echoPrompt, echoServer, starts, workspace } from './harness.ts'
 
-// Each case starts real Pi 1.7.0 processes: a model probe and the worker itself.
 const real = { timeout: 120_000 }
 const worker = { mode: 'single', role: 'general-purpose', model: 'scripted/echo', thinking: 'off', readOnly: false }
 const askForEcho = { ...worker, tasks: [echoPrompt('mcp__fixture__echo')] }
@@ -97,7 +96,6 @@ test('a project config changed after approval starts neither the old nor the new
   const approved = ws.marker('approved')
   const swapped = ws.marker('swapped')
   await ws.configure({ fixture: echoServer(approved) })
-  // The operator is looking at the dialog when the file changes under it.
   const operator = delegation(ws, {
     confirm: async () => {
       await ws.configure({ fixture: echoServer(swapped) })

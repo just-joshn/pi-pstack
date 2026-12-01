@@ -11,7 +11,8 @@ import { isRecord } from '../../src/lib/validation.ts'
 import { registerWatchPr, type WatchPrOptions, watchPrParameters } from '../../src/internal/pr-watch.ts'
 import { checkedPayload } from './checked-payload.ts'
 import { FAKE_ORIGIN } from './fake-origin.ts'
-import { type Content, fakeHost, toolCaller } from './watch-host.ts'
+import { alive } from './process-fixtures.ts'
+import { type Content, fakeHost, readJson, toolCaller } from './watch-host.ts'
 
 const scenario = {
   passes: 1,
@@ -122,20 +123,6 @@ function parseHandle(response: { content: Content; isError?: boolean }) {
   return { ...checkedPayload(handleSchema, JSON.parse(text)), isError: response.isError === true }
 }
 
-async function readJson(path: string) {
-  const value: unknown = JSON.parse(await readFile(path, 'utf8'))
-  assert(isRecord(value))
-  return value
-}
-
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 const origin = { forge: 'origin' } as const
 
 test('the schema accepts the Origin forge and rejects any other', () => {
@@ -198,7 +185,6 @@ test('the watch keeps each distinct check frame once and the status text as evid
   const evidence = await readFile(response.evidence, 'utf8')
   expect(response.evidence).toBe(join(h.evidenceDir, `${response.id}.log`))
   expect(evidence.startsWith(`# origin ${CHECKS_ARGV(1).join(' ')} --repo=acme/widgets\n`)).toBe(true)
-  // The repeated poll is kept once, and the last frame is the CLI's final list.
   expect(evidence.match(/Refreshing checks status/g)).toHaveLength(2)
   expect(evidence).toContain('# origin pr view 1 --checks --color=never --repo=acme/widgets\nWidget fix #1')
   expect(evidence.indexOf('build: completed (success)')).toBeLessThan(evidence.indexOf('# origin pr view'))

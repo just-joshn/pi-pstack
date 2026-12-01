@@ -23,7 +23,6 @@ const hypMap = (goal: Goal, hyps: readonly Hyp[]): Map<string, string> =>
     })
   )
 
-/** Hypotheses `goal` has beyond `base`, tagged with `prefix`. Type binders are ignored. */
 const addedHyps = (prefix: string, base: Goal, goal: Goal, hyps: readonly Hyp[]): string[] => {
   const baseMap = hypMap(base, hyps)
   return goal.hyps.flatMap((hid) => {
@@ -89,7 +88,6 @@ const subtreeGoalSig = (ctx: Ctx, block: Drawn, parentLastGoal: Goal | undefined
 const hasErrorInSubtree = (block: Drawn): boolean =>
   block.errorLabel !== undefined || block.into.some(hasErrorInSubtree)
 
-/** Pairwise merge of the children both blocks have, in order. Extra children of either side stay as they are. */
 const mergeChildren = (ctx: Ctx, target: Drawn, extra: Drawn): Drawn[] => {
   const targetLast = lastGoalOf(ctx, target)
   const extraLast = lastGoalOf(ctx, extra)
@@ -132,7 +130,6 @@ type ChildItem = {
   goalSig: string
 }
 
-/** Merge children with identical tactics and goals. Marked or failing subtrees never merge. */
 const mergeExact = (ctx: Ctx, items: readonly ChildItem[]): ChildItem[] => {
   const merged: ChildItem[] = []
   const indexByKey = new Map<string, number>()
@@ -152,7 +149,6 @@ const mergeExact = (ctx: Ctx, items: readonly ChildItem[]): ChildItem[] => {
 
 const MIN_TACTIC_GROUP = 3
 
-/** Fold groups of three or more children that run the same tactics, even on different goals. */
 const mergeByTactic = (ctx: Ctx, items: readonly ChildItem[]): Drawn[] => {
   const counts = new Map<string, number>()
   for (const item of items) {

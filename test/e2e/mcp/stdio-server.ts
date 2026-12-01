@@ -1,5 +1,3 @@
-// A harmless MCP server over stdio with one read-only echo tool. Each start appends a line to the file named
-// by its first argument, which is how a test sees whether Pi started it.
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -27,7 +25,6 @@ function answer(method: unknown, params: unknown): object {
 
 createInterface({ input: process.stdin }).on('line', (line) => {
   const request: unknown = JSON.parse(line)
-  // Notifications carry no id and get no reply.
   if (!isRecord(request) || request.id === undefined) return
   const result = answer(request.method, request.params)
   process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: request.id, result })}\n`)

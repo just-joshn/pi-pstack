@@ -50,7 +50,6 @@ type Choices = {
   hidden: Set<string>
 }
 
-/** Ask the view about each lemma. Hiding anything that carries doubt is refused. */
 const collectChoices = (input: { graph: LemmaGraph; trust: Trust; view: CheckedLeanView; ordered: string[] }) => {
   const { graph, trust, view } = input
   const choices: Choices = { labels: new Map(), groups: new Map(), hidden: new Set() }
@@ -82,7 +81,6 @@ const collectChoices = (input: { graph: LemmaGraph; trust: Trust; view: CheckedL
   return choices
 }
 
-/** Rewire one lemma's edges across hidden lemmas, keeping their axioms and library uses. */
 const bridgeLemma = (input: { graph: LemmaGraph; hidden: ReadonlySet<string>; name: string; lemma: Lemma }): Lemma => {
   const { graph, hidden, name, lemma } = input
   const to = new Map<string, Through>()

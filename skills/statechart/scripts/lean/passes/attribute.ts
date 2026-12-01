@@ -38,7 +38,6 @@ const pickMine = (input: {
     .sort((a, b) => (beforeRank.get(a) ?? Number.MAX_SAFE_INTEGER) - (beforeRank.get(b) ?? Number.MAX_SAFE_INTEGER))
 }
 
-/** Subgoals this step declared that could be opened by one of its own closed goals. */
 const buildPool = (input: {
   ev: Event
   mine: readonly GoalId[]
@@ -57,7 +56,6 @@ const buildPool = (input: {
   )
 }
 
-/** Split the pool among the closed goals by reach, then hand leftovers to the first one. */
 const assignOpens = (input: {
   ev: Event
   mine: readonly GoalId[]

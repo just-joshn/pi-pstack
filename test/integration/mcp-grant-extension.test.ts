@@ -20,7 +20,6 @@ async function grantFile(contents: string) {
   return path
 }
 
-/** The extension in a stub Pi that reports `flag` as its flag value and records what it registers. */
 function load(flag: string | undefined) {
   const flags: string[] = []
   const registered: [string, unknown][] = []

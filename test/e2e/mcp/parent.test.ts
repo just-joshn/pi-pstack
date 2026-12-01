@@ -3,7 +3,6 @@ import { expect, test } from 'vitest'
 import { echoPrompt, echoServer, starts, workspace } from './harness.ts'
 import { runParent } from './parent.ts'
 
-// Each case starts a real Pi 1.7.0 parent with the pstack extension, whose model calls pstack_delegate.
 const real = { timeout: 120_000 }
 const request = (task: string) => ({
   mode: 'single',

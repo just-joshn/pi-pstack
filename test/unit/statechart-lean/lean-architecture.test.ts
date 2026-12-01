@@ -6,7 +6,6 @@ import { describe, expect, test } from 'vitest'
 
 const scripts = fileURLToPath(new URL('../../../skills/statechart/scripts/', import.meta.url))
 
-/** The pinned toolchain release is data, so the one non-TypeScript file pure modules may reach. */
 const ALLOWED_DATA = ['lean/lean-pin.json']
 
 const posix = (file: string) => file.split(path.sep).join('/')
@@ -20,7 +19,6 @@ const sources = (target: string): string[] => {
     .filter((file) => fs.statSync(path.join(scripts, file)).isFile())
 }
 
-// Load each target in a child process and record every module edge Node resolves.
 const RECORD = `
 import { registerHooks } from "node:module";
 const edges = [];

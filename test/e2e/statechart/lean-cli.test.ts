@@ -3,22 +3,21 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
+import { alive } from '../../integration/process-fixtures.ts'
 import { corpusDir, corpusNames, readFixture } from '../../unit/statechart-lean/lean-fixtures.ts'
 
 const ENTRY = path.join(import.meta.dirname, '..', '..', '..', 'skills', 'statechart', 'scripts', 'statechart.ts')
 const LAUNCHER = path.join(path.dirname(ENTRY), 'statechart')
 const TIMEOUT_MS = 30_000
 const POLL_MS = 50
-const POLL_LIMIT = 100
+const POLL_TIMEOUT_MS = 5000
 const SIGINT_EXIT = 130
 const SIGTERM_EXIT = 143
 
 let dir: string
 
-/** Environment names are upper snake case, which the naming rule rejects as object keys. */
 const envOf = (entries: [string, string][]): NodeJS.ProcessEnv => Object.fromEntries(entries)
 
 const run = (args: string[], env: NodeJS.ProcessEnv = {}) =>
@@ -144,15 +143,6 @@ describe('statechart CLI Lean input checks', () => {
   })
 })
 
-const processAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
 const signalCases =
   process.platform === 'win32'
     ? []
@@ -185,8 +175,13 @@ describe('statechart CLI stopped by a signal', () => {
     child.stderr.on('data', (chunk: string) => {
       stderr += chunk
     })
-    for (let i = 0; i < POLL_LIMIT && !fs.existsSync(marker); i++) await sleep(POLL_MS)
-    expect(fs.existsSync(marker), 'extractor did not start in time').toBe(true)
+    await expect
+      .poll(() => fs.existsSync(marker), {
+        timeout: POLL_TIMEOUT_MS,
+        interval: POLL_MS,
+        message: 'extractor did not start in time'
+      })
+      .toBe(true)
     const extractorPid = Number(fs.readFileSync(marker, 'utf8').trim())
 
     child.kill(signal)
@@ -195,7 +190,12 @@ describe('statechart CLI stopped by a signal', () => {
     expect(stderr).toContain(`${signal} stopped the check`)
     expect(fs.existsSync(out)).toBe(false)
     expect(fs.readdirSync(dir).filter((name) => name.includes('.statechart-'))).toStrictEqual([])
-    for (let i = 0; i < POLL_LIMIT && processAlive(extractorPid); i++) await sleep(POLL_MS)
-    expect(processAlive(extractorPid), 'extractor survived signal cleanup').toBe(false)
+    await expect
+      .poll(() => alive(extractorPid), {
+        timeout: POLL_TIMEOUT_MS,
+        interval: POLL_MS,
+        message: 'extractor survived signal cleanup'
+      })
+      .toBe(false)
   })
 })

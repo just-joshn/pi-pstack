@@ -1,5 +1,9 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
 import type { ExtensionCommandContext, ExtensionToolContext } from '@earendil-works/pi-coding-agent'
 
+import { isRecord } from '../../src/lib/validation.ts'
 import { testContext, testPi } from './pi-fixture.ts'
 
 export type Content = { type: string; text?: string }[]
@@ -73,4 +77,10 @@ export function toolCaller(tool: Tool, ctx: Context) {
         : new Promise<void>((resolve) => waiters.push({ pattern, resolve }))
     return { done: tool.execute('call', params, signal, onUpdate, ctx), updates, until }
   }
+}
+
+export async function readJson(path: string) {
+  const value: unknown = JSON.parse(await readFile(path, 'utf8'))
+  assert(isRecord(value))
+  return value
 }

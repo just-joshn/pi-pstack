@@ -58,7 +58,6 @@ type Chart = {
   isPartial: boolean
 }
 
-/** Where one block sits in its tree. */
 type Frame = {
   block: Drawn
   stableId: string
@@ -71,7 +70,6 @@ type Frame = {
   rootWhere: RootWhere
 }
 
-/** What the box text needs to know about one block. */
 type Box = {
   frame: Frame
   entryGoal: Goal | undefined
@@ -95,7 +93,6 @@ const foldedLine = (box: Box): string => {
   return clipLine(`×${block.times}${tags ? ` (${tags})` : ''}`, LINE_WIDTH)
 }
 
-/** Assumptions the box shows, capped at BLOCK_HYPS, and a line for the ones left out. */
 const shownAssumptions = (box: Box) => {
   const shownEntry = box.entryAdded.slice(0, BLOCK_HYPS).map((h) => hypLine('+ ', h))
   const room = Math.max(0, BLOCK_HYPS - shownEntry.length)
@@ -278,7 +275,6 @@ const edgeLabelOf = (chart: Chart, frame: Frame): string | undefined => {
   return clipLine(rendered.join(', '), width)
 }
 
-/** Draw a block and everything under it. Ids count up from `start` in pre-order. */
 const emitBlock = (chart: Chart, frame: Frame, start: number): Emitted => {
   const { block, stableId, ancestorRawTags, ancestorTainted } = frame
   const id = `b${start}`

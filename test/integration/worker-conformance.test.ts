@@ -8,7 +8,6 @@ import { delegated, fulfilled, host, model, noRepository } from './host.ts'
 import { commit, git, repo } from './repo.ts'
 import { flag } from './support.ts'
 
-// Load after the fake host registers the subprocess mock.
 const { workerArgs } = await import('../../src/internal/delegate.ts')
 
 test('a read-only verification with an explicit SHA reads that detached revision, not the current checkout', async () => {

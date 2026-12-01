@@ -18,7 +18,6 @@ import { flag } from './support.ts'
 const run = 'run-1'
 const at = '2026-01-01T00:00:00.000Z'
 
-/** A worker that ran under a session which then died: a finished session on disk, an unsettled status, a lease. */
 async function crashedWorker(options: { mode?: 'tui' | 'print' } = {}) {
   const executions: string[] = []
   const h = host({

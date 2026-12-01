@@ -50,7 +50,6 @@ vi.mock('../../src/internal/worker-process.ts', () => ({
   }) satisfies typeof runWorkerProcess
 }))
 
-// Vitest loads this module once per test file, so each file gets a sandbox and removes its own.
 export const sandbox = await mkdtemp(join(tmpdir(), 'pi-pstack-test-'))
 process.env.PI_CODING_AGENT_DIR = sandbox
 const { default: extension } = await import('../../extensions/pstack.ts')

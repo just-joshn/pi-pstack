@@ -8,7 +8,6 @@ import { check } from '../../skills/statechart/scripts/run.ts'
 
 const fixtures = fileURLToPath(new URL('../../tests/fixtures/statechart-check/', import.meta.url))
 
-// Counter.tla walks x through 0, 1, and 2 before the broken invariant.
 const counterStates = 3
 
 vi.mock('node:child_process', async (original) => {
@@ -22,7 +21,6 @@ vi.mock('node:child_process', async (original) => {
   }
 })
 
-// The transcripts and DOT were recorded from TLC 1.7.4 for Counter.tla and Counter.cfg.
 test('checks a counter and marks the broken invariant on its graph', async () => {
   vi.stubEnv('JAVA', 'fixture-java')
   vi.stubEnv('TLA2TOOLS', path.join(fixtures, 'unused.jar'))

@@ -8,7 +8,6 @@ import {
   SettingsManager
 } from '@earendil-works/pi-coding-agent'
 
-// This script is copied into an install without the repository, so it keeps its guards inline.
 const [packageName, proofFixture] = process.argv.slice(2)
 if (!packageName || !proofFixture) throw new Error('Expected the installed package name and Lean proof fixture')
 

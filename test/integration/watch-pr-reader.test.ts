@@ -78,8 +78,6 @@ function parseCall(line: string): FixtureCall {
   return { match, argv }
 }
 
-// Node runs this file when `gh`/`git` is the symlinked runtime and the first
-// argument names a sibling script, so `gh pr view` lands here as `view`.
 const HANDLER = `const fs = require("node:fs");
 const path = require("node:path");
 const config = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures.json"), "utf8"));
@@ -472,7 +470,6 @@ test('does not spawn a query once the deadline has already passed', async () => 
   const controller = new AbortController()
   controller.abort(new Error('watch deadline expired'))
   const reader = new GhGitHubReader(controller.signal)
-  // No fixture is installed, so a spawn attempt would surface as ENOENT.
   await expect(reader.originRepo()).rejects.toThrow('watch deadline expired')
 })
 

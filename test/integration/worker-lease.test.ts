@@ -100,10 +100,8 @@ if (posix) {
     expect(groupExists(worker.pgid)).toBe(true)
     expect(await groupStatus({ pgid: worker.pgid, start })).toBe('alive')
     expect(await groupStatus({ pgid: worker.pgid, start: null })).toBe('alive')
-    // The recorded leader is a different process than the one holding the group ID now: the ID was reused.
     const kind = String(start).split(':')[0]
     expect(await groupStatus({ pgid: worker.pgid, start: `${kind}:another incarnation` })).toBe('gone')
-    // A token this host cannot compare must not be read as proof of absence.
     expect(await groupStatus({ pgid: worker.pgid, start: 'unknown-kind:1' })).toBe('alive')
 
     killGroup(worker.pgid)

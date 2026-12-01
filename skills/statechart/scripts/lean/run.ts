@@ -21,7 +21,6 @@ function readFactsFile(file: string) {
   return fs.readFileSync(file, 'utf8')
 }
 
-/** The Lean version a `lean-toolchain` pins, or undefined without one. Unsupported pins throw. */
 const pinnedVersionOf = (pkg: PackageRoot): string | undefined => {
   if (!pkg.toolchainFile) return undefined
   return assertSupportedLean(parseLeanToolchain(fs.readFileSync(pkg.toolchainFile, 'utf8')))
@@ -110,7 +109,6 @@ export async function extractFactsBatch(input: {
   return runExtractor({ pkg, absFile, toolchain, theorems: input.theorems, setup, signal: input.signal })
 }
 
-/** Test seam: read facts recorded earlier instead of running Lean. */
 const replayFacts = (replay: string, input: { file: string; theorem: string }): Facts => {
   const replayFile =
     fs.existsSync(replay) && fs.statSync(replay).isDirectory() ? path.join(replay, 'facts.json') : replay
