@@ -30,6 +30,7 @@ CHANGED:
 FIXED:
 
 - Record `pstack.worker` entries for foreground delegations as well as background batches, and point todo-widget overflow text to `pstack_plan show` instead of the removed `/pstack-status` command.
+- Development installs override `cross-spawn` 7.0.x with 7.1.2 to fix GHSA-ghv9-86vm-4v8m, so `npm audit` passes again. Pi 1.7.0 still bundles cross-spawn 7.0.6.
 
 ## 0.5.3 (2026-11-29)
 
