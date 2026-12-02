@@ -1,10 +1,12 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
+import * as workerLease from '../../src/internal/worker-lease.mjs'
 import { parseJson } from '../../src/lib/validation.ts'
 import {
+  acquireClaim,
   type Lease,
   guardSupported,
   publishReceipt,
@@ -125,6 +127,34 @@ test('a failure to read earlier workers is reported and does not stop the sessio
   await writeFile(join(h.artifacts, 'workers'), 'not a directory')
   await h.emit('session_start')
   expect(h.notifications).toEqual([expect.stringMatching(/^Could not reconcile earlier workers: /)])
+})
+
+test('waiting for a live SDK writer refreshes its state when the attempt receipts shutdown', async () => {
+  const w = await crashedWorker()
+  await acquireClaim(w.dir, { id: w.id, run, kind: 'sdk', owner: { pid: process.pid, start: null } })
+  expect(await listed(w.h)).toEqual([
+    expect.objectContaining({
+      id: w.id,
+      state: 'interrupted',
+      writer: expect.objectContaining({ settled: false, reason: 'guard-live' })
+    })
+  ])
+
+  const guardStatus = workerLease.guardStatus
+  vi.spyOn(workerLease, 'guardStatus').mockImplementationOnce(async (owner) => {
+    const state = await guardStatus(owner)
+    await publishReceipt(w.dir, { v: 1, id: w.id, run, outcome: 'exited', exit: null, by: 'sdk', at })
+    return state
+  })
+
+  expect(readResult(await w.h.call('pstack_workers', { action: 'wait', id: w.id }))).toMatchObject({
+    id: w.id,
+    writer: { settled: true, proof: 'receipt', outcome: 'exited' }
+  })
+})
+
+test('waiting for a worker requires an id', async () => {
+  await expect(host().call('pstack_workers', { action: 'wait' })).rejects.toThrow('Worker id is required to wait')
 })
 
 if (posix) {
