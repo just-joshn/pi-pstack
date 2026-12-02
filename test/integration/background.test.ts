@@ -432,7 +432,7 @@ async function listedAs(list: () => Promise<Listed[]>, expected: Map<string, str
 }
 
 test('background workers return at once, keep running, and can be listed and stopped', async () => {
-  const { call, list, finish, timeouts } = longRunningWorkers()
+  const { h, call, list, finish, timeouts } = longRunningWorkers()
   const started = await call(startedShape, 'pstack_delegate', {
     mode: 'swarm',
     tasks: ['own PR 1', 'own PR 2'],
@@ -455,7 +455,9 @@ test('background workers return at once, keep running, and can be listed and sto
     [one, 'stopped'],
     [two, 'done']
   ])
-  expect(await listedAs(list, stoppedAndDone)).toStrictEqual(stoppedAndDone)
+  const stopped = await listedAs(list, stoppedAndDone)
+  const settlement = h.entries.filter((entry) => entry.customType === 'pstack.worker').at(-1)?.data
+  expect(stopped, JSON.stringify(settlement)).toStrictEqual(stoppedAndDone)
   const after = await list()
   const done = after.find((w) => w.id === two)
   expect(await readFile(done?.report ?? '', 'utf8')).toBe('owner report')

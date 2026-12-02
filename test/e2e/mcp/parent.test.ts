@@ -29,7 +29,7 @@ test('a real parent asks its operator, and an approved worker reaches the projec
   expect(outcome.isError).toBe(false)
   expect(outcome.text).toContain('echo:hi')
   expect(outcome.prompts).toHaveLength(1)
-  expect(outcome.prompts[0]).toContain(marker)
+  expect(outcome.prompts[0]).toContain(JSON.stringify(marker))
   expect(await starts(marker)).toBe(1)
 })
 

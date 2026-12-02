@@ -16,6 +16,7 @@ test(
   async () => {
     const ws = await workspace()
     const marker = ws.marker('fixture')
+    const encodedMarker = JSON.stringify(marker)
     const server = echoServer(marker)
     await ws.configure({ fixture: server })
     const operator = delegation(ws, { confirm: true })
@@ -28,9 +29,11 @@ test(
     expect(path, 'a detached checkout, not the parent project').not.toBe(ws.project)
     expect(await exists(join(path, '.pi', 'mcp.json')), 'the checkout holds the project config Pi ignores').toBe(true)
     expect(operator.prompts).toHaveLength(1)
-    expect(operator.prompts[0]).toContain(marker)
+    expect(operator.prompts[0]).toContain(encodedMarker)
     expect(await exists(join(sessionDir, 'mcp-grant.json'))).toBe(false)
-    expect(JSON.stringify(operator.entries), 'the session records digests, not the entry').not.toContain(marker)
+    expect(JSON.stringify(operator.entries), 'the session records digests, not the entry').not.toContain(
+      encodedMarker.slice(1, -1)
+    )
     expect(operator.entries).toMatchObject([
       { customType: 'pstack.authorization', data: { action: 'mcp-worker', servers: [{ name: 'fixture' }] } },
       { customType: 'pstack.worker', data: { workers: [expect.objectContaining({ sessionDir, status: 'queued' })] } },
@@ -124,7 +127,7 @@ test('resuming asks again about the entry as it is now, and a denial starts noth
   const resume = { mode: 'single', resume: sessionDir, tasks: [echoPrompt('mcp__fixture__echo')] }
   const denied = delegation(ws, { confirm: false })
   await expect(denied.call(resume)).rejects.toThrow(/not authorized/)
-  expect(denied.prompts[0], 'it asks about the changed entry').toContain(second)
+  expect(denied.prompts[0], 'it asks about the changed entry').toContain(JSON.stringify(second))
   expect(await starts(second)).toBe(0)
 
   const approved = delegation(ws, { confirm: true })
