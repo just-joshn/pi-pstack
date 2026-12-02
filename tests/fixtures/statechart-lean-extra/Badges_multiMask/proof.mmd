@@ -1,0 +1,20 @@
+---
+title: "multiMask - proof"
+---
+flowchart TD
+  subgraph g0 ["Case 1"]
+    b0("True<br/>────────<br/>Proven")
+  end
+  subgraph g1 ["Case 2"]
+    b1("True<br/>────────<br/>Proven")
+  end
+  subgraph lg ["Legend"]
+    lg0["Sub-proof root"]
+    lg1["Partial proof: term-mode parts omitted"]
+  end
+  classDef subRoot fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#3730a3
+  classDef note fill:#fafafa,stroke:#d4d4d8,stroke-width:1px,color:#52525b
+  class b0 subRoot
+  class b1 subRoot
+  class lg0 subRoot
+  class lg1 note

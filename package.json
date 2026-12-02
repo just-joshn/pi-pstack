@@ -1,7 +1,7 @@
 {
   "name": "pi-pstack-workflow-kit",
-  "version": "0.5.3",
-  "description": "Map-driven pstack and Team Kit workflows for Pi",
+  "version": "0.6.0",
+  "description": "Native pstack and Team Kit workflows for Pi",
   "homepage": "https://github.com/just-joshn/pi-pstack#readme",
   "bugs": {
     "url": "https://github.com/just-joshn/pi-pstack/issues"
@@ -16,8 +16,15 @@
     "pi-package"
   ],
   "files": [
+    "extensions/",
     "src/",
-    "!src/**/node_modules",
+    "skills/",
+    "agents/",
+    "upstream/",
+    "automations/",
+    "licenses/",
+    "docs/guide/",
+    "!**/node_modules",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -31,7 +38,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "dev": "pi -e ./src/index.ts",
+    "dev": "pi -e ./extensions/pstack.ts",
     "check": "biome ci --error-on-warnings . && tsc --noEmit",
     "lint": "biome lint --error-on-warnings .",
     "format": "biome format --write .",
@@ -41,21 +48,29 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "bench": "node benchmarks/catalog.ts",
+    "bench": "node benchmarks/playbooks.ts",
     "audit": "npm audit --audit-level=high",
     "pack:check": "npm pack --dry-run --ignore-scripts",
     "test:package": "node scripts/smoke-package.ts",
     "verify": "npm run check && npm run test:coverage && npm run audit && npm run pack:check && npm run test:package"
+  },
+  "dependencies": {
+    "commander": "15.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
-    "commander": "15.1.0",
     "typebox": "1.4.7",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
+  },
+  "overrides": {
+    "@earendil-works/pi-coding-agent@1.7.0": {
+      "minimatch": "11.0.8"
+    },
+    "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -65,10 +80,10 @@
   },
   "pi": {
     "extensions": [
-      "src/index.ts"
+      "extensions/pstack.ts"
     ],
     "skills": [
-      "src/skills"
+      "skills"
     ]
   }
 }

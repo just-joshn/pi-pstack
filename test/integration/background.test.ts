@@ -7,9 +7,9 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { expect, test, vi } from 'vitest'
 
-import { backgroundWorkers, listWorkers } from '../../src/background.ts'
-import * as support from '../../src/support.ts'
-import { busyPaths } from '../../src/worktrees.ts'
+import { backgroundWorkers, listWorkers } from '../../src/internal/background.ts'
+import * as fsLib from '../../src/lib/fs.ts'
+import { busyPaths } from '../../src/internal/worktrees.ts'
 import { host, noRepository, readResult } from './host.ts'
 import { flag } from './support.ts'
 
@@ -59,8 +59,51 @@ function longRunningWorkers() {
     release.get(id)?.()
   }
   const waiting = (id: string) => release.has(id)
-  return { call, list, finish, waiting, timeouts, artifacts: h.artifacts }
+  return { h, call, list, finish, waiting, timeouts, artifacts: h.artifacts }
 }
+
+test('pausing the session settles running delegates before saving the resume note', async () => {
+  const { h, call, list, waiting, finish, artifacts } = longRunningWorkers()
+  h.ctx.ui.setWidget = vi.fn()
+  await h.emit('session_start')
+  const start = () => call(startedShape, 'pstack_delegate', { mode: 'single', tasks: ['observe'], background: true })
+  const first = (await start()).background[0]
+  assert(first)
+  await vi.waitFor(() => expect(waiting(first.id)).toBe(true))
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-workers', [`${first.id} running`])
+  await h.cmd('pstack-pause')
+  expect(h.ctx.ui.setWidget).toHaveBeenLastCalledWith('pstack-workers', undefined)
+  expect(await list()).toEqual([expect.objectContaining({ id: first.id, state: 'stopped' })])
+  const note = JSON.parse(await readFile(join(artifacts, 'resume.json'), 'utf8'))
+  expect(note).toMatchObject({ workersSettled: true })
+  expect(h.messages).toStrictEqual([])
+  const later = (await start()).background[0]
+  assert(later)
+  const cancel = new AbortController()
+  const wait = (signal?: AbortSignal) => h.call('pstack_workers', { action: 'wait', id: later.id }, signal)
+  const cancelled = wait(cancel.signal)
+  cancel.abort(Error('cancelled only the wait'))
+  await expect(cancelled).rejects.toThrow('cancelled only the wait')
+  const settled = wait()
+  await finish(later.id)
+  expect(readResult(await settled)).toMatchObject({ id: later.id, state: 'done', report: expect.any(String) })
+  expect(h.messages).toEqual([expect.stringContaining(later.id)])
+  await expect(h.call('pstack_workers', { action: 'wait', id: 'missing' })).rejects.toThrow(/No recorded worker/)
+})
+
+test('tree navigation cancels background workers from the discarded branch without waking the new branch', async () => {
+  const { h, call, list, waiting } = longRunningWorkers()
+  const started = await call(startedShape, 'pstack_delegate', { mode: 'single', tasks: ['observe'], background: true })
+  const worker = started.background[0]
+  assert(worker)
+  await vi.waitFor(() => expect(waiting(worker.id)).toBe(true))
+  await h.emit('session_tree')
+  expect(await list()).toEqual([expect.objectContaining({ id: worker.id, state: 'running' })])
+  h.ctx.sessionManager.getBranch = () => []
+  await h.emit('session_tree')
+  expect(await list()).toEqual([expect.objectContaining({ id: worker.id, state: 'stopped' })])
+  expect(h.messages).toStrictEqual([])
+})
 
 test('a completed foreground batch releases its parent abort listener', async () => {
   const agents = backgroundWorkers()
@@ -235,8 +278,8 @@ test('shutdown waits for admission to persist stopped status', async () => {
   const dir = host().artifacts
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
-  const write = support.atomicWrite
-  vi.spyOn(support, 'atomicWrite').mockImplementation(async (path, data) => {
+  const write = fsLib.atomicWrite
+  vi.spyOn(fsLib, 'atomicWrite').mockImplementation(async (path, data) => {
     if (path.endsWith('worker-held.status.json')) {
       entered.resolve()
       await release.promise
@@ -244,6 +287,7 @@ test('shutdown waits for admission to persist stopped status', async () => {
     return write(path, data)
   })
   let calls = 0
+  let admitted = 0
   const starting = workers.start(
     dir,
     [
@@ -254,7 +298,10 @@ test('shutdown waits for admission to persist stopped status', async () => {
         }
       }
     ],
-    1
+    1,
+    () => {
+      admitted++
+    }
   )
   await entered.promise
   let closed = false
@@ -265,14 +312,16 @@ test('shutdown waits for admission to persist stopped status', async () => {
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(closed).toBe(false)
     release.resolve()
+    await expect(starting).rejects.toThrow(/shut down/)
     await closing
     expect(workers.state('worker-held')).toBeUndefined()
     expect(JSON.parse(await readFile(join(dir, 'worker-held.status.json'), 'utf8')).state).toBe('stopped')
     expect(calls).toBe(0)
+    expect(admitted).toBe(0)
   } finally {
     release.resolve()
     await closing
-    await (await starting).done
+    await starting.catch(() => undefined)
     vi.restoreAllMocks()
   }
 })
@@ -302,8 +351,8 @@ test('shutdown waits for other workers when a terminal write fails', async () =>
     1
   )
   await started.promise
-  const write = support.atomicWrite
-  vi.spyOn(support, 'atomicWrite').mockImplementation(async (path, data) => {
+  const write = fsLib.atomicWrite
+  vi.spyOn(fsLib, 'atomicWrite').mockImplementation(async (path, data) => {
     if (path.endsWith('queued.status.json')) throw new Error('terminal write failed')
     return write(path, data)
   })
@@ -383,7 +432,7 @@ async function listedAs(list: () => Promise<Listed[]>, expected: Map<string, str
 }
 
 test('background workers return at once, keep running, and can be listed and stopped', async () => {
-  const { call, list, finish, timeouts } = longRunningWorkers()
+  const { h, call, list, finish, timeouts } = longRunningWorkers()
   const started = await call(startedShape, 'pstack_delegate', {
     mode: 'swarm',
     tasks: ['own PR 1', 'own PR 2'],
@@ -406,7 +455,9 @@ test('background workers return at once, keep running, and can be listed and sto
     [one, 'stopped'],
     [two, 'done']
   ])
-  expect(await listedAs(list, stoppedAndDone)).toStrictEqual(stoppedAndDone)
+  const stopped = await listedAs(list, stoppedAndDone)
+  const settlement = h.entries.filter((entry) => entry.customType === 'pstack.worker').at(-1)?.data
+  expect(stopped, JSON.stringify(settlement)).toStrictEqual(stoppedAndDone)
   const after = await list()
   const done = after.find((w) => w.id === two)
   expect(await readFile(done?.report ?? '', 'utf8')).toBe('owner report')
@@ -696,4 +747,31 @@ test('cancelling a foreground swarm stops the workers still waiting for a slot',
   cancel.abort()
   await call
   expect((await listed()).map((w) => w.state)).toStrictEqual(['stopped', 'stopped'])
+})
+
+test('stopping one worker in a multi-worker background batch still wakes the parent when the rest settle', async () => {
+  const { h, call, list, finish, waiting } = longRunningWorkers()
+  const started = await call(startedShape, 'pstack_delegate', {
+    mode: 'swarm',
+    tasks: ['first', 'second'],
+    background: true
+  })
+  const [one = '', two = ''] = started.background.map((w) => w.id)
+  await vi.waitFor(() => expect(waiting(one) && waiting(two)).toBe(true))
+  await list('stop', one)
+  await finish(two)
+  await vi.waitFor(() => expect(h.messages).toHaveLength(1))
+  expect(h.messages[0]).toContain(`${one}: stopped`)
+  expect(h.messages[0]).toContain(`${two}: done`)
+  expect(h.entries).toContainEqual(
+    expect.objectContaining({
+      customType: 'pstack.worker',
+      data: expect.objectContaining({
+        workers: expect.arrayContaining([
+          expect.objectContaining({ id: one, status: 'stopped' }),
+          expect.objectContaining({ id: two, status: 'done' })
+        ])
+      })
+    })
+  )
 })

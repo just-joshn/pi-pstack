@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from '@earendil-works/pi-coding-agent'
 import { expect, test } from 'vitest'
 
-import { atomicWrite, result } from '../../src/support.ts'
+import { result } from '../../src/internal/support.ts'
+import { atomicWrite } from '../../src/lib/fs.ts'
 import { host, resultText } from './host.ts'
 
 test('tool results preserve short records and stay within both Pi output limits', () => {

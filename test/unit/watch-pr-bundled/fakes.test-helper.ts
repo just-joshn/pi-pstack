@@ -11,8 +11,8 @@ import type {
   ReviewThread,
   ReviewThreadPage,
   RollupPage
-} from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 export interface FakeReaderOptions {
   readonly facts?: Partial<Omit<PullRequestFacts, 'context'>>

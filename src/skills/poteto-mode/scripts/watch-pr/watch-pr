@@ -1,7 +1,0 @@
-#!/usr/bin/env bun
-import { ensureDependenciesInstalled } from '../bootstrap.ts'
-
-const restartStatus = ensureDependenciesInstalled()
-if (restartStatus !== null) process.exit(restartStatus)
-const { main } = await import('./cli.ts')
-process.exitCode = await main(process.argv.slice(2))

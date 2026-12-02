@@ -4,7 +4,7 @@ import { join, relative, sep } from 'node:path'
 import { beforeAll, expect, test } from 'vitest'
 
 import { checkJob, projectSkills, sharedSkills } from '../../src/jobs/job-check.ts'
-import { srcDir } from '../../src/lib/catalog.ts'
+import { packageRoot, srcDir } from '../../src/lib/resources.ts'
 import { sandbox } from './host.ts'
 import { spawned } from './support.ts'
 
@@ -47,10 +47,10 @@ async function target(files: string[], instructions = 'Read `.pi/benny/configura
   await writeFile(job, JSON.stringify({ version: 1, enabled: false, instructions, ...fields }))
   return { clone, fake, job }
 }
-const packFiles = (await readdir(join(srcDir, 'automations', 'benny'), { recursive: true, withFileTypes: true }))
+const packFiles = (await readdir(join(packageRoot, 'automations', 'benny'), { recursive: true, withFileTypes: true }))
   .filter((e) => e.isFile())
   .map((e) =>
-    [pack, ...relative(join(srcDir, 'automations', 'benny'), join(e.parentPath, e.name)).split(sep)].join('/')
+    [pack, ...relative(join(packageRoot, 'automations', 'benny'), join(e.parentPath, e.name)).split(sep)].join('/')
   )
 const complete = ['.pi/settings.json', '.pi/benny/configuration.yaml', ...packFiles]
 

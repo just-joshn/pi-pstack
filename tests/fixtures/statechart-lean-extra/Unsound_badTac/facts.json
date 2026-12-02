@@ -1,0 +1,133 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Unsound.lean",
+  "module": "Unsound",
+  "target": "badTac",
+  "targetSpan": {
+    "line": 6,
+    "column": 0,
+    "endLine": 8,
+    "endColumn": 7
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "badTac",
+      "userName": "badTac",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Unsound",
+      "line": 6,
+      "statement": "∀ (n : Nat), n = 0",
+      "group": ["badTac"],
+      "uses": ["Eq", "Nat", "instOfNatNat", "sorryAx", "OfNat.ofNat"],
+      "sorries": [
+        {
+          "synthetic": true
+        }
+      ]
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= by\n  have := badTac (n + 1)\n  omega",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [0],
+        "target": "n = 0",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 1,
+        "hyps": [0, 1],
+        "target": "n = 0",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "n",
+        "type": "Nat"
+      },
+      {
+        "name": "this",
+        "type": "n + 1 = 0"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.tacticHave__",
+        "text": "have := badTac (n + 1)",
+        "span": {
+          "line": 7,
+          "column": 2,
+          "endLine": 7,
+          "endColumn": 24
+        },
+        "names": ["badTac", "HAdd.hAdd", "OfNat.ofNat"]
+      },
+      {
+        "id": 1,
+        "kind": "Lean.Parser.Tactic.omega",
+        "text": "omega",
+        "span": {
+          "line": 8,
+          "column": 2,
+          "endLine": 8,
+          "endColumn": 7
+        },
+        "names": []
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [1],
+        "assigned": [0],
+        "declared": [1],
+        "reach": [[0, [1]]],
+        "children": []
+      },
+      {
+        "step": 1,
+        "before": [1],
+        "after": [],
+        "assigned": [1],
+        "declared": [],
+        "reach": [[1, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": [
+    {
+      "severity": "error",
+      "at": {
+        "line": 6,
+        "column": 8
+      },
+      "text": "fail to show termination for\n  badTac\nwith errors\nfailed to infer structural recursion:\nCannot use parameter n:\n  failed to eliminate recursive application\n    badTac (n + 1)\n\n\nfailed to prove termination, possible solutions:\n  - Use `have`-expressions to prove the remaining goals\n  - Use `termination_by` to specify a different well-founded relation\n  - Use `decreasing_by` to specify your own tactic for discharging this kind of goal\nn : Nat\na✝ : ∀ (y : Nat), InvImage (fun x1 x2 => x1 < x2) (fun x => x) y n → y = 0\n⊢ n + 1 < n"
+    }
+  ]
+}

@@ -16,7 +16,7 @@ import {
   type WatchIo,
   watchedJobs
 } from '../../src/jobs/slack-watch.ts'
-import * as support from '../../src/support.ts'
+import * as fsLib from '../../src/lib/fs.ts'
 import { sandbox } from './host.ts'
 
 const watchModule = new URL('../../src/jobs/slack-watch.ts', import.meta.url).href
@@ -259,7 +259,7 @@ test('a final report does not cause a duplicate cursor write', async () => {
   const dir = await folder()
   const state = join(dir, 'watch-state.json')
   await writeFile(state, JSON.stringify(cursors(['C1', '1.0'])))
-  const writes = vi.spyOn(support, 'atomicWrite')
+  const writes = vi.spyOn(fsLib, 'atomicWrite')
   const { io, started } = fakeIo(channelHistory(['C1', [{ ts: '2.0' }]]))
   await pollOnce([{ path: 'a.json', channel: 'C1' }], state, io)
   expect(started).toHaveLength(1)
@@ -371,7 +371,6 @@ test('one watcher owns a state file at a time, and the claim ends with its proce
   await afterCrash()
 })
 
-// Windows terminates processes without a TCP port, so the port fallback only runs there.
 if (process.platform === 'win32')
   test('a Windows watcher can claim state without a TCP port', async () => {
     const state = join(await folder(), 'watch-state.json')

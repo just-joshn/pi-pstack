@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
 
-import { saveParentDiff } from '../../src/parent-diff.ts'
+import { saveParentDiff } from '../../src/internal/parent-diff.ts'
 import { delegated, host, swarm } from './host.ts'
 import { commit, git, repo } from './repo.ts'
 import { testPi } from './pi-fixture.ts'
@@ -171,4 +171,30 @@ test('committed branch work since the default branch reaches reviewers in the pa
   const diff = await readFile(join(output.dir, 'parent.diff'), 'utf8')
   expect(diff).toMatch(/\+committed work/)
   expect(nth(prompts, 0)).toMatch(new RegExp(`changes since ${base}`))
+})
+
+test('uncommitted changes on a branch ahead of origin produce a separate git-apply patch against HEAD', async () => {
+  const cwd = await repo()
+  const base = (await git(cwd, 'rev-parse', 'HEAD')).trim()
+  await git(cwd, 'update-ref', 'refs/remotes/origin/main', base)
+  await git(cwd, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  await git(cwd, 'switch', '-qc', 'feature')
+  await writeFile(join(cwd, 'feature.txt'), 'committed work\n')
+  await git(cwd, 'add', '.')
+  await commit(cwd, 'feature')
+  await writeFile(join(cwd, 'feature.txt'), 'committed work\nworking tree edit\n')
+  const prompts: string[] = []
+  const h = host({
+    cwd,
+    realGit: true,
+    execute: async (_, args) => {
+      prompts.push(args.at(-1) ?? '')
+      return { code: 0, stdout: 'ok', stderr: '' }
+    }
+  })
+  const output = delegated(await h.call('pstack_delegate', swarm))
+  const uncommitted = await readFile(join(output.dir, 'uncommitted.diff'), 'utf8')
+  expect(uncommitted).toContain('+working tree edit')
+  expect(uncommitted).not.toContain('+committed work')
+  expect(nth(prompts, 0)).toContain(join(output.dir, 'uncommitted.diff'))
 })

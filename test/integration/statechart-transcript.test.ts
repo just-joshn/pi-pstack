@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest'
 
-import { plainText, runtime } from '../../src/skills/statechart/scripts/backends/plain-text.ts'
-import { readMessages } from '../../src/skills/statechart/scripts/frontends/messages.ts'
-import { EC, LEVEL, type Message } from '../../src/skills/statechart/scripts/ir.ts'
+import { plainText, runtime } from '../../skills/statechart/scripts/backends/plain-text.ts'
+import { readMessages } from '../../skills/statechart/scripts/frontends/messages.ts'
+import { EC, LEVEL, type Message } from '../../skills/statechart/scripts/ir.ts'
 
 const message = (code: number, level: number, ...body: Message['body']): Message => ({ code, level, body })
 

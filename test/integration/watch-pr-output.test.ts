@@ -1,12 +1,12 @@
 import { expect, test } from 'vitest'
-import { renderJson, renderPretty } from '../../src/skills/poteto-mode/scripts/watch-pr/render.ts'
+import { renderJson, renderPretty } from '../../skills/poteto-mode/scripts/watch-pr/render.ts'
 import {
   type Check,
   type CiClean,
   type PullRequestFacts,
   parsePrNumber,
   type WatcherVerdict
-} from '../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const prNumber = 42
 const nextPrNumber = 43

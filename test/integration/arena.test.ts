@@ -1,6 +1,6 @@
 import { fixture } from './fixture.ts'
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
 
@@ -242,6 +242,47 @@ test('arena sends anonymous transcript files to the independent judge and report
   expect(output.judgment?.status ?? '').toMatch(/INCONCLUSIVE/)
 })
 
+test('a judge that reads each transcript through a path relative to its cwd is reviewed', async () => {
+  onTestFinished(() => rm(configFile, { force: true }))
+  const h = host({
+    confirm: true,
+    execute: async (bin, args) => {
+      if (bin === 'git') return { code: 1, stdout: '', stderr: 'not a repo' }
+      const sessionDir = flag(args, '--session-dir') ?? ''
+      const cwd = join(sessionDir, 'checkout')
+      const listed = (args.at(-1) ?? '').match(/anonymous candidate message transcripts: (.*?)\. Read every file/s)?.[1]
+      const paths = flag(args, '--model') === 'openai/gpt' && listed ? listed.split(', ') : []
+      const calls = paths.map((path, i) => ({
+        type: 'toolCall',
+        id: `r${i}`,
+        name: 'read',
+        arguments: { path: relative(cwd, path) }
+      }))
+      const results = paths.map((_, i) => ({
+        role: 'toolResult',
+        toolCallId: `r${i}`,
+        content: [{ type: 'text', text: 'ok' }]
+      }))
+      const messages = [{ role: 'assistant', content: [{ type: 'text', text: 'scored' }, ...calls] }, ...results]
+      const entries = [{ type: 'session', cwd }, ...messages.map((message) => ({ type: 'message', message }))]
+      await writeFile(join(sessionDir, 'session.jsonl'), entries.map((entry) => JSON.stringify(entry)).join('\n'))
+      return { code: 0, stdout: 'report', stderr: '' }
+    }
+  })
+  await h.cmd(
+    'setup-pstack',
+    JSON.stringify({
+      roles: {
+        'arena runners': ['anthropic/claude', 'google/gemini'],
+        'arena cross-judge pool': ['openai/gpt']
+      }
+    })
+  )
+  const output = delegated(await h.call('pstack_delegate', { mode: 'arena', tasks: ['compare'], rubric: 'quality' }))
+  expect(output.judgment?.readAudit?.map((entry) => entry.read)).toStrictEqual([true, true])
+  expect(output.judgment?.status).toBe('reviewed')
+})
+
 test('blinded transcript removes model metadata and read audit finds actual read call paths', () => {
   const raw = workerTranscript
   const blind = blindTranscript(raw, 'anthropic/claude')
@@ -249,4 +290,39 @@ test('blinded transcript removes model metadata and read audit finds actual read
   expect(!blind.includes('claude')).toBeTruthy()
   expect(blind.includes('actual artifact')).toBeTruthy()
   expect(readPaths(raw)).toStrictEqual(['/tmp/candidate.jsonl'])
+
+  const bare = blindTranscript(
+    JSON.stringify({
+      type: 'message',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'CLAUDE answered clearly' }] }
+    }),
+    'claude'
+  )
+  expect(bare).toContain('[redacted-model] answered clearly')
+  expect(bare.toLowerCase()).not.toContain('claude')
+})
+
+test('arena persists pstack.worker entries for candidates and the cross-judge', async () => {
+  onTestFinished(() => rm(configFile, { force: true }))
+  const judged: string[] = []
+  const h = host({ confirm: true, execute: judgingWorkers(judged) })
+  await h.cmd(
+    'setup-pstack',
+    JSON.stringify({
+      roles: {
+        'arena runners': ['anthropic/claude', 'google/gemini'],
+        'arena cross-judge pool': ['openai/gpt']
+      }
+    })
+  )
+  await h.call('pstack_delegate', { mode: 'arena', tasks: ['compare'], rubric: 'quality' })
+  const workerEntries = h.entries.filter((entry) => entry.customType === 'pstack.worker')
+  expect(workerEntries).toContainEqual(
+    expect.objectContaining({
+      customType: 'pstack.worker',
+      data: expect.objectContaining({
+        workers: expect.arrayContaining([expect.objectContaining({ model: 'openai/gpt', status: 'done' })])
+      })
+    })
+  )
 })

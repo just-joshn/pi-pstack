@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import { expect, test, vi } from 'vitest'
 
-import { check } from '../../src/skills/statechart/scripts/run.ts'
+import { check } from '../../skills/statechart/scripts/run.ts'
 
 const fixtures = fileURLToPath(new URL('../../tests/fixtures/statechart-check/', import.meta.url))
 
@@ -19,8 +19,6 @@ vi.mock('node:child_process', async (original) => {
   }
 })
 
-// Every scenario pairs a spec with a plan that replays recorded TLC output, so
-// check() sees the same transcripts and exit codes that a real TLC run produces.
 async function outcome(name: string, spec: string, config: string) {
   const folder = path.join(fixtures, 'outcomes', name)
   vi.stubEnv('JAVA', 'fixture-java')
@@ -108,8 +106,6 @@ test('reruns a temporal property violation and keeps the loop from the trace', a
   const result = await outcome('latch/temporal', '../Latch.tla', '../Latch.cfg')
   expect(result.exit).toBe(1)
   expect(result.rules).toStrictEqual([])
-  // A temporal violation says nothing about the other rules, so TLC reruns
-  // them; only the property run names what broke.
   expect(result.states).toStrictEqual({ distinct: 2, initial: 1, complete: true, cut: false })
   const x = (id: string | undefined) => (id === undefined ? undefined : result.graph.states.get(id)?.vars.x)
   const [property] = result.properties

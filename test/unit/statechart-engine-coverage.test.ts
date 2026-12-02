@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { report } from '../../src/skills/statechart/scripts/backends/report.ts'
+import { report } from '../../skills/statechart/scripts/backends/report.ts'
 import {
   type Bug,
   CHART_STATES,
@@ -18,13 +18,13 @@ import {
   type Vars,
   type Verdict,
   type View
-} from '../../src/skills/statechart/scripts/ir.ts'
-import { ask, labelGraph } from '../../src/skills/statechart/scripts/passes/label.ts'
-import { loopCheck } from '../../src/skills/statechart/scripts/passes/loop-check.ts'
-import { pathGraph } from '../../src/skills/statechart/scripts/passes/paths.ts'
-import { bugs, drawOrder, walk } from '../../src/skills/statechart/scripts/passes/reach.ts'
-import { drawRegions } from '../../src/skills/statechart/scripts/passes/regions.ts'
-import { project } from '../../src/skills/statechart/scripts/pipeline.ts'
+} from '../../skills/statechart/scripts/ir.ts'
+import { ask, labelGraph } from '../../skills/statechart/scripts/passes/label.ts'
+import { loopCheck } from '../../skills/statechart/scripts/passes/loop-check.ts'
+import { pathGraph } from '../../skills/statechart/scripts/passes/paths.ts'
+import { bugs, drawOrder, walk } from '../../skills/statechart/scripts/passes/reach.ts'
+import { drawRegions } from '../../skills/statechart/scripts/passes/regions.ts'
+import { project } from '../../skills/statechart/scripts/pipeline.ts'
 
 const OVER_BUDGET = 5
 

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { workerMain } from '../../../src/skills/statechart/scripts/worker.ts'
+import { workerMain } from '../../../skills/statechart/scripts/worker.ts'
 
 const fixtures = fileURLToPath(new URL('../../../tests/fixtures/statechart-check/', import.meta.url))
 
@@ -47,7 +47,12 @@ afterEach(() => {
 
 describe('workerMain', () => {
   test('writes the report, chart, and transcript of a finished check', async () => {
-    const exit = await workerMain([stage, path.join(fixtures, 'Counter.tla'), path.join(fixtures, 'Counter.cfg')])
+    const exit = await workerMain([
+      'tla',
+      stage,
+      path.join(fixtures, 'Counter.tla'),
+      path.join(fixtures, 'Counter.cfg')
+    ])
     expect(exit).toBe(1)
     expect(stderr).toBe('')
     expect(fs.readdirSync(path.join(stage, 'done')).sort()).toStrictEqual(['chart.mmd', 'report.md', 'tlc.out'])
@@ -59,21 +64,27 @@ describe('workerMain', () => {
   test('uses the view module the caller names', async () => {
     const view = path.join(stage, 'view.mjs')
     fs.writeFileSync(view, 'export const state = (vars) => "x is " + vars.x\n')
-    const exit = await workerMain([stage, path.join(fixtures, 'Counter.tla'), path.join(fixtures, 'Counter.cfg'), view])
+    const exit = await workerMain([
+      'tla',
+      stage,
+      path.join(fixtures, 'Counter.tla'),
+      path.join(fixtures, 'Counter.cfg'),
+      view
+    ])
     expect(exit).toBe(1)
     const chart = fs.readFileSync(path.join(stage, 'done', 'chart.mmd'), 'utf8')
     expect(chart).toContain('x is 0')
   })
 
   test('reports a staged check that cannot run and writes nothing', async () => {
-    const exit = await workerMain([stage, path.join(stage, 'Missing.tla'), path.join(stage, 'Missing.cfg')])
+    const exit = await workerMain(['tla', stage, path.join(stage, 'Missing.tla'), path.join(stage, 'Missing.cfg')])
     expect(exit).toBe(2)
     expect(stderr).toMatch(/ENOENT|Cannot find/)
     expect(fs.existsSync(path.join(stage, 'done'))).toBe(false)
   })
 
   test('refuses a call without staging, spec, and config paths', async () => {
-    await expect(workerMain([stage])).resolves.toBe(2)
+    await expect(workerMain(['tla', stage])).resolves.toBe(2)
     expect(stderr).toBe('Expected staging, spec, and config paths.\n')
   })
 })

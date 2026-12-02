@@ -5,9 +5,9 @@ const context = Type.Script(`
   type TaskStatus = 'pending' | 'active' | 'done' | 'blocked' | 'skipped'
   type Task = { id: number; text: string; status: TaskStatus; evidence: string }
   type Plan = { route: string; goal: string; tasks: Task[]; finishedEvidence?: string }
-  type Wake = { seconds: number; max: number; predicate: string; count: number; running: boolean; stopEvidence?: string }
-  type State = { version: 1; mode: boolean; goal: string; plan: Plan | null; wake: Wake | null }
-  type Summary = { mode: boolean; goal: string; plan: Plan | null; wake: Wake | null; complete: boolean }
+  type Wake = { seconds: number; max: number | null; predicate: string; count: number; running: boolean; nextAt?: number; stopEvidence?: string }
+  type State = { version: 1; mode: boolean; plan: Plan | null; wake: Wake | null }
+  type Summary = { mode: boolean; plan: Plan | null; wake: Wake | null; complete: boolean }
   type Roles = {
     'feature, refactoring': string[]
     'bug-fix': string[]

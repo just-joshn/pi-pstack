@@ -4,8 +4,8 @@ import type {
   PrContext,
   ReadyPr,
   TerminalVerdict
-} from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 type ReadyVerdict = Extract<TerminalVerdict, { readonly kind: 'READY' }>
 

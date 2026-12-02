@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { ModelThinkingLevel } from '@earendil-works/pi-ai'
 import type {
   ExecOptions,
   ExecResult,
@@ -16,9 +17,10 @@ import type {
 import type { Component } from '@earendil-works/pi-tui'
 import { afterAll, vi } from 'vitest'
 import type { PoolResult } from '../../src/lib/pool.ts'
+import { restore } from '../../src/lib/state.ts'
 import { emptyUsage, type WorkerUsage } from '../../src/lib/usage.ts'
-import type { RenderTheme } from '../../src/worker-view.ts'
-import type { runWorkerProcess } from '../../src/worker-process.ts'
+import type { RenderTheme } from '../../src/ui.ts'
+import type { runWorkerProcess } from '../../src/internal/worker-process.ts'
 import { fixture } from './fixture.ts'
 import { model, testContext, testPi, testRegistry } from './pi-fixture.ts'
 import { spawned } from './support.ts'
@@ -30,7 +32,7 @@ interface WorkerExec {
   usage: () => WorkerUsage
 }
 const workerExec = new AsyncLocalStorage<WorkerExec>()
-vi.mock('../../src/worker-process.ts', () => ({
+vi.mock('../../src/internal/worker-process.ts', () => ({
   runWorkerProcess: (async (run) => {
     const store = workerExec.getStore()
     assert(store, 'Expected a fake host for the worker')
@@ -48,10 +50,9 @@ vi.mock('../../src/worker-process.ts', () => ({
   }) satisfies typeof runWorkerProcess
 }))
 
-// Vitest loads this module once per test file, so each file gets a sandbox and removes its own.
 export const sandbox = await mkdtemp(join(tmpdir(), 'pi-pstack-test-'))
 process.env.PI_CODING_AGENT_DIR = sandbox
-const { default: extension } = await import('../../src/index.ts')
+const { default: extension } = await import('../../extensions/pstack.ts')
 export const configFile = join(sandbox, 'pstack-models.json')
 
 type Context = ExtensionCommandContext & ExtensionToolContext
@@ -83,6 +84,7 @@ export type Run = Pick<ExecResult, 'code' | 'stdout' | 'stderr'> & Partial<ExecR
 export interface HostOptions {
   confirm?: boolean | ((title: string, message: string) => boolean | Promise<boolean>)
   mode?: Context['mode']
+  thinking?: ModelThinkingLevel
   cwd?: string
   realGit?: boolean
   execute?: (bin: string, args: string[], options?: ExecOptions) => Run | Promise<Run>
@@ -108,7 +110,7 @@ function recorder() {
   return {
     commands: new Map<string, Command>(),
     tools: new Map<string, Tool>(),
-    events: new Map<string, Handler>(),
+    events: new Map<string, Handler[]>(),
     entries,
     messages,
     notifications,
@@ -119,10 +121,14 @@ function recorder() {
 }
 type Recorder = ReturnType<typeof recorder>
 
-function fakePi(record: Recorder, { realGit = false, execute, loadedExtensions = [] }: HostOptions): ExtensionAPI {
+function fakePi(
+  record: Recorder,
+  { realGit = false, execute, loadedExtensions = [], thinking = 'off' }: HostOptions
+): ExtensionAPI {
   const { commands, tools, events, entries, messages, executions } = record
   const sent = (content: unknown) => messages.push(typeof content === 'string' ? content : JSON.stringify(content))
   return testPi({
+    getThinkingLevel: () => thinking,
     registerCommand: (name, options) => {
       assert(!commands.has(name))
       commands.set(name, options)
@@ -132,8 +138,14 @@ function fakePi(record: Recorder, { realGit = false, execute, loadedExtensions =
       tools.set(tool.name, tool)
     },
     on: (name: string, handler: Handler) => {
-      events.set(name, handler)
-      return () => events.delete(name)
+      const handlers = events.get(name) ?? []
+      handlers.push(handler)
+      events.set(name, handlers)
+      return () =>
+        events.set(
+          name,
+          handlers.filter((current) => current !== handler)
+        )
     },
     getCommands: () => [
       { name: 'skill:how', source: 'skill', sourceInfo: source(join(sandbox, 'SKILL.md')) },
@@ -224,12 +236,17 @@ export function host(options: HostOptions = {}) {
     ...record,
     ctx,
     artifacts: join(sandbox, 'pstack', 'sessions', sessionId),
-    state: () => fixture('State', entries.at(-1)?.data),
+    state: () => restore(entries),
     shown: () => fixture('Setup', JSON.parse(notifications.at(-1) ?? 'null')),
     emit(name: string, event: object = {}): unknown {
-      const handler = events.get(name)
+      const [handler, ...others] = events.get(name) ?? []
       assert(handler, `No handler for ${name}`)
-      return Reflect.apply(handler, undefined, [event, ctx])
+      const run = (next: Handler): unknown => Reflect.apply(next, undefined, [event, ctx])
+      if (!others.length) return run(handler)
+      return (async () => {
+        await run(handler)
+        for (const next of others) await run(next)
+      })()
     },
     async call(
       name: string,

@@ -3,10 +3,11 @@ import { Buffer } from 'node:buffer'
 import { DEFAULT_MAX_BYTES } from '@earendil-works/pi-coding-agent'
 import { expect, test } from 'vitest'
 
-import { backgroundWorkers } from '../../src/background.ts'
-import { verifiedPrefix } from '../../src/forge.ts'
-import { fail, hasErrorCode, result, text, tsvRow } from '../../src/support.ts'
-import { runWorkerProcess } from '../../src/worker-process.ts'
+import { backgroundWorkers } from '../../src/internal/background.ts'
+import { verifiedPrefix } from '../../src/internal/forge.ts'
+import { fail, result, text, tsvRow } from '../../src/internal/support.ts'
+import { hasErrorCode } from '../../src/lib/validation.ts'
+import { runWorkerProcess } from '../../src/internal/worker-process.ts'
 
 const HEAD_LENGTH = 40
 const SHA = 'a'.repeat(HEAD_LENGTH)
@@ -25,6 +26,7 @@ const status = (number: number) => ({
   isDraft: false,
   mergeable: 'MERGEABLE',
   mergeStateStatus: 'CLEAN',
+  baseRefName: 'main',
   statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SUCCESS' }]
 })
 const streamEvent = (value: object) => `${JSON.stringify(value)}\r\n`
@@ -52,10 +54,10 @@ test('hasErrorCode and fail report the failure they were given', () => {
 })
 
 test('verifiedPrefix stops at the first unverifiable pull request', () => {
-  const prefix = verifiedPrefix([proof(1), proof(2), proof(LATER_PR)], [status(1), status(LATER_PR)])
+  const prefix = verifiedPrefix([proof(1), proof(2), proof(LATER_PR)], [status(1), status(LATER_PR)], 'main')
   expect(prefix.map((entry) => entry.number)).toEqual([1])
   expect(prefix[0]?.url).toBe(status(1).url)
-  expect(verifiedPrefix([proof(1)], [{ ...status(1), isDraft: true }])).toEqual([])
+  expect(verifiedPrefix([proof(1)], [{ ...status(1), isDraft: true }], 'main')).toEqual([])
 })
 
 test('background registry refuses unknown workers and shuts down when idle', async () => {

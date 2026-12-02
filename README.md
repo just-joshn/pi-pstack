@@ -51,29 +51,25 @@ pstack was first made by Lauren Tan for a different coding tool, called Cursor. 
 Start Pi, then type these:
 
 1. `/setup-pstack` to pick which AI models do which jobs. You can skip this. pstack picks good ones for you.
-2. `/poteto-mode on` to turn on the careful way of working.
+2. `/poteto-mode --on` to turn on the careful way of working.
 3. Ask for something, like: _"Fix the login bug and show me it works."_
 
-When you want to stop, type `/poteto-mode off`.
+When you want to stop, type `/poteto-mode --off`.
 
 ## Commands you can type
 
 | Type this                                 | What it does                                                     |
 | ----------------------------------------- | ---------------------------------------------------------------- |
-| `/poteto-mode on`                         | Turn the careful way of working on.                              |
-| `/poteto-mode off`                        | Turn it off.                                                     |
+| `/poteto-mode --on`                       | Turn the careful way of working on for this session branch.      |
+| `/poteto-mode --off`                      | Turn it off for this session branch.                             |
 | `/poteto-mode fix the parser`             | Use it for one job only.                                         |
-| `/pstack-run bug-fix fix the login`       | Pick the plan yourself. Here the plan is `bug-fix`.              |
-| `/pstack-status`                          | See the goal and the to-do list.                                 |
-| `/pstack-goal all tests pass`             | Set a goal that Pi keeps in mind.                                |
-| `/pstack-loop 60 10 check if CI is green` | Wake Pi every 60 seconds, up to 10 times, to check on something. |
-| `/pstack-loop stop`                       | Stop waking Pi.                                                  |
-| `/pstack-pause`                           | Stop for now, and save a note on where you were.                 |
-| `/pstack-clear`                           | Throw away the plan and goal. Saved files stay.                  |
-| `/pstack-map`                             | Look around everything pstack knows.                             |
+| `/poteto-mode new task fix the parser`   | Clear the previous plan and loop, then route the new task.       |
+| `/loop 60 10 check if CI is green`        | Wake Pi every 60 seconds, up to 10 times, to check on something. |
+| `/loop stop`                              | Stop waking Pi.                                                  |
+| `/pstack-pause`                           | Stop the loop and local workers and save a resume note.          |
 | `/setup-pstack`                           | Pick models. `/setup-pstack show` shows what you picked.         |
 
-There are also 53 named skills, like `/deslop`, `/tdd` and `/why`. Each one is a set of instructions for one kind of job. Every skill also works as `/skill:<name>`. The guide in [`src/docs/guide/`](src/docs/guide/README.md) explains them.
+Run a skill directly with Pi's `/skill:<name>` command. For example, use `/skill:arena` to compare implementations, `/skill:tdd` to follow test-driven development, or `/skill:why` to trace a decision. The [workflow guide](docs/guide/README.md) explains which skill to use.
 
 ## The to-do list
 
@@ -114,21 +110,38 @@ Use Pi's expand binding, `Ctrl+O` by default, to read the Markdown report. Usage
 
 Each worker saves a transcript, a bounded report, and private diagnostics. A failed single worker returns a tool error. Swarms return one result per task in task order.
 
-A foreground worker has a 30-minute run deadline. A background worker has no deadline, but Pi stops it when the parent session closes. Use `pstack_workers` to list or stop background workers. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue that worker after it exits.
+Write workers can request named project MCP servers with `mcpServers`. Pi must trust the parent project, and you must approve the entries shown for this call. The worker's checkout stays untrusted. Read-only workers and Benny delegates cannot request these grants.
+
+Set `runtime: "sdk"` to run a local worker as an in-process Pi SDK session instead of a separate `pi` process. Remote workers and `mcpServers` grants need the default subprocess runtime.
+
+A foreground worker has a 30-minute run deadline. A background worker has no deadline. A completed batch can wake the parent once. On Linux and macOS, an independent guard stops the local Pi process group if its parent dies. A saved worker can resume only after its prior writer is proven gone. Use `pstack_workers` to list, wait for or stop a worker. Use `pstack_delegate` with a worker's `sessionDir` as `resume` to continue after confirmed shutdown. If an SDK host exits without confirming shutdown, start a fresh worker instead. Exit older Pi hosts before resuming workers with an upgraded package. A delegate with an explicit `base` gets a detached checkout at that revision even when it is read-only. For read-only work on a separately provisioned machine, configure a [remote worker target](https://github.com/just-joshn/pi-pstack/blob/main/docs/reference/REMOTE-WORKERS.md). Pstack never falls back to local execution when you request that target.
 
 ## Picking models
 
 Different jobs can use different AI models. For example, a big model for hard bugs and a quick one for small edits.
 
-Type `/setup-pstack` to choose. Your choices are saved in `~/.pi/agent/pstack-models.json`.
+Type `/setup-pstack` to choose. Your choices are saved in `~/.pi/agent/pstack/models.json`, under `$PI_CODING_AGENT_DIR` if set. Setup can read and migrate the old `pstack-models.json` without deleting it.
 
-If you never choose, pstack uses the models its original author picked. If you do not have one of them, it uses the closest one you do have.
+Pstack looks for the configured role model or a supported fallback. `auto` and `inherit-parent` use the parent model and thinking level, capped at `xhigh`. If Pi does not support that level on the worker model, pstack selects a supported lower level. The original Cursor `-fast` tiers are not supplied by Pi's thinking level.
 
 ## Please be careful
 
 - Workers run on your computer, with your computer's permissions. A worktree keeps their changes apart, but it is not a locked box. Do not give pstack secrets or code you do not trust.
-- pstack only merges pull requests after you say yes. It shows you exactly what it will merge first.
+- `pstack_ship` requires approval for exact GitHub PR heads and their trunk base. It stops if a head or base changes. The Shipping playbook checks patch identity and handles retargeting before the next PR.
+- `pstack_watch_pr` runs the bundled read-only GitHub watcher with `gh` and Bun. The npm install provides its `commander` dependency. The watcher never installs anything or writes to the package when it starts. To run the skill outside this package, run `bun install --frozen-lockfile --ignore-scripts` once in `skills/poteto-mode/scripts`. For an Origin repository, use `forge: "origin"` to run `origin pr view --checks` or `origin pr checks --watch`. Both integrations save evidence and can wake the parent in TUI or RPC mode. Use `pstack_watch_pr` with `action: "list"` and the watch `id` to retrieve a recent background result on the same branch. `pstack_ship` does not merge on Origin.
 - The `ci-watcher` worker can run commands in your own folder, so it can check your pull requests.
+
+## Host an Autopilot-full root
+
+1. Approve the queue in Pi and let Autopilot-full arm `pstack_wake` at 3,600 seconds. Record the run ID from `pstack_plan show` and the session file from `pstack_history`.
+2. Close the interactive Pi process normally. Do not open the same session in two clients.
+3. In the same project, have a trusted RPC client launch Pi under a service that can restart it. Keep the RPC input pipe open.
+
+   ```sh
+   PSTACK_SUPERVISE_RUN="$RUN_ID" pi --mode rpc --session "$SESSION_FILE"
+   ```
+
+The installed extension restores the existing wake only when the named run is active, its queue approval is on the selected branch, and no other RPC host owns the wake. A restart does not grant new approvals. A due tick checks the actual owners and their evidence. To stop the queue, send `/loop stop` to the active host as an RPC prompt. It saves a hold and cancels local delegates and watches. Killing or restarting the hosting service alone does not revoke approval.
 
 ## Benny: help with bug reports (optional)
 
@@ -138,9 +151,9 @@ Benny is an extra you can set up. It watches a Slack channel for bug reports.
 2. If it is a real bug, a second job tries to make the bug happen again and records proof.
 3. If it can, it suggests a small fix as a draft pull request. It never merges anything.
 
-To set it up, point Pi at [`src/automations/benny/FOR_AGENTS.md`](src/automations/benny/FOR_AGENTS.md) and say which project to use. Pi walks you through the rest.
+To set it up, point Pi at [`automations/benny/FOR_AGENTS.md`](automations/benny/FOR_AGENTS.md) and say which project to use. Pi walks you through the rest.
 
-Benny runs on your own computer. Use a computer or account just for Benny if you leave it running alone. If the watcher reports an unconfirmed run, inspect its `runs/` directory before retrying. Benny does not replay a claim that may already have changed Slack or the tracker.
+Benny's coordinator handles the work without delegates. The runner cannot prove that a local delegate has no Slack access, so it removes `pstack_delegate` from Benny jobs, including older job files. Use a dedicated computer or account if you leave Benny running alone. If the watcher reports an unconfirmed run, inspect its `runs/` directory before retrying. Benny does not replay a claim that may already have changed Slack or the tracker.
 
 Set `PSTACK_PI_BIN` to override the Pi executable. An absolute `.js`, `.mjs`, or `.cjs` entry runs with Node.js. A supervisor that starts `run-job.mjs` with Node IPC can send `{ "type": "stop" }` to request shutdown and let the runner record its result.
 
@@ -156,12 +169,12 @@ npm run verify
 ```
 
 - `npm run check` checks formatting, lint, and TypeScript. `npm test` runs the unit, integration, and end-to-end projects under `test/` and checks coverage per source file.
-- The catalog consistency test uses Python 3. Run `python3 scripts/generate.py --check` to check the generated catalog. Run it without `--check` to regenerate the files.
-- `npm run bench` measures catalog search and dependency-view construction.
+- Run `python3 scripts/generate.py --check` to check the native todo steps against the authored playbooks. Omit `--check` to refresh the generated steps.
+- `npm run bench` measures todo initialization for Feature and Autopilot-full.
 - `npm run verify` also runs coverage, audits dependencies, inspects the package, and runs the package smoke test. It stops at the first failed check.
 - `npm run test:package` checks the tarball for nested installs and local credential or Pi state files. It then installs the tarball in a temporary directory and loads the extension without making model calls. The default host is the pinned Pi version. Use `npm run test:package -- 1.6.0` to check Pi 1.6.0.
-- Statechart tests run offline in the root suite. From `src/skills/statechart/scripts`, `npm test` and `npm run test:coverage` run standalone Node tests from the development checkout.
-- The root Vitest suite includes the bundled `watch-pr` tests. To check that the same tests also pass under the standalone runtime, use Bun 1.4.5. In `src/skills/poteto-mode/scripts`, run `bun install --frozen-lockfile --ignore-scripts`, `bun run typecheck`, and `bun run test`.
+- Statechart draws TLA+ state graphs and Lean 4.34.1 proof charts. Live checks run trusted project code and need the matching toolchain. The root suite also tests both modes offline. From `skills/statechart/scripts`, `npm test` and `npm run test:coverage` run standalone Node tests.
+- The root Vitest suite includes the bundled `watch-pr` tests. To check that the same tests also pass under the standalone runtime, use Bun 1.4.5. In `skills/poteto-mode/scripts`, run `bun install --frozen-lockfile --ignore-scripts`, `bun run typecheck`, and `bun run test`.
 
 ### Release on npm
 
@@ -181,7 +194,7 @@ If a run fails before staging, use **Re-run jobs** on its GitHub Actions run. If
 
 ### Sync GitHub releases
 
-After npm publishes an approved version, the [Sync GitHub releases workflow](.github/workflows/sync-github-releases.yml) checks for missing GitHub releases once an hour. It starts at `0.5.0`. It verifies npm signatures and provenance from `stage-npm.yml` on `main`, then uses the verified commit for the tag and changelog. It never writes to npm or moves a Git tag. Keep [immutable GitHub releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) enabled.
+After npm publishes an approved version, the [Sync GitHub releases workflow](https://github.com/just-joshn/pi-pstack/blob/main/.github/workflows/sync-github-releases.yml) checks for missing GitHub releases once an hour. It starts at `0.5.0`. It verifies npm signatures and provenance from `stage-npm.yml` on `main`, then uses the verified commit for the tag and changelog. It never writes to npm or moves a Git tag. Keep [immutable GitHub releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) enabled.
 
 To sync without waiting, open **Sync GitHub releases** in **Actions**, click **Run workflow**, and select `main`. Select **Preview** to see which versions would be released without writing any tags or releases.
 
@@ -191,27 +204,28 @@ If any candidate fails provenance or changelog verification, the sync writes not
 
 | Folder                   | What is in it                                                 |
 | ------------------------ | ------------------------------------------------------------- |
-| `src/`                   | Everything the installed package uses.                        |
-| `src/skills/`            | The 77 skills and the 22 plans (in `poteto-mode/playbooks/`). |
-| `src/agents/`            | Instructions for the different kinds of workers.              |
-| `src/docs/guide/`        | The guide.                                                    |
-| `src/automations/benny/` | Benny.                                                        |
-| `src/jobs/`              | The parts that run Benny without you watching.                |
-| `src/reference/`         | Notes on what matches the original and what does not.         |
+| `extensions/pstack.ts`   | Pi extension entry point.                                     |
+| `src/`                   | Core extension modules (`mode`, `models`, `todos`, `workers`, `loop`, `state`, `verification`, `ui`) and internal helpers. |
+| `skills/`                | The 77 skills and the 22 plans (in `poteto-mode/playbooks/`). |
+| `agents/`                | Instructions for the different kinds of workers.              |
+| `upstream/`              | Pinned upstream revisions and Team Kit rules.                 |
+| `docs/guide/`            | The guide.                                                    |
+| `automations/benny/`     | Benny.                                                        |
+| `docs/reference/`        | Notes on what matches the original and what does not.         |
 | `test/`                  | Vitest suites and standalone Statechart checks.               |
 | `tests/`                 | Test fixtures and the release writer shell check.             |
 
-The skills, plans, agents, guide and Benny are copied from the original pstack, word for word. Only the sentences that named a Cursor feature were changed, to name the Pi feature that does the same thing. Please keep it that way.
+The bundled skills, plans, agents, guide and Benny come from the upstream projects. Preserve runtime-independent wording when making a port. The [flowchart audit](https://github.com/just-joshn/pi-pstack/blob/main/docs/reference/FLOWCHART-CONFORMANCE.md) distinguishes shipped behavior from conditional and unverified parity.
 
 ## Where it came from
 
 This package is built from two projects in [cursor/plugins](https://github.com/cursor/plugins):
 
-- **pstack** 0.15.48, by Lauren Tan
-- **Cursor Team Kit** 1.2.0, by Cursor
+- **pstack**, by Lauren Tan. The audit compares the port with the [pinned 0.15.50 source](https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4/pstack).
+- **Cursor Team Kit** 1.2.0, by Cursor.
 
 ## License
 
 This package's own code uses the MIT License. See [`LICENSE`](LICENSE).
 
-The parts copied from pstack and Cursor Team Kit also use the MIT License. Their license notices are in [`src/licenses/`](src/licenses/README.md), with a list of which files came from where.
+The parts copied from pstack and Cursor Team Kit also use the MIT License. Their license notices are in [`licenses/`](licenses/README.md), with a list of which files came from where.

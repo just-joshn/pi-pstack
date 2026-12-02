@@ -1,6 +1,70 @@
 # Changelog
 
-## 0.5.3 (Unreleased)
+## 0.6.0 (Unreleased)
+
+BREAKING CHANGES:
+
+- Move the Pi entry point to `extensions/pstack.ts`. Skills, agents, Benny, and licenses move from `src/` to `skills/`, `agents/`, `automations/`, and `licenses/`. Upstream pins and Team Kit rules move to `upstream/`, the guide to `docs/guide/`, and reference notes to `docs/reference/`. Reference notes no longer ship. Update paths that reference `src/index.ts`, `src/skills/`, `src/agents/`, or `src/automations/`.
+- Remove `pstack_catalog`, `/pstack-map`, `/pstack-run`, `/pstack-status`, `/pstack-goal`, `/pstack-clear`, `/pstack-loop`, and duplicate skill aliases. Use `/skill:<name>` to run a skill. Poteto mode selects the playbook and `pstack_plan` tracks its steps.
+- Move model configuration to `pstack/models.json` under the Pi agent directory. Legacy `pstack-models.json` files are read and migrated without deleting the old file.
+- Remove `pstack_delegate` from Benny jobs when local isolation cannot rule out Slack access, and strip inherited Slack credentials and native MCP access from Benny delegates.
+
+ADDED:
+
+- Store `pstack.mode`, `pstack.run`, `pstack.todos`, `pstack.loop`, `pstack.worker`, `pstack.verdict`, and `pstack.authorization` separately. An approved Autopilot-full run can reopen in an independent Pi RPC host. Operator holds survive a restart.
+- Guard local Pi worker process groups on Linux and macOS. When the parent dies, the guard stops its worker group and writes a receipt. A second guard refuses to start a concurrent writer for the same worker.
+- Run read-only single and swarm delegates on a configured remote host at a pinned Git SHA. A failed remote request never falls back to local execution.
+- Allow write workers to use named project MCP servers after explicit operator approval without trusting the worker worktree.
+- Read Origin PR state and watch Origin checks through the Origin CLI while keeping Origin merges in the separately approved Shipping playbook.
+- Add `/loop`, branch-local `/poteto-mode --on` and `--off` flags, and `/poteto-mode new task` to reset plan and wake state.
+- Stream progress and persist `pstack_watch_pr` verdicts. Render `pstack_delegate` calls and audit cards for `pstack.decision`, `pstack.verdict`, and `pstack.authorization`. Scope approvals to `start-run`, `resume-run`, `start-loop`, `mcp-worker`, `remove-worktree`, or `ship`.
+- Port the pinned pstack 0.15.50 Lean 4.34.1 Statechart proof-chart backend alongside TLA+, with a scoped Node loader so the Statechart CLI runs from an npm install without an extra transpiler.
+- `pstack_delegate` accepts `runtime: "sdk"`, which runs a local worker as an in-process Pi SDK session. SDK write workers load Pi's MCP, codemode, and tool-search extensions. Subprocess workers stay the default. Remote workers and project MCP grants still need subprocess workers.
+- Before Pi compacts a session with an active run or wake loop, pstack writes the run and wake state to `compaction-checkpoint.json`.
+- The system prompt shows an active wake loop's interval, wake count, limit, and stop predicate.
+- When the parent's diff base is earlier than `HEAD`, local workers also get `uncommitted.diff`, a patch of only the uncommitted changes against `HEAD`.
+- Add `docs/reference/FLOWCHART-CONFORMANCE.md` and `scripts/audit-upstream.py` to compare shipped resources against pinned pstack 0.15.50 and Team Kit 1.2.0.
+- In poteto mode with no active run, a tool result that shows a bundled playbook now tells the model to start that playbook with `pstack_plan` before it runs the steps.
+
+CHANGED:
+
+- `/pstack-pause` cancels active workers and PR watches before saving its resume note and hold state.
+- `pstack_ship` pins exact approved PR heads and trunk base and checks where each merge landed.
+- Workers pick supported thinking levels within the configured ceiling and can verify an exact Git revision in a read-only detached worktree when `base` is set.
+- Update bundled skills, playbooks, and guide pages to use native Pi `/skill:<name>` invocations and current command names.
+- While a run is paused, pstack blocks `pstack_delegate`, `pstack_ship`, `pstack_wake` starts, `pstack_watch_pr` watches, and `pstack_worktree` changes until the operator resumes the run.
+- A worker fails when Pi reports a thinking level other than the one pstack selected for it.
+- Foreground and background workers record how they start (`queued` or `resumed`) and end (`done`, `stopped`, or `failed`) in `pstack.worker` entries.
+- The todo widget shows the route, the step count, active workers, the wake loop state, and the verification state.
+- Starting Pause safely keeps the current run and tasks, stops the wake loop, cancels workers, and saves a resume note.
+- `pstack_plan` accepts only the 22 playbook ids as `route`. Its prompt guideline tells the model to update each task as soon as the task is done.
+
+FIXED:
+
+- The todo widget's overflow text points to `pstack_plan show` instead of the removed `/pstack-status` command.
+- A wake that comes due during a turn that cannot continue now fires when Pi settles. Before, it waited one more full interval.
+- A background batch with a stopped worker still wakes the parent when the other workers finish.
+- Arena blinding no longer corrupts a transcript when the candidate's model id has no provider prefix.
+- Poteto-agent kickoffs include the path of the poteto-mode skill, so the skill's relative links resolve.
+- Development installs use `cross-spawn` 7.1.2 for affected versions and `minimatch` 11.0.8 for Pi 1.7.0. Neither override changes the installed Pi host.
+- Arena no longer marks a judge `INCONCLUSIVE` when the judge read the blinded transcripts through relative paths. The read audit resolves each path the way the Pi `read` tool does.
+- `pstack_plan finish` reports whether tasks are still open or evidence is missing. The `evidence` parameter says that `finish` needs it.
+- `pstack_watch_pr` documents that `stackPrs` works only with `mode: "queued-stack"`.
+- SDK workers (`runtime: "sdk"`) enforce `stopReason === "stop"`, record provider errors in diagnostics, cap saved reports at the report size limit, and stream throttled text previews.
+- Benny worker environment filtering strips inherited Slack and event secret variables even when extra environment overrides are provided.
+- Queued `/poteto-mode` tasks no longer inject poteto-mode instructions twice when the prompt already includes them.
+- Remote worker recovery no longer conflates remote read-only workers with local writer leases.
+- `pstack_watch_pr` handles macOS zombie process-group signals cleanly and skips `SIGKILL` after a clean exit.
+- `pstack_plan start` checks for concurrent plan changes before committing after operator confirmation.
+- Torn checkpoints preserve holds, and paused checklists stay visible. Replacing a plan stops its wake. Unlimited hourly wakes require an approved Autopilot-full run. RPC locks use the canonical session path.
+- Shipping verifies only a confirmed landing for the active run. Watches update verification only for their own run. Lookups never verify a run. Background watches require TUI or RPC. Retrieve a watch result with `pstack_watch_pr` using `action: "list"` and the watch `id`.
+- The GitHub watcher uses installed Commander. Remote workers respect output backpressure. Lean replay requires the recorded source path and qualified theorem.
+- Worker claims and receipts match a single attempt. Failed admission releases the queue. Cancelled or timed-out SDK startup keeps its claim until disposal. Exit older Pi hosts before upgrading. Use a fresh worker if an SDK host exits without a release receipt.
+- On Windows, Pi model probes launch through Node.js. A live SDK owner keeps its claim when Windows cannot verify the process start time.
+- On Windows, Statechart can write to an existing empty output directory. It leaves files that appear during the check untouched.
+- PR watch reports and wake notes redact secrets in evidence paths.
+
+## 0.5.3 (2026-11-29)
 
 ADDED:
 

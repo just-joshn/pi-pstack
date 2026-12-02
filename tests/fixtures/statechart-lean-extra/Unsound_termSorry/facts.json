@@ -1,0 +1,100 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Unsound.lean",
+  "module": "Unsound",
+  "target": "termSorry",
+  "targetSpan": {
+    "line": 10,
+    "column": 0,
+    "endLine": 10,
+    "endColumn": 52
+  },
+  "axioms": ["sorryAx"],
+  "decls": [
+    {
+      "name": "termSorry",
+      "userName": "termSorry",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Unsound",
+      "line": 10,
+      "statement": "1 = 1 ∧ 2 = 3",
+      "group": ["termSorry"],
+      "uses": ["And", "Eq", "Nat", "instOfNatNat", "sorryAx", "And.intro", "Eq.refl", "OfNat.ofNat"],
+      "sorries": [
+        {
+          "synthetic": false,
+          "at": {
+            "line": 10,
+            "column": 46
+          }
+        }
+      ]
+    }
+  ],
+  "outside": [
+    {
+      "name": "sorryAx",
+      "kind": "axiom",
+      "home": "Init.Prelude",
+      "axioms": ["sorryAx"]
+    }
+  ],
+  "script": {
+    "bodyText": ":= ⟨by rfl, sorry⟩",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "term"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [],
+        "target": "1 = 1",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.tacticRfl",
+        "text": "rfl",
+        "span": {
+          "line": 10,
+          "column": 41,
+          "endLine": 10,
+          "endColumn": 44
+        },
+        "names": []
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0],
+        "declared": [],
+        "reach": [[0, []]],
+        "children": []
+      }
+    ],
+    "partial": true
+  },
+  "messages": [
+    {
+      "severity": "warning",
+      "at": {
+        "line": 10,
+        "column": 8
+      },
+      "text": "declaration uses `sorry`"
+    }
+  ]
+}

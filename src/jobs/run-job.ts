@@ -3,23 +3,22 @@ import { once } from 'node:events'
 import { type FileHandle, lstat, mkdir, open, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { finished } from 'node:stream/promises'
-import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { bennyRunEnv } from '../lib/jobs.ts'
 import { mcpExtensions, mcpTools } from '../lib/mcp-access.ts'
 import { aliases } from '../lib/models.ts'
+import { packageRoot } from '../lib/resources.ts'
 import { isRecord } from '../lib/validation.ts'
 import { deleteRef, fetchBranch, projectSkills } from './job-check.ts'
 import { type Job, isMcp, planRun, readEvent, readJob } from './job-input.ts'
-import { piCommand } from './pi-command.ts'
+import { piCommand } from '../lib/pi-command.ts'
 
-const srcDir = fileURLToPath(new URL('../', import.meta.url))
 const privateDirectoryMode = 0o700
 const privateFileMode = 0o600
 const stopGraceMs = 5000
 const skillsTimeoutMs = 60_000
 const secretNames = new Set(['PSTACK_EVENT_SECRET', 'PSTACK_SLACK_TRIGGER_TOKEN'])
-/** A skill file the shared pstack skills resolved to in the project checkout. */
 type SkillFiles = ReadonlyMap<string, string>
 export type Announce = (message: Record<string, unknown>) => Promise<void>
 export type Outcome = { status: string; code: number; error?: string }
@@ -99,7 +98,6 @@ async function claimedRunIsIncomplete(runDir: string) {
   }
 }
 
-/** A prior runner may still be active or may have died after an external effect. Never replay it here. */
 async function reportClaimedRun(runtime: Runtime, runDir: string): Promise<Outcome> {
   const incomplete = await claimedRunIsIncomplete(runDir)
   await acknowledge(runtime, { incomplete, runDir })
@@ -155,19 +153,21 @@ async function openSession(request: JobRun, runtime: Runtime): Promise<Opened> {
   const cwd = benny ? join(runDir, 'checkout') : repository
   const piBin = runtime.env.PSTACK_PI_BIN ?? 'pi'
   const piEnv = sandboxEnv(runtime.env)
-  const mcp = job.tools.some(isMcp)
+  if (benny) piEnv[bennyRunEnv] = '1'
+  const tools = benny ? job.tools.filter((tool) => tool !== 'pstack_delegate') : job.tools
+  const mcp = tools.some(isMcp)
   const args = [
     '--print',
     '--approve',
     '--no-extensions',
     ...(mcp ? mcpExtensions.flatMap((extension) => ['-e', extension]) : ['--no-mcp']),
-    ...(benny ? [] : ['--skill', join(srcDir, 'skills')]),
+    ...(benny ? [] : ['--skill', join(packageRoot, 'skills')]),
     '--tools',
-    [...new Set([...job.tools, ...(mcp ? mcpTools : [])])].join(','),
+    [...new Set([...tools, ...(mcp ? mcpTools : [])])].join(','),
     '--session-dir',
     runDir
   ]
-  if (job.tools.some((tool) => tool.startsWith('pstack_'))) args.push('-e', join(srcDir, 'index.ts'))
+  if (tools.some((tool) => tool.startsWith('pstack_'))) args.push('-e', join(packageRoot, 'extensions', 'pstack.ts'))
   if (job.model && !aliases.includes(job.model)) args.push('--model', job.model)
   if (job.thinking) args.push('--thinking', job.thinking)
   const session: Session = {
@@ -296,7 +296,6 @@ async function runPi(session: Session): Promise<Outcome> {
 
 async function execute(session: Session): Promise<Outcome> {
   const prepared = await prepareBennyRun(session)
-  // A stop during preparation wins over whatever preparation reported.
   return session.signal.aborted ? stopped() : (prepared ?? (await runPi(session)))
 }
 

@@ -3,7 +3,7 @@ import { delimiter, join, normalize, resolve } from 'node:path'
 
 import { beforeAll, expect, test } from 'vitest'
 
-import { srcDir } from '../../src/lib/catalog.ts'
+import { packageRoot } from '../../src/lib/resources.ts'
 import { sandbox } from '../integration/host.ts'
 import { git, repo } from '../integration/repo.ts'
 import { spawned } from '../integration/support.ts'
@@ -33,7 +33,7 @@ test('the packaged worktree audit reports detached worktrees with spaces in thei
   const { bash, bin, cwd, path } = fixture
   const result = await spawned(
     bash,
-    [join(srcDir, 'skills/poteto-mode/scripts/worktree-audit.sh'), '--base', 'HEAD', cwd],
+    [join(packageRoot, 'skills/poteto-mode/scripts/worktree-audit.sh'), '--base', 'HEAD', cwd],
     {
       env: {
         ...process.env,

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
-const ENTRY = path.join(import.meta.dirname, '..', '..', 'src', 'skills', 'statechart', 'scripts', 'statechart.ts')
+const ENTRY = path.join(import.meta.dirname, '..', '..', 'skills', 'statechart', 'scripts', 'statechart.ts')
 
 const envWithTmp = (tmp: string): NodeJS.ProcessEnv => ({
   ...process.env,

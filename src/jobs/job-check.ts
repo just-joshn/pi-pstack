@@ -6,10 +6,10 @@ import { join, relative, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 
-import { srcDir } from '../lib/catalog.ts'
+import { packageRoot } from '../lib/resources.ts'
 import { isRecord } from '../lib/validation.ts'
 import { type Job, readJob } from './job-input.ts'
-import { piCommand } from './pi-command.ts'
+import { piCommand } from '../lib/pi-command.ts'
 
 const git = promisify(execFile)
 
@@ -36,7 +36,7 @@ export const sharedSkills = [
   'principle-prove-it-works'
 ]
 const pack = '.pi/automations/benny'
-const packSource = join(srcDir, 'automations', 'benny')
+const packSource = join(packageRoot, 'automations', 'benny')
 const packFiles = (await readdir(packSource, { recursive: true, withFileTypes: true }))
   .filter((entry) => entry.isFile())
   .map((entry) => [pack, ...relative(packSource, join(entry.parentPath, entry.name)).split(sep)].join('/'))

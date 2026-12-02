@@ -18,15 +18,15 @@ import {
   resolveContext,
   resolveReviewThreads,
   WatcherQueryError
-} from '../../src/skills/poteto-mode/scripts/watch-pr/github.ts'
+} from '../../skills/poteto-mode/scripts/watch-pr/github.ts'
 import type {
   PrContext,
   ReviewComment,
   ReviewThread,
   ReviewThreadPage,
   RollupPage
-} from '../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
-import { parsePrNumber } from '../../src/skills/poteto-mode/scripts/watch-pr/types.ts'
+} from '../../skills/poteto-mode/scripts/watch-pr/types.ts'
+import { parsePrNumber } from '../../skills/poteto-mode/scripts/watch-pr/types.ts'
 
 const prNumbers = {
   current: 42,
@@ -78,8 +78,6 @@ function parseCall(line: string): FixtureCall {
   return { match, argv }
 }
 
-// Node runs this file when `gh`/`git` is the symlinked runtime and the first
-// argument names a sibling script, so `gh pr view` lands here as `view`.
 const HANDLER = `const fs = require("node:fs");
 const path = require("node:path");
 const config = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures.json"), "utf8"));
@@ -472,7 +470,6 @@ test('does not spawn a query once the deadline has already passed', async () => 
   const controller = new AbortController()
   controller.abort(new Error('watch deadline expired'))
   const reader = new GhGitHubReader(controller.signal)
-  // No fixture is installed, so a spawn attempt would surface as ENOENT.
   await expect(reader.originRepo()).rejects.toThrow('watch deadline expired')
 })
 

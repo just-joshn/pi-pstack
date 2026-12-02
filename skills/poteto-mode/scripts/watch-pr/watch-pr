@@ -1,0 +1,4 @@
+#!/usr/bin/env -S bun --no-install
+import { main } from './cli.ts'
+
+process.exitCode = await main(process.argv.slice(2))

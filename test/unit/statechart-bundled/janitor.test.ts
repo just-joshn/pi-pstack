@@ -4,7 +4,7 @@ import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { cleanUp, janitorMain } from '../../../src/skills/statechart/scripts/janitor.ts'
+import { cleanUp, janitorMain } from '../../../skills/statechart/scripts/janitor.ts'
 
 const usePlatform = (name: NodeJS.Platform) => {
   const original = process.platform

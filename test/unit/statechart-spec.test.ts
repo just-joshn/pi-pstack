@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 
-import { readConfig } from '../../src/skills/statechart/scripts/frontends/config.ts'
+import { readConfig } from '../../skills/statechart/scripts/frontends/config.ts'
 import {
   initialOnlyProperties,
   readChecks,
   readSany,
   readSpec
-} from '../../src/skills/statechart/scripts/frontends/spec.ts'
+} from '../../skills/statechart/scripts/frontends/spec.ts'
 
 const configFile = 'Model.cfg'
 const checks = (text: string) => readChecks({ configFile, config: readConfig({ file: configFile, text }) })

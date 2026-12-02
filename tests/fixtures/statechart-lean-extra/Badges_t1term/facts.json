@@ -1,0 +1,247 @@
+{
+  "format": 1,
+  "lean": "v4.34.1",
+  "file": "Badges.lean",
+  "module": "Badges",
+  "target": "t1term",
+  "targetSpan": {
+    "line": 26,
+    "column": 0,
+    "endLine": 31,
+    "endColumn": 26
+  },
+  "axioms": [],
+  "decls": [
+    {
+      "name": "t1term",
+      "userName": "t1term",
+      "kind": "theorem",
+      "visible": true,
+      "isUserDef": false,
+      "module": "Badges",
+      "line": 26,
+      "statement": "∀ (n : Nat), n = n",
+      "group": ["t1term"],
+      "uses": [
+        "Eq",
+        "InvImage",
+        "Nat",
+        "Unit",
+        "id",
+        "instAddNat",
+        "instHAdd",
+        "instLTNat",
+        "instOfNatNat",
+        "Eq.refl",
+        "HAdd.hAdd",
+        "LT.lt",
+        "Nat.lt_succ_self",
+        "Nat.succ",
+        "OfNat.ofNat",
+        "t1term.match_1",
+        "WellFounded.Nat.fix"
+      ],
+      "sorries": []
+    },
+    {
+      "name": "t1term.match_1",
+      "userName": "t1term.match_1",
+      "kind": "def",
+      "visible": false,
+      "isUserDef": false,
+      "module": "Badges",
+      "statement": "",
+      "group": ["t1term.match_1"],
+      "uses": ["Nat", "Unit", "instOfNatNat", "Nat.casesOn", "Nat.succ", "OfNat.ofNat", "Unit.unit"],
+      "sorries": []
+    }
+  ],
+  "outside": [
+    {
+      "name": "Nat.lt_succ_self",
+      "kind": "theorem",
+      "home": "Init.Prelude",
+      "axioms": []
+    }
+  ],
+  "script": {
+    "bodyText": ":= by\n  match n with\n  | 0 => rfl\n  | k + 1 => have _ := t1term k; rfl\ndecreasing_by\n  exact Nat.lt_succ_self k",
+    "roots": [
+      {
+        "goal": 0,
+        "where": "body"
+      },
+      {
+        "goal": 1,
+        "where": "termination"
+      }
+    ],
+    "goals": [
+      {
+        "id": 0,
+        "hyps": [0],
+        "target": "n = n",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 1,
+        "hyps": [1, 2],
+        "target": "k < k.succ",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 2,
+        "hyps": [0],
+        "target": "0 = 0",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 3,
+        "hyps": [0, 1],
+        "target": "k + 1 = k + 1",
+        "final": "assigned",
+        "closedBy": "proof"
+      },
+      {
+        "id": 4,
+        "hyps": [0, 1, 3],
+        "target": "k + 1 = k + 1",
+        "final": "assigned",
+        "closedBy": "proof"
+      }
+    ],
+    "hyps": [
+      {
+        "name": "n",
+        "type": "Nat"
+      },
+      {
+        "name": "k",
+        "type": "Nat"
+      },
+      {
+        "name": "x✝",
+        "type": "∀ (y : Nat), InvImage (fun x1 x2 => x1 < x2) (fun x => x) y k.succ → y = y"
+      },
+      {
+        "name": "x✝",
+        "type": "k = k"
+      }
+    ],
+    "steps": [
+      {
+        "id": 0,
+        "kind": "Lean.Parser.Tactic.match",
+        "text": "match n with",
+        "span": {
+          "line": 27,
+          "column": 2,
+          "endLine": 29,
+          "endColumn": 36
+        },
+        "names": ["OfNat.ofNat", "t1term.match_1"]
+      },
+      {
+        "id": 1,
+        "kind": "Lean.Parser.Tactic.tacticRfl",
+        "text": "rfl",
+        "span": {
+          "line": 28,
+          "column": 9,
+          "endLine": 28,
+          "endColumn": 12
+        },
+        "names": []
+      },
+      {
+        "id": 2,
+        "kind": "Lean.Parser.Tactic.tacticHave__",
+        "text": "have _ := t1term k",
+        "span": {
+          "line": 29,
+          "column": 13,
+          "endLine": 29,
+          "endColumn": 31
+        },
+        "names": ["t1term"]
+      },
+      {
+        "id": 3,
+        "kind": "Lean.Parser.Tactic.tacticRfl",
+        "text": "rfl",
+        "span": {
+          "line": 29,
+          "column": 33,
+          "endLine": 29,
+          "endColumn": 36
+        },
+        "names": []
+      },
+      {
+        "id": 4,
+        "kind": "Lean.Parser.Tactic.exact",
+        "text": "exact Nat.lt_succ_self k",
+        "span": {
+          "line": 31,
+          "column": 2,
+          "endLine": 31,
+          "endColumn": 26
+        },
+        "names": ["Nat.lt_succ_self"]
+      }
+    ],
+    "events": [
+      {
+        "step": 0,
+        "before": [0],
+        "after": [],
+        "assigned": [0, 2, 3, 4],
+        "declared": [2, 3, 4],
+        "reach": [[0, [2, 3]], [2, []], [3, [4]], [4, []]],
+        "children": [
+          {
+            "step": 1,
+            "before": [2],
+            "after": [],
+            "assigned": [2],
+            "declared": [],
+            "reach": [[2, []]],
+            "children": []
+          },
+          {
+            "step": 2,
+            "before": [3],
+            "after": [4],
+            "assigned": [3],
+            "declared": [4],
+            "reach": [[3, [4]]],
+            "children": []
+          },
+          {
+            "step": 3,
+            "before": [4],
+            "after": [],
+            "assigned": [4],
+            "declared": [],
+            "reach": [[4, []]],
+            "children": []
+          }
+        ]
+      },
+      {
+        "step": 4,
+        "before": [1],
+        "after": [],
+        "assigned": [1],
+        "declared": [],
+        "reach": [[1, []]],
+        "children": []
+      }
+    ],
+    "partial": false
+  },
+  "messages": []
+}

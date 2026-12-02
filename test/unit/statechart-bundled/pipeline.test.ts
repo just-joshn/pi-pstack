@@ -1,10 +1,10 @@
 import { inspect } from 'node:util'
-import { parseDot } from '../../../src/skills/statechart/scripts/frontends/dot.ts'
-import { readMessages } from '../../../src/skills/statechart/scripts/frontends/messages.ts'
-import { checkView } from '../../../src/skills/statechart/scripts/frontends/view.ts'
-import type { CheckResult, Property, Rule, Verdict } from '../../../src/skills/statechart/scripts/ir.ts'
-import { pathGraph } from '../../../src/skills/statechart/scripts/passes/paths.ts'
-import { compile } from '../../../src/skills/statechart/scripts/pipeline.ts'
+import { parseDot } from '../../../skills/statechart/scripts/frontends/dot.ts'
+import { readMessages } from '../../../skills/statechart/scripts/frontends/messages.ts'
+import { checkView } from '../../../skills/statechart/scripts/frontends/view.ts'
+import type { CheckResult, Property, Rule, Verdict } from '../../../skills/statechart/scripts/ir.ts'
+import { pathGraph } from '../../../skills/statechart/scripts/passes/paths.ts'
+import { compile } from '../../../skills/statechart/scripts/pipeline.ts'
 import { describe, expect, test } from 'vitest'
 
 const DEADLOCK: Rule = { kind: 'deadlock', name: 'deadlock' }

@@ -1,9 +1,9 @@
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 
-import { runWorkerProcess, type WorkerRunOutcome } from '../../src/worker-process.ts'
+import { runWorkerProcess, type WorkerRunOutcome } from '../../src/internal/worker-process.ts'
 
 const reportLimitBytes = 65536
 const diagnosticsLimitBytes = 16384
@@ -73,6 +73,35 @@ test('coalesces safe tool and text activity before completion and decodes split 
   const result = await promise
   expect(result.status).toBe('success')
   expect(result.report).toBe(unicodeReport)
+})
+
+test('a Benny delegate process does not inherit Slack or admission credentials', async () => {
+  vi.stubEnv('PSTACK_BENNY_RUN', '1')
+  vi.stubEnv('BENNY_SLACK_BOT_TOKEN', 'fixture')
+  vi.stubEnv('SLACK_SIGNING_SECRET', 'fixture')
+  vi.stubEnv('PSTACK_EVENT_SECRET', 'fixture')
+  vi.stubEnv('PSTACK_TEST_PROVIDER_TOKEN', 'keep')
+  const output = await run(`
+    const names = ['BENNY_SLACK_BOT_TOKEN', 'SLACK_SIGNING_SECRET', 'PSTACK_EVENT_SECRET', 'PSTACK_TEST_PROVIDER_TOKEN'];
+    const text = JSON.stringify(names.map((name) => name in process.env));
+    process.stdout.write(JSON.stringify({ type: 'message_end', message: {
+      role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }]
+    } }) + '\\n');
+    process.stdout.write(${JSON.stringify(settled)});
+  `)
+  expect(output.status).toBe('success')
+  expect(JSON.parse(output.report)).toStrictEqual([false, false, false, true])
+})
+
+test('a settled worker cannot claim success when Pi reported a different model', async () => {
+  const response = event({
+    type: 'message_end',
+    message: { role: 'assistant', provider: 'fixture', model: 'other', stopReason: 'stop', content: [] }
+  })
+  const script = `process.stdout.write(${JSON.stringify(response + settled)})`
+  const wrong = await run(script, { expectedModel: 'fixture/selected' })
+  expect(failed(wrong).reason).toMatch(/different model/)
+  expect((await run(script, { expectedModel: 'fixture/other' })).status).toBe('success')
 })
 
 test('uses the latest final assistant message after retry', async () => {
@@ -296,4 +325,27 @@ test('counts each attempt as a turn', async () => {
   expect(result.usage.turns).toBe(assistantTurns)
   expect(result.usage.input).toBe(failedAttempt.input + recovered.input)
   expect(result.usage.contextTokens).toBe(recovered.totalTokens)
+})
+
+test('rejects a worker whose effective thinking level diverges from the selected policy', async () => {
+  const wrongLive = event({ type: 'thinking_level_changed', level: 'low' }) + assistant('ok') + settled
+  const live = await run(`process.stdout.write(${JSON.stringify(wrongLive)});`, { expectedThinking: 'high' })
+  expect(live).toMatchObject({
+    status: 'failed',
+    reason: 'Pi reported a different thinking level than the worker selection'
+  })
+
+  const wrongEntry =
+    event({ type: 'entry_appended', entry: { type: 'thinking_level_change', thinkingLevel: 'medium' } }) +
+    assistant('ok') +
+    settled
+  const entry = await run(`process.stdout.write(${JSON.stringify(wrongEntry)});`, { expectedThinking: 'high' })
+  expect(entry).toMatchObject({
+    status: 'failed',
+    reason: 'Pi reported a different thinking level than the worker selection'
+  })
+
+  const matching = event({ type: 'thinking_level_changed', level: 'high' }) + assistant('ok') + settled
+  const ok = await run(`process.stdout.write(${JSON.stringify(matching)});`, { expectedThinking: 'high' })
+  expect(ok.status).toBe('success')
 })

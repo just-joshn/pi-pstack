@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { check, parseArgs as checkArgs } from '../../src/jobs/check-benny.mjs'
-import { piCommand } from '../../src/jobs/pi-command.ts'
+import { piCommand } from '../../src/lib/pi-command.ts'
 import { projectSkills, sharedSkills } from '../../src/jobs/job-check.ts'
 import { planRun, readEvent, readJob, type SlackTrigger } from '../../src/jobs/job-input.ts'
 import { runJob } from '../../src/jobs/run-job.ts'
@@ -314,7 +314,7 @@ test('a run passes the job model, thinking level, and extra tools to Pi', async 
   const spawned: { args: string[] } = JSON.parse(await readFile(logPath, 'utf8'))
   expect(spawned.args).toContain('--no-mcp')
   expect(spawned.args[spawned.args.indexOf('--tools') + 1]).toBe('read,pstack_status')
-  expect(spawned.args.some((arg) => arg.endsWith(join('src', 'index.ts')))).toBe(true)
+  expect(spawned.args.some((arg) => arg.endsWith(join('extensions', 'pstack.ts')))).toBe(true)
   expect(spawned.args[spawned.args.indexOf('--model') + 1]).toBe('vendor/model')
   expect(spawned.args[spawned.args.indexOf('--thinking') + 1]).toBe('high')
 })

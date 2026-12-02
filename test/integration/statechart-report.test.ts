@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
-import { mermaid } from '../../src/skills/statechart/scripts/backends/mermaid.ts'
-import { report } from '../../src/skills/statechart/scripts/backends/report.ts'
+import { mermaid } from '../../skills/statechart/scripts/backends/mermaid.ts'
+import { report } from '../../skills/statechart/scripts/backends/report.ts'
 import type {
   Bug,
   Chart,
@@ -17,7 +17,7 @@ import type {
   Step,
   Story,
   Vars
-} from '../../src/skills/statechart/scripts/ir.ts'
+} from '../../skills/statechart/scripts/ir.ts'
 
 const SAFE: Rule = { kind: 'invariant', name: 'Safe' }
 const LIVE: Rule = { kind: 'property', name: 'Live' }

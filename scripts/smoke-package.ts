@@ -67,7 +67,8 @@ try {
       { cwd: install, stdio: 'inherit', timeout: 180_000 }
     )
     copyFileSync(resolve(cwd, 'scripts/smoke-installed.ts'), join(install, 'smoke-installed.ts'))
-    execFileSync(process.execPath, [join(install, 'smoke-installed.ts'), manifest.name], {
+    const proof = resolve(cwd, 'tests/fixtures/statechart-lean/Clean')
+    execFileSync(process.execPath, [join(install, 'smoke-installed.ts'), manifest.name, proof], {
       cwd: install,
       stdio: 'inherit',
       timeout: 30_000,

@@ -1,0 +1,29 @@
+---
+title: "t1term - proof"
+---
+flowchart TD
+  subgraph g0 ["Case 1"]
+    b0("n = n")
+    b1("0 = 0<br/>────────<br/>Proven")
+    b2("+ k : Nat<br/>k + 1 = k + 1<br/>+ x#10013; : k = k<br/>────────<br/>Proven")
+  end
+  subgraph g1 ["Termination proof"]
+    b3("k #60; k.succ<br/>────────<br/>Proven")
+  end
+  b0 --> b1
+  b0 --> b2
+  subgraph lg ["Legend"]
+    lg0["Theorem"]
+    lg1["Termination goal"]
+    lg2["Proven"]
+  end
+  classDef goalRoot fill:#e8f2ff,stroke:#1680f3,stroke-width:2px,color:#0d4ea6
+  classDef termRoot fill:#f0fdfa,stroke:#0d9488,stroke-width:2px,color:#115e59
+  classDef closed fill:#e9f7ef,stroke:#229954,stroke-width:1.5px,color:#145a32
+  class b0 goalRoot
+  class b1 closed
+  class b2 closed
+  class b3 termRoot
+  class lg0 goalRoot
+  class lg1 termRoot
+  class lg2 closed
