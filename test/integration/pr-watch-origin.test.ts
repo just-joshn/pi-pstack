@@ -28,7 +28,7 @@ const scenario = {
   secret: 11,
   headerOnly: 12
 } as const
-const SECRET = 'cursor-key-0123456789'
+const SECRET = 'not an Origin credential'
 const CONTINUATION_LIMIT = 800
 const EVIDENCE_LIMIT = 2_097_152
 const EVIDENCE_SLACK = 4096
