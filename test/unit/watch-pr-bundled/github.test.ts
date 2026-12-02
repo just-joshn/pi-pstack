@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { failedCheck, fakeReader, passingCheck, pendingCheck } from './fakes.test-helper.ts'
@@ -23,6 +24,7 @@ const contextNumber = 42
 const basePrNumber = 41
 const upstackPrNumber = 43
 const bugbotPassCount = 3
+const forkFixtureCleanupRetries = 3
 const context = {
   owner: 'owner',
   repo: 'repo',
@@ -478,7 +480,7 @@ describe('fork cycle termination', () => {
 })
 
 describe('fork identity discovery', () => {
-  it('requests and parses fork identity from gh before stack discovery', () => {
+  it('requests and parses fork identity from gh before stack discovery', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'watch-pr-fork-'))
     try {
       if (process.platform === 'win32') copyFileSync(process.execPath, join(directory, 'gh.exe'))
@@ -513,7 +515,7 @@ process.stdout.write('[{"number":42,"headRefName":"feature","baseRefName":"main"
         { number: 42, headRefName: 'feature', baseRefName: 'main', isCrossRepository: true }
       ])
     } finally {
-      rmSync(directory, { recursive: true, force: true })
+      await rm(directory, { recursive: true, force: true, maxRetries: forkFixtureCleanupRetries })
     }
   })
 })
