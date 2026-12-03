@@ -1,10 +1,8 @@
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
-import { link, mkdir, mkdtemp, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { Server } from 'node:net'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
 import type { SlackTrigger } from '../../src/jobs/job-input.ts'
@@ -126,7 +124,10 @@ test('an unreadable state file stops the watcher instead of replaying history', 
   const dir = await folder()
   const state = join(dir, 'watch-state.json')
   await writeFile(state, '{')
-  await expect(pollOnce([], state, fakeIo({}).io)).rejects.toThrow(/Invalid JSON/)
+  await expect(pollOnce([], state, fakeIo({}).io)).rejects.toMatchObject({
+    fatal: true,
+    message: expect.stringMatching(/Invalid JSON/)
+  })
   for (const saved of ['[]', '{"channels":{"C1":123}}', '{"channels":[]}']) {
     await writeFile(state, saved)
     await expect(pollOnce([{ path: 'a.json', channel: 'C1' }], state, fakeIo({}).io)).rejects.toThrow(
@@ -156,6 +157,57 @@ test('history reads every page of conversations.history with the token', async (
   expect(urls[0]?.pathname).toBe('/api/conversations.history')
   expect(urls[0]?.searchParams.get('oldest')).toBe('0.5')
   expect(urls[1]?.searchParams.get('cursor')).toBe('n')
+})
+
+test('a paginated backlog larger than one poll catches up oldest first across restarts', async () => {
+  const state = join(await folder(), 'watch-state.json')
+  await writeFile(state, JSON.stringify(cursors(['C1', '100.000000'])))
+  const count = 105
+  const firstMessage = 101
+  const pageBudget = 50
+  const messages = Array.from({ length: count }, (_, index) => ({ ts: `${firstMessage + index}.000000` }))
+  const { io, started } = fakeIo({})
+  let requests = 0
+  const fetcher: typeof fetch = async (input) => {
+    requests += 1
+    const query = new URL(input instanceof Request ? input.url : input).searchParams
+    const oldest = Number(query.get('oldest'))
+    const latest = Number(query.get('latest') ?? Infinity)
+    const inclusive = query.get('inclusive') === 'true'
+    const available = messages
+      .filter(({ ts }) => {
+        const time = Number(ts)
+        return inclusive ? time >= oldest && time <= latest : time > oldest && time < latest
+      })
+      .toReversed()
+    const offset = Number(query.get('cursor'))
+    return Response.json({
+      ok: true,
+      messages: available.slice(offset, offset + 1),
+      [responseMetadataKey]: { [nextCursorKey]: offset + 1 < available.length ? String(offset + 1) : '' }
+    })
+  }
+  const jobs = [{ path: 'triage.json', channel: 'C1' }]
+  const polls = 10
+  for (let attempt = 0; attempt < polls && started.length < messages.length; attempt += 1) {
+    requests = 0
+    await pollOnce(jobs, state, { ...io, history: slackHistory('test', fetcher) })
+    expect(requests).toBeLessThanOrEqual(pageBudget)
+  }
+  expect(started.map(([, trigger]) => trigger[messageTsKey])).toStrictEqual(messages.map(({ ts }) => ts))
+  expect(JSON.parse(await readFile(state, 'utf8'))).toStrictEqual(cursors(['C1', '205.000000']))
+})
+
+test('history follows the time boundary when Slack reports more data without a cursor', async () => {
+  const history = slackHistory('test', async (input) => {
+    const query = new URL(input instanceof Request ? input.url : input).searchParams
+    const before = query.get('latest')
+    const hasMore = 'has_more'
+    return before === '3.000000'
+      ? Response.json({ ok: true, messages: [{ ts: '2.000000' }], [hasMore]: false })
+      : Response.json({ ok: true, messages: [{ ts: '3.000000' }], [hasMore]: true })
+  })
+  await expect(history('C1', '1.000000')).resolves.toStrictEqual([{ ts: '3.000000' }, { ts: '2.000000' }])
 })
 
 const reply = (body: string, status = 200) => slackHistory('t', async () => new Response(body, { status }))
@@ -437,6 +489,33 @@ test("a watcher's claim covers the state file under every path that reaches it",
   await release()
 })
 
+test('a watcher claim is shared across processes with different temporary directories', async ({ onTestFinished }) => {
+  const dir = await folder()
+  const state = join(dir, 'watch-state.json')
+  const alternateTemp = process.platform === 'win32' ? await folder() : await mkdtemp('/tmp/pstack-lock-')
+  onTestFinished(() => rm(alternateTemp, { recursive: true, force: true }))
+  const release = await claimState(state)
+  try {
+    const contender = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const {claimState} = await import(${JSON.stringify(watchModule)});\n       try { const release = await claimState(${JSON.stringify(state)}); await release(); }\n       catch (error) { console.error(error.message); process.exitCode = 1; }`
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ['TMPDIR']: alternateTemp } }
+    )
+    let stderr = ''
+    contender.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      stderr += chunk
+    })
+    const [code] = await once(contender, 'close')
+    expect(code).toBe(1)
+    expect(stderr).toContain('Another watcher uses')
+  } finally {
+    await release()
+  }
+})
+
 test('an empty or malformed saved cursor stops the watcher instead of replaying history', async () => {
   const dir = await folder()
   const state = join(dir, 'watch-state.json')
@@ -546,14 +625,14 @@ test('watchSlack uses default stdout logging and real abortable sleep when deps 
   }
 })
 
-test('slackHistory rejects malformed thread_ts, HTTP errors, and claimState recovers a stale Unix socket', async () => {
+test('slackHistory rejects malformed thread timestamps and distinguishes unauthorized HTTP errors', async () => {
   const okStatus = 200
   const unauthorizedStatus = 401
   const serverErrorStatus = 500
   const history = slackHistory(
     'xoxb-test',
     async () =>
-      new Response(JSON.stringify({ ok: true, messages: [{ ts: '1700000001.000000', ['thread_ts']: '../bad' }] }), {
+      new Response(JSON.stringify({ ok: true, messages: [{ ts: '1700000001.000000', [threadTsKey]: '../bad' }] }), {
         status: okStatus
       })
   )
@@ -562,30 +641,4 @@ test('slackHistory rejects malformed thread_ts, HTTP errors, and claimState reco
   await expect(unauthorized('C123', '0.0')).rejects.toBeInstanceOf(FatalWatchError)
   const serverError = slackHistory('xoxb-test', async () => new Response('down', { status: serverErrorStatus }))
   await expect(serverError('C123', '0.0')).rejects.toThrow(/failed: 500/)
-
-  const dir = await folder()
-  const statePath = join(dir, 'watch-state.json')
-  const canonical = join(await realpath(dirname(statePath)), 'watch-state.json')
-  const hashHexLength = 24
-  const hash = createHash('sha256').update(canonical).digest('hex').slice(0, hashHexLength)
-  const uid = process.getuid?.()
-  const claimDir = join(tmpdir(), `pstack-w-${uid ?? 'u'}`)
-  const privateDirMode = 0o700
-  await mkdir(claimDir, { recursive: true, mode: privateDirMode })
-  const sockPath = join(claimDir, `${hash}.sock`)
-  await new Promise<void>((resolve) => {
-    const child = spawn(
-      process.execPath,
-      [
-        '-e',
-        'const net = require("node:net"); net.createServer().listen(process.argv[1], () => process.kill(process.pid, "SIGKILL"))',
-        sockPath
-      ],
-      { stdio: 'ignore' }
-    )
-    child.once('exit', () => resolve())
-  })
-  const release = await claimState(statePath)
-  await expect(claimState(statePath)).rejects.toThrow(/Another watcher uses/)
-  await release()
 })

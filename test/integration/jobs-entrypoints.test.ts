@@ -447,10 +447,10 @@ test('slackHistory follows pagination and rejects a failed page', async () => {
   const pages = [
     {
       ok: true,
-      messages: [{ ts: '1.000001' }, { ts: '1.000002' }],
+      messages: [{ ts: '100.000003' }, { ts: '100.000002' }],
       [metadataField]: { [cursorField]: 'next' }
     },
-    { ok: true, messages: [{ ts: '1.000003', [triggerFields.thread]: '1.000001', subtype: 'file_share' }] }
+    { ok: true, messages: [{ ts: '100.000001', [triggerFields.thread]: '100.000001', subtype: 'file_share' }] }
   ]
   const requested: string[] = []
   const fetcher = async (input: string | URL | Request) => {
@@ -460,7 +460,11 @@ test('slackHistory follows pagination and rejects a failed page', async () => {
   const messages = await slackHistory(token, fetcher)(channel, slackOrigin)
 
   expect(messages).toHaveLength(expectedMessageCount)
-  expect(messages.at(-1)).toEqual({ ts: '1.000003', [triggerFields.thread]: '1.000001', subtype: 'file_share' })
+  expect(Array.isArray(messages) && messages.at(-1)).toEqual({
+    ts: '100.000001',
+    [triggerFields.thread]: '100.000001',
+    subtype: 'file_share'
+  })
   expect(requested).toHaveLength(pages.length)
   expect(requested.at(-1)).toContain('cursor=next')
   const failing: typeof fetch = async () => new Response(JSON.stringify({ ok: false, error: 'ratelimited' }))

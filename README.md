@@ -155,6 +155,8 @@ To set it up, point Pi at [`automations/benny/FOR_AGENTS.md`](automations/benny/
 
 Benny's coordinator handles the work without delegates. The runner cannot prove that a local delegate has no Slack access, so it removes `pstack_delegate` from Benny jobs, including older job files. Use a dedicated computer or account if you leave Benny running alone. If the watcher reports an unconfirmed run, inspect its `runs/` directory before retrying. Benny does not replay a claim that may already have changed Slack or the tracker.
 
+Stop an existing watcher before upgrading. If the watcher has a large backlog, leave it running to catch up. A `--once` run does one bounded pass and saves its place in `watch-state.json`.
+
 Set `PSTACK_PI_BIN` to override the Pi executable. An absolute `.js`, `.mjs`, or `.cjs` entry runs with Node.js. A supervisor that starts `run-job.mjs` with Node IPC can send `{ "type": "stop" }` to request shutdown and let the runner record its result.
 
 ## Working on this package
