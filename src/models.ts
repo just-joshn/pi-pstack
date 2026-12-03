@@ -2,13 +2,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import {
-  type ExecOptions,
-  type ExecResult,
-  type ExtensionAPI,
-  type ExtensionContext,
-  getAgentDir
-} from '@earendil-works/pi-coding-agent'
+import { type ExecResult, type ExtensionAPI, type ExtensionContext, getAgentDir } from '@earendil-works/pi-coding-agent'
 
 import { MAX_DELEGATE_ITEMS } from './lib/delegate-parameters.ts'
 import {
@@ -28,7 +22,7 @@ import {
 } from './lib/models.ts'
 import { atomicWrite } from './lib/fs.ts'
 import { piCommand } from './lib/pi-command.ts'
-import { pool } from './lib/pool.ts'
+import { pool, type PoolResult } from './lib/pool.ts'
 import { type LoadedConfig, migrateConfig } from './lib/models-migration.ts'
 import { errorMessage, hasErrorCode, isRecord, parseJson } from './lib/validation.ts'
 import { modelName, WORKER_MODEL_ENTRY } from './internal/model-probe.ts'
@@ -120,8 +114,10 @@ function readModelProbe(stdout: string) {
   return models
 }
 
-async function registeredModels(pi: ExtensionAPI, extension: string, options: ExecOptions): Promise<ProbeResult> {
-  const [file, args] = piCommand(piBin(), [
+type ProbeExec = (file: string, args: string[]) => Promise<ExecResult>
+
+async function registeredModels(exec: ProbeExec, bin: string, extension: string): Promise<ProbeResult> {
+  const [file, args] = piCommand(bin, [
     ...workerIsolation,
     '-e',
     extension,
@@ -132,34 +128,25 @@ async function registeredModels(pi: ExtensionAPI, extension: string, options: Ex
     '--no-session',
     '--no-context-files'
   ])
-  const run = await pi.exec(file, args, options)
+  const run = await exec(file, args)
   if (!probeSucceeded(run)) return { ok: false, reason: probeFailure(run) }
   const models = readModelProbe(run.stdout)
   return models ? { ok: true, models } : { ok: false, reason: probeFailure(run) }
 }
 
-type ProbeTask = { kind: 'baseline' } | { kind: 'extension'; extension: string }
-type ProbeOutput = { kind: 'baseline'; run: ExecResult } | { kind: 'extension'; extension: string; result: ProbeResult }
-
 function collectProbeReports(
-  loaded: readonly string[],
   wanted: ReadonlySet<string>,
-  extensionResults: readonly Awaited<ReturnType<typeof pool<ProbeTask, ProbeOutput>>>[number][]
+  extensionResults: readonly PoolResult<{ extension: string; result: ProbeResult }>[]
 ) {
   const failures: string[] = []
-  const reports = extensionResults.flatMap((entry, i) => {
-    const extension = loaded[i]
-    if (!extension) return []
-    if (entry.status === 'rejected') {
-      failures.push(`${extension}: ${entry.reason}`)
+  const reports = extensionResults.flatMap((entry) => {
+    if (entry.status === 'rejected') throw new Error(entry.reason)
+    const { extension, result } = entry.value
+    if (!result.ok) {
+      failures.push(`${extension}: ${result.reason}`)
       return []
     }
-    if (entry.value.kind !== 'extension') return []
-    if (!entry.value.result.ok) {
-      failures.push(`${extension}: ${entry.value.result.reason}`)
-      return []
-    }
-    return [...new Set(entry.value.result.models)]
+    return [...new Set(result.models)]
       .filter((listed) => wanted.has(listed))
       .map((listed) => [listed, extension] as const)
   })
@@ -169,11 +156,32 @@ function collectProbeReports(
   return { extensions, failures }
 }
 
+async function discoverModels(
+  exec: ProbeExec,
+  loaded: readonly string[],
+  wanted: ReadonlySet<string>,
+  abort: (error: unknown) => void
+) {
+  const bin = piBin()
+  const baseline = await exec(...piCommand(bin, [...workerIsolation, '--list-models']))
+  if (!probeSucceeded(baseline)) fail(`Could not list worker models: ${bin} --list-models failed`)
+  const settled = await pool(loaded, MODEL_PROBE_CONCURRENCY, async (extension) => {
+    try {
+      return { extension, result: await registeredModels(exec, bin, extension) }
+    } catch (error) {
+      abort(error)
+      throw error
+    }
+  })
+  return collectProbeReports(wanted, settled)
+}
+
 async function probeWorkerExtensions(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
   signal?: AbortSignal
 ): Promise<{ extensions: Map<string, string>; failures: string[] }> {
+  if (signal?.aborted) fail('Cancelled')
   const registered = new Set(ctx.modelRegistry.getRegisteredProviderIds())
   const wanted = new Set(
     modelsInScope(ctx)
@@ -189,34 +197,41 @@ async function probeWorkerExtensions(
     )
   ]
   if (!wanted.size || !loaded.length) return { extensions: new Map<string, string>(), failures: [] }
-  const options = {
-    cwd: ctx.cwd,
-    timeout: MODEL_PROBE_TIMEOUT_MS,
-    maxBuffer: MODEL_PROBE_MAX_BYTES,
-    ...(signal && { signal })
+  const controller = new AbortController()
+  const probeSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+  const timeout = new Error(`Model discovery timed out after ${MODEL_PROBE_TIMEOUT_MS}ms`)
+  const deadline = performance.now() + MODEL_PROBE_TIMEOUT_MS
+  const cancelled = Promise.withResolvers<never>()
+  const onAbort = () => cancelled.reject(signal?.aborted ? new Error('Cancelled') : probeSignal.reason)
+  if (probeSignal.aborted) onAbort()
+  else probeSignal.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => controller.abort(timeout), MODEL_PROBE_TIMEOUT_MS)
+  const remaining = () => {
+    const ms = Math.ceil(deadline - performance.now())
+    if (ms <= 0) controller.abort(timeout)
+    probeSignal.throwIfAborted()
+    return ms
   }
-  const bin = piBin()
-  const [file, args] = piCommand(bin, [...workerIsolation, '--list-models'])
-  const tasks: ProbeTask[] = [
-    { kind: 'baseline' },
-    ...loaded.map((extension) => ({ kind: 'extension' as const, extension }))
-  ]
-  const settled = await pool<ProbeTask, ProbeOutput>(tasks, MODEL_PROBE_CONCURRENCY, async (task) => {
-    if (signal?.aborted) fail('Cancelled')
-    if (task.kind === 'baseline') return { kind: 'baseline', run: await pi.exec(file, args, options) }
-    return { kind: 'extension', extension: task.extension, result: await registeredModels(pi, task.extension, options) }
-  })
-  if (signal?.aborted) fail('Cancelled')
-  const [baselineResult, ...extensionResults] = settled
-  if (
-    baselineResult?.status !== 'fulfilled' ||
-    baselineResult.value.kind !== 'baseline' ||
-    !probeSucceeded(baselineResult.value.run)
-  )
-    fail(`Could not list worker models: ${bin} --list-models failed`)
-  const { extensions, failures } = collectProbeReports(loaded, wanted, extensionResults)
-  if (failures.length && ctx.hasUI) ctx.ui.notify(`Extension model probe failed:\n${failures.join('\n')}`, 'warning')
-  return { extensions, failures }
+  const exec: ProbeExec = async (file, args) => {
+    const run = await pi.exec(file, args, {
+      cwd: ctx.cwd,
+      timeout: remaining(),
+      maxBuffer: MODEL_PROBE_MAX_BYTES,
+      signal: probeSignal
+    })
+    remaining()
+    return run
+  }
+  const abort = (error: unknown) => controller.abort(error)
+  try {
+    const result = await Promise.race([discoverModels(exec, loaded, wanted, abort), cancelled.promise])
+    if (result.failures.length && ctx.hasUI)
+      ctx.ui.notify(`Extension model probe failed:\n${result.failures.join('\n')}`, 'warning')
+    return result
+  } finally {
+    clearTimeout(timer)
+    probeSignal.removeEventListener('abort', onAbort)
+  }
 }
 
 export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, signal?: AbortSignal) {
@@ -295,14 +310,22 @@ const verificationOffers = [
   }
 ]
 async function offerVerification(pi: ExtensionAPI, ctx: ExtensionContext) {
+  const scanErrors: string[] = []
   const listed = await Promise.all(
-    ['.pi', '.agents'].map((dir) =>
-      readdir(join(ctx.cwd, dir, 'skills')).catch((error: unknown) => {
-        if (hasErrorCode(error, 'ENOENT')) return []
-        throw error
-      })
-    )
+    ['.pi', '.agents'].map(async (dir) => {
+      const skillsDir = join(ctx.cwd, dir, 'skills')
+      try {
+        return await readdir(skillsDir)
+      } catch (error) {
+        if (!hasErrorCode(error, 'ENOENT')) scanErrors.push(`${skillsDir}: ${errorMessage(error)}`)
+        return []
+      }
+    })
   )
+  if (scanErrors.length) {
+    if (ctx.hasUI) ctx.ui.notify(`Skipped verification skill check:\n${scanErrors.join('\n')}`, 'warning')
+    return
+  }
   const skills = listed.flat()
   for (const offer of verificationOffers) {
     if (skills.some((name) => offer.exists.test(name))) continue
