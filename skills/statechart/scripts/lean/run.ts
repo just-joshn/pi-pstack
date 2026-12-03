@@ -21,9 +21,41 @@ function readFactsFile(file: string) {
   return fs.readFileSync(file, 'utf8')
 }
 
-// facts.json is published in an output folder, and replay resolves relative names from that folder.
-// Live facts therefore record the absolute source; recorded fixtures keep their relative names.
+// Live extraction records the resolved source path in memory; published facts.json
+// rewrites it relative to the final output directory so the output stays relocatable.
 const withSource = (facts: Facts, absFile: string): Facts => ({ ...facts, file: absFile })
+
+function canonicalPath(target: string): string {
+  const absolute = path.resolve(target)
+  const tail: string[] = []
+  let cur = absolute
+  for (;;) {
+    try {
+      const real = fs.realpathSync(cur)
+      return tail.length === 0 ? real : path.join(real, ...tail.reverse())
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+      const parent = path.dirname(cur)
+      if (parent === cur) return absolute
+      tail.push(path.basename(cur))
+      cur = parent
+    }
+  }
+}
+
+export function relocatableFactsFile(outDir: string, sourceFile: string): string {
+  const canonOut = canonicalPath(outDir)
+  const absSource = path.resolve(sourceFile)
+  const canonSource = path.join(canonicalPath(path.dirname(absSource)), path.basename(absSource))
+  return path.relative(canonOut, canonSource) || path.basename(absSource)
+}
+
+export function packageRelativeFile(leanFile: string): string {
+  const absFile = path.resolve(leanFile)
+  const pkg = findPackageRoot(absFile)
+  const rel = path.relative(pkg.dir, absFile)
+  return !rel || rel.startsWith('..') || path.isAbsolute(rel) ? path.basename(absFile) : rel
+}
 
 const pinnedVersionOf = (pkg: PackageRoot): string | undefined => {
   if (!pkg.toolchainFile) return undefined
@@ -116,19 +148,15 @@ export async function extractFactsBatch(input: {
 
 function replaySource(file: string) {
   const absolute = path.resolve(file)
-  try {
-    return path.join(fs.realpathSync(path.dirname(absolute)), path.basename(absolute))
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return absolute
-    throw error
-  }
+  return path.join(canonicalPath(path.dirname(absolute)), path.basename(absolute))
 }
 
 const replayFacts = (replay: string, input: { file: string; theorem: string }): Facts => {
   const replayFile =
     fs.existsSync(replay) && fs.statSync(replay).isDirectory() ? path.join(replay, 'facts.json') : replay
   const facts = parseFacts(readFactsFile(replayFile))
-  const expectedFile = replaySource(path.resolve(path.dirname(replayFile), facts.file))
+  const replayDir = canonicalPath(path.dirname(replayFile))
+  const expectedFile = replaySource(path.resolve(replayDir, facts.file))
   const target = input.theorem.includes('.') ? facts.target : shortName(facts.target)
   if (target !== input.theorem || expectedFile !== replaySource(input.file)) {
     throw new Error(

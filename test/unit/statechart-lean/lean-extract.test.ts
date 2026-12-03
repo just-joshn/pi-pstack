@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { LEAN_OUTPUT_LIMIT } from '../../../skills/statechart/scripts/lean/child.ts'
 import { compileLean } from '../../../skills/statechart/scripts/lean/pipeline.ts'
-import { extractFacts, extractFactsBatch } from '../../../skills/statechart/scripts/lean/run.ts'
+import { extractFacts, extractFactsBatch, relocatableFactsFile } from '../../../skills/statechart/scripts/lean/run.ts'
 import { type Call, fakeProcesses, type Reply, spawnMock } from './fake-spawn.ts'
 import { corpusDir, loadFacts, readFixture } from './lean-fixtures.ts'
 
@@ -273,5 +273,35 @@ describe('published live facts', () => {
     vi.stubEnv('STATECHART_LEAN_REPLAY', out)
     await expect(extractFacts({ file: leanFile, theorem: 'main' })).resolves.toStrictEqual(facts)
     expect(calls).toHaveLength(ran)
+  })
+
+  test('publishes relocatable facts.file relative to the final output folder and replays after relocation', async () => {
+    const pkg = path.join(work, 'pkg')
+    fs.mkdirSync(pkg)
+    const source = path.join(pkg, 'Clean.lean')
+    fs.writeFileSync(source, 'theorem main : True := trivial\n')
+    const out = path.join(pkg, 'nested', 'out')
+    const otherSource = path.join(work, 'other', 'Clean.lean')
+    fs.mkdirSync(path.dirname(otherSource), { recursive: true })
+    fs.writeFileSync(otherSource, 'theorem main : True := trivial\n')
+
+    fakeLean({ lines: [factsLine('Clean')] })
+    const facts = await extractFacts({ file: source, theorem: 'main' })
+    const publishedFile = relocatableFactsFile(out, facts.file)
+    expect(publishedFile).toBe(path.join('..', '..', 'Clean.lean'))
+
+    fs.mkdirSync(out, { recursive: true })
+    const compiled = compileLean(facts, { factsFile: publishedFile, reportFile: 'Clean.lean' })
+    for (const [name, text] of compiled.files) fs.writeFileSync(path.join(out, name), text)
+    expect(compiled.report).toMatch(/File: `Clean\.lean`/)
+
+    const relocated = path.join(work, 'moved-pkg')
+    fs.renameSync(pkg, relocated)
+    vi.stubEnv('STATECHART_LEAN_REPLAY', path.join(relocated, 'nested', 'out'))
+    await expect(extractFacts({ file: path.join(relocated, 'Clean.lean'), theorem: 'main' })).resolves.toMatchObject({
+      file: publishedFile,
+      target: 'Clean.main'
+    })
+    await expect(extractFacts({ file: otherSource, theorem: 'main' })).rejects.toThrow(/do not match requested/)
   })
 })

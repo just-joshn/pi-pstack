@@ -182,11 +182,16 @@ const workerArgs = (check: Check): string[] => {
     : ['tla', check.stage, job.specFile, job.configFile, ...view]
 }
 
+const workerEnv = (check: Check, tmp: string): NodeJS.ProcessEnv => ({
+  ...tempEnv(tmp),
+  ...(check.job.mode === 'lean' ? Object.fromEntries([['STATECHART_LEAN_OUT_DIR', check.dest.path]]) : {})
+})
+
 const spawnWorker = (check: Check, tmp: string) =>
   spawn(process.execPath, [...runtimeFlags(), path.join(import.meta.dirname, 'worker.ts'), ...workerArgs(check)], {
     detached: true,
     stdio: ['ignore', 'inherit', 'inherit'],
-    env: tempEnv(tmp)
+    env: workerEnv(check, tmp)
   })
 
 const spawnJanitor = (check: Check, pid: number, tmp: string) =>
@@ -209,6 +214,10 @@ const janitorFailure = (cleaner: ChildProcess) =>
   new Promise<Error>((resolve) => {
     cleaner.once('error', resolve)
     cleaner.once('exit', (code, signal) => resolve(new Error(`Janitor exited unexpectedly (${signal ?? code}).`)))
+    cleaner.stdin?.on('error', (error) => {
+      const code = codeOf(error)
+      if (code !== 'EPIPE' && code !== 'ERR_STREAM_DESTROYED') resolve(error)
+    })
   })
 
 const renameOutput = ({ done, dest, out }: Check) => {
@@ -280,10 +289,42 @@ const conclude = async (check: Check, io: Io, stop: StopSignal, worker: ChildPro
   return EXIT_ERROR
 }
 
+async function cleanUpRun(
+  stage: string,
+  tmp: string | undefined,
+  worker: ChildProcess | undefined,
+  janitor: ChildProcess | undefined
+) {
+  const errors: unknown[] = []
+  const running = worker !== undefined && worker.exitCode === null && worker.signalCode === null
+  if (worker?.pid !== undefined && (running || process.platform !== 'win32')) {
+    try {
+      await killGroup(worker.pid)
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  for (const folder of [stage, tmp]) {
+    if (folder === undefined) continue
+    try {
+      fs.rmSync(folder, { recursive: true, force: true })
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  try {
+    janitor?.kill('SIGKILL')
+  } catch (error) {
+    errors.push(error)
+  }
+  return errors
+}
+
 const run = async (check: Check, io: Io, stop: StopSignal): Promise<number> => {
   let tmp: string | undefined
   let janitor: ChildProcess | undefined
   let worker: ChildProcess | undefined
+  let result: { ok: true; code: number } | { ok: false; error: unknown }
   try {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'statechart-'))
     worker = spawnWorker(check, tmp)
@@ -292,24 +333,23 @@ const run = async (check: Check, io: Io, stop: StopSignal): Promise<number> => {
     if (worker.pid !== undefined) {
       janitor = spawnJanitor(check, worker.pid, tmp)
       janitorEnded = janitorFailure(janitor)
-      janitor.stdin?.on('error', (error: unknown) => {
-        const code = codeOf(error)
-        if (code !== 'EPIPE' && code !== 'ERR_STREAM_DESTROYED') throw error
-      })
     }
     const first = await Promise.race(
       janitorEnded === undefined ? [stop.stopped, exited] : [stop.stopped, exited, janitorEnded]
     )
     if (first instanceof Error) throw first
     if (first && 'error' in first) throw first.error
-    return await conclude(check, io, stop, worker, exited)
-  } finally {
-    const running = worker !== undefined && worker.exitCode === null && worker.signalCode === null
-    if (worker?.pid !== undefined && (running || process.platform !== 'win32')) await killGroup(worker.pid)
-    fs.rmSync(check.stage, { recursive: true, force: true })
-    if (tmp !== undefined) fs.rmSync(tmp, { recursive: true, force: true })
-    janitor?.kill('SIGKILL')
+    result = { ok: true, code: await conclude(check, io, stop, worker, exited) }
+  } catch (error) {
+    result = { ok: false, error }
   }
+  const cleanupErrors = await cleanUpRun(check.stage, tmp, worker, janitor)
+  if (cleanupErrors.length) {
+    const errors = result.ok ? cleanupErrors : [result.error, ...cleanupErrors]
+    throw new AggregateError(errors, errors.map(messageOf).join('; '), { cause: errors[0] })
+  }
+  if (!result.ok) throw result.error
+  return result.code
 }
 
 const sanitizeDirName = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, '_')

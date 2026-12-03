@@ -280,6 +280,8 @@ export type LemmaViewApplied = {
 export type LeanCompileOptions = {
   view?: CheckedLeanView | undefined
   tactics?: boolean | undefined
+  factsFile?: string | undefined
+  reportFile?: string | undefined
 }
 
 export type FlowShape = 'box' | 'round' | 'hexagon' | 'circle' | 'stub'

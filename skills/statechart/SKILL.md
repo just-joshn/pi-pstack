@@ -100,7 +100,7 @@ One run elaborates `FILE.lean` once and writes up to four files into `--out`:
 - `lemmas.mmd` draws the theorem dependency `flowchart TD`, capped at 60 nodes. Each lemma leads with its docstring summary, clipped on word or clause boundaries, above its short name, and the legend notes `Arrows mean uses`. Solid edges cross compiler auxiliaries only. Dotted `via def` edges cross user definitions, opaques, or inductives. Thick edges trace shortest unproven paths.
 - `proof.mmd` draws the proof tree `flowchart TD` when the theorem has tactic steps, capped at 40 blocks. Boxes omit type and binder preambles and strip repeated parent prefixes like `mp.` from nested splits. They translate the standard Lean case tags `mp`, `mpr`, `inl`, `inr`, `zero`, `succ`, `nil`, `cons`, `true`, and `false` into plain English. Without `--tactics`, boxes omit raw tactic scripts and show claims, new local assumptions, invoked lemmas, and outcomes: `Proven`, `Unproven gap (sorry)`, `Failing step`, `Open goal`, or `Depends on unproven gap`.
 - `report.md` lists the audit verdict, shortest unproven paths, full axiom list, untruncated hypotheses, goals, and tactic scripts per block, lemma statements, and Lean diagnostics scoped to the target theorem.
-- `facts.json` stores `format: 1` JSON from `scripts/lean/Extract.lean`. Live runs record the absolute source path so the facts can be replayed from a separate output folder.
+- `facts.json` stores `format: 1` JSON from `scripts/lean/Extract.lean`. Live runs record the source path relative to the final output folder so the facts remain relocatable and replayable from a separate output folder.
 
 ### Write a Lean 4 view
 

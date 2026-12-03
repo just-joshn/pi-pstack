@@ -131,7 +131,7 @@ function compileLemmas(facts: Facts, view: CheckedLeanView | undefined) {
 }
 
 export function compileLean(facts: Facts, options: LeanCompileOptions = {}): CompileOutput {
-  const { view, tactics = false } = options
+  const { view, tactics = false, factsFile, reportFile } = options
   const { contracted, initialTrust, trust, reduced, budgetedLemmas, lemmaFlow, hiddenByView } = compileLemmas(
     facts,
     view
@@ -154,6 +154,7 @@ export function compileLean(facts: Facts, options: LeanCompileOptions = {}): Com
 
   const report = buildReport({
     facts,
+    reportFile,
     graph: reduced,
     budgetedLemmas,
     trust,
@@ -170,7 +171,8 @@ export function compileLean(facts: Facts, options: LeanCompileOptions = {}): Com
     ['lemmas.mmd', renderFlow(lemmaFlow)]
   ])
   if (proof) files.set('proof.mmd', proof.proofMmd)
-  files.set('facts.json', JSON.stringify(facts, null, 2))
+  const publishedFacts = factsFile === undefined ? facts : { ...facts, file: factsFile }
+  files.set('facts.json', JSON.stringify(publishedFacts, null, 2))
 
   return { report, files, exit: verdict.clean ? 0 : 1 }
 }

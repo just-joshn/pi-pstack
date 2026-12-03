@@ -77,17 +77,29 @@ const headerLines = (facts: Facts, verdict: Verdict): string[] => {
   ]
 }
 
+const baseName = (file: string): string => {
+  const slash = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\'))
+  return slash === -1 ? file : file.slice(slash + 1)
+}
+
+const displayFile = (file: string): string => {
+  if (file.startsWith('/') || file.startsWith('\\') || /^[A-Za-z]:[\\/]/.test(file)) return baseName(file)
+  if (file === '..' || file.startsWith('../') || file.startsWith('..\\')) return baseName(file)
+  return file
+}
+
 const summaryLines = (input: {
   facts: Facts
+  reportFile: string | undefined
   graph: LemmaGraph
   budgetedLemmas: BudgetedLemmas
   hiddenByView: number
   script: Script | undefined
   budgetedBlocks: BudgetedBlocks | undefined
 }): string[] => {
-  const { facts, graph, budgetedLemmas, hiddenByView, script, budgetedBlocks } = input
+  const { facts, reportFile, graph, budgetedLemmas, hiddenByView, script, budgetedBlocks } = input
   const meta = [
-    `File: \`${facts.file}\``,
+    `File: \`${reportFile ?? displayFile(facts.file)}\``,
     `Module: \`${facts.module}\``,
     ...(facts.package ? [`Package: \`${facts.package}\``] : []),
     `Lean: \`${facts.lean}\``
@@ -211,6 +223,7 @@ const lemmaLines = (graph: LemmaGraph): string[] => {
 
 export function buildReport(input: {
   facts: Facts
+  reportFile?: string | undefined
   graph: LemmaGraph
   budgetedLemmas: BudgetedLemmas
   trust: Trust
@@ -227,6 +240,7 @@ export function buildReport(input: {
     ...headerLines(facts, input.verdict),
     ...summaryLines({
       facts,
+      reportFile: input.reportFile,
       graph,
       budgetedLemmas: input.budgetedLemmas,
       hiddenByView: input.hiddenByView ?? 0,

@@ -6,17 +6,21 @@ import { killGroup } from './kill.ts'
 export type Kill = (pid: number) => Promise<void>
 
 // Read stdin to its end: the parent writes "exited" once the worker is gone.
-const readInput = async (stdin: Readable) => {
+const readInput = async (stdin: Readable): Promise<{ input: string; error: unknown }> => {
   let input = ''
   stdin.setEncoding('utf8')
   stdin.on('data', (chunk: string) => {
     input += chunk
   })
-  await finished(stdin).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ERR_STREAM_PREMATURE_CLOSE') return
-    throw error
-  })
-  return input
+  try {
+    await finished(stdin)
+    return { input, error: undefined }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+      return { input, error: undefined }
+    }
+    return { input, error }
+  }
 }
 
 /**
@@ -26,14 +30,35 @@ const readInput = async (stdin: Readable) => {
 export const cleanUp = async (pid: number, dirs: readonly string[], input: string, kill: Kill = killGroup) => {
   const running = !input.includes('exited')
   const groupOutlivesWorker = process.platform !== 'win32'
-  if (running || groupOutlivesWorker) await kill(pid)
-  for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true })
+  let cleanupError: unknown
+  if (running || groupOutlivesWorker) {
+    try {
+      await kill(pid)
+    } catch (error) {
+      cleanupError ??= error
+    }
+  }
+  for (const dir of dirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch (error) {
+      cleanupError ??= error
+    }
+  }
+  if (cleanupError !== undefined) throw cleanupError
 }
 
 export const janitorMain = async (argv: readonly string[], stdin: Readable, kill: Kill = killGroup) => {
   const [pid, ...dirs] = argv
-  const input = await readInput(stdin)
-  await cleanUp(Number(pid), dirs, input, kill)
+  const { input, error: stdinError } = await readInput(stdin)
+  let cleanupError: unknown
+  try {
+    await cleanUp(Number(pid), dirs, input, kill)
+  } catch (error) {
+    cleanupError = error
+  }
+  if (stdinError !== undefined) throw stdinError
+  if (cleanupError !== undefined) throw cleanupError
 }
 
 if (import.meta.main) await janitorMain(process.argv.slice(2), process.stdin)

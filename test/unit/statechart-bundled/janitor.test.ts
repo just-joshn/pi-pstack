@@ -66,6 +66,19 @@ describe('cleanUp', () => {
       restore()
     }
   })
+
+  test('still removes all folders when killing the worker group fails', async () => {
+    const stage = tempDir('kill-fail-stage')
+    const work = tempDir('kill-fail-work')
+    const eperm = Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
+    const kill = vi.fn(async () => {
+      throw eperm
+    })
+    await expect(cleanUp(GROUP_PID, [stage, work], '', kill)).rejects.toThrow(eperm)
+    expect(kill).toHaveBeenCalledWith(GROUP_PID)
+    expect(fs.existsSync(stage)).toBe(false)
+    expect(fs.existsSync(work)).toBe(false)
+  })
 })
 
 describe('janitorMain', () => {
@@ -92,12 +105,29 @@ describe('janitorMain', () => {
     expect(fs.existsSync(stage)).toBe(false)
   })
 
-  test('rethrows unexpected stdin errors', async () => {
+  test('attempts cleanup and reports unexpected stdin errors', async () => {
     const stage = tempDir('unexpected')
+    const work = tempDir('unexpected-work')
     const kill = vi.fn(async () => undefined)
+    const stdin = new PassThrough()
+    const running = janitorMain([String(CLOSED_PIPE_PID), stage, work], stdin, kill)
+    stdin.destroy(new Error('unexpected stream failure'))
+    await expect(running).rejects.toThrow('unexpected stream failure')
+    expect(kill).toHaveBeenCalledWith(CLOSED_PIPE_PID)
+    expect(fs.existsSync(stage)).toBe(false)
+    expect(fs.existsSync(work)).toBe(false)
+  })
+
+  test('preserves the stdin error when kill also fails during cleanup', async () => {
+    const stage = tempDir('unexpected-kill-fail')
+    const kill = vi.fn(async () => {
+      throw new Error('kill EPERM')
+    })
     const stdin = new PassThrough()
     const running = janitorMain([String(CLOSED_PIPE_PID), stage], stdin, kill)
     stdin.destroy(new Error('unexpected stream failure'))
     await expect(running).rejects.toThrow('unexpected stream failure')
+    expect(kill).toHaveBeenCalledWith(CLOSED_PIPE_PID)
+    expect(fs.existsSync(stage)).toBe(false)
   })
 })

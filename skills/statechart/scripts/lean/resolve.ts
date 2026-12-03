@@ -97,17 +97,25 @@ async function fromSysroot(input: Wanted, sysroot: string): Promise<Toolchain> {
   return { lean, lake, env }
 }
 
-async function fromPath(input: Wanted): Promise<Toolchain | undefined> {
+type PathResult =
+  | { readonly toolchain: Toolchain; readonly error: undefined }
+  | { readonly toolchain: undefined; readonly error: Error | undefined }
+
+const probeError = (tool: string, command: string, probe: SpawnResult) =>
+  new Error(
+    `${tool} on PATH failed \`${command} --version\`: ${probe.stderr.trim() || probe.error?.message || `exit ${probe.status}`}`
+  )
+
+async function fromPath(input: Wanted): Promise<PathResult> {
   throwIfAborted(input.signal)
   const probe = (file: string) =>
     runChild({ file, args: ['--version'], cwd: input.pkgDir, env: process.env, signal: input.signal })
   const lean = await probe('lean')
   throwIfAborted(input.signal)
   if (!succeeded(lean)) {
-    if (isMissing(lean)) return undefined
-    throw new Error(
-      `Lean on PATH failed \`lean --version\`: ${lean.stderr.trim() || lean.error?.message || `exit ${lean.status}`}`
-    )
+    if (isMissing(lean)) return { toolchain: undefined, error: undefined }
+    if (lean.error) throw probeError('Lean', 'lean', lean)
+    return { toolchain: undefined, error: probeError('Lean', 'lean', lean) }
   }
   const found = parseLeanVersionOutput(lean.stdout)
   if (found !== input.wanted) {
@@ -118,12 +126,11 @@ async function fromPath(input: Wanted): Promise<Toolchain | undefined> {
   const lake = await probe('lake')
   throwIfAborted(input.signal)
   if (!succeeded(lake)) {
-    if (isMissing(lake)) return undefined
-    throw new Error(
-      `Lake on PATH failed \`lake --version\`: ${lake.stderr.trim() || lake.error?.message || `exit ${lake.status}`}`
-    )
+    if (isMissing(lake)) return { toolchain: undefined, error: undefined }
+    if (lake.error) throw probeError('Lake', 'lake', lake)
+    return { toolchain: undefined, error: probeError('Lake', 'lake', lake) }
   }
-  return { lean: 'lean', lake: 'lake', env: process.env }
+  return { toolchain: { lean: 'lean', lake: 'lake', env: process.env }, error: undefined }
 }
 
 async function miseRoot(input: Wanted, toolSpec: string): Promise<string | undefined> {
@@ -179,8 +186,22 @@ export async function resolveToolchain(input: {
   const wanted = input.pinnedVersion ? assertSupportedLean(input.pinnedVersion) : SUPPORTED_LEAN
   const need: Wanted = { pkgDir: input.pkgDir, wanted, signal: input.signal }
   const sysroot = process.env.LEAN_SYSROOT
-  const found = sysroot ? await fromSysroot(need, sysroot) : ((await fromPath(need)) ?? (await fromMise(need)))
-  if (found) return found
+  if (sysroot) return fromSysroot(need, sysroot)
+  const pathResult = await fromPath(need)
+  if (pathResult.toolchain) return pathResult.toolchain
+  try {
+    const miseToolchain = await fromMise(need)
+    if (miseToolchain) return miseToolchain
+  } catch (error) {
+    throwIfAborted(input.signal)
+    if (!pathResult.error) throw error
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new AggregateError([pathResult.error, error], `${pathResult.error.message}; ${detail}`, {
+      cause: pathResult.error
+    })
+  }
+  throwIfAborted(input.signal)
+  if (pathResult.error) throw pathResult.error
   throw new Error(
     [`Cannot find Lean ${wanted}.`, 'Install elan (https://github.com/leanprover/elan) or set LEAN_SYSROOT.'].join('\n')
   )

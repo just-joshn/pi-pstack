@@ -371,18 +371,85 @@ describe('statechartMain edge cases', () => {
     expect(io.stderr.text()).toMatch(/Cannot find an existing parent folder/)
   })
 
-  test('ignores EPIPE/ERR_STREAM_DESTROYED on janitor stdin but rethrows other errors', async () => {
-    scriptWorker((worker, stage) => {
+  test('ignores EPIPE/ERR_STREAM_DESTROYED on janitor stdin but cleans up on other errors', async () => {
+    scriptWorker((_worker, stage) => {
       const onError: unknown = janitors[0]?.stdin.on.mock.calls.find(([event]) => event === 'error')?.[1]
       if (typeof onError !== 'function') throw new Error('expected janitor stdin error handler')
-      expect(() => onError(Object.assign(new Error('epipe'), { code: 'EPIPE' }))).not.toThrow()
-      expect(() => onError(Object.assign(new Error('destroyed'), { code: 'ERR_STREAM_DESTROYED' }))).not.toThrow()
-      expect(() => onError(Object.assign(new Error('boom'), { code: 'EIO' }))).toThrow('boom')
+      onError(Object.assign(new Error('epipe'), { code: 'EPIPE' }))
+      onError(Object.assign(new Error('destroyed'), { code: 'ERR_STREAM_DESTROYED' }))
+      onError(Object.assign(new Error('boom'), { code: 'EIO' }))
       fs.mkdirSync(path.join(stage, 'done'))
       fs.writeFileSync(path.join(stage, 'done', 'report.md'), '# M\n')
-      worker.exit(0, null)
     })
-    const { code } = await run([spec])
-    expect(code).toBe(0)
+    const out = path.join(dir, 'out')
+    const { code, io } = await run([spec, '--out', out])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toBe('boom\n')
+    expect(fs.existsSync(out)).toBe(false)
+  })
+})
+
+const trackJanitorKill = (janitor: FakeChild) =>
+  vi.spyOn(janitor, 'kill').mockImplementation((signal) => {
+    janitor.exit(null, signal)
+  })
+
+const scriptCleanupCase = (onWorker?: (worker: FakeChild, stageDir: string) => void) => {
+  const state: {
+    stageDir: string
+    tmpDir: string
+    janitorKillSpy: ReturnType<typeof trackJanitorKill> | undefined
+  } = { stageDir: '', tmpDir: '', janitorKillSpy: undefined }
+  fake.spawn.mockImplementation((_file: string, args: string[], options?: childProcess.SpawnOptions) => {
+    const at = args.findIndex((arg) => arg.endsWith('worker.ts'))
+    if (at !== -1) {
+      state.stageDir = args[at + 2] ?? ''
+      state.tmpDir = options?.env?.TMPDIR ?? ''
+      const worker = new FakeChild(WORKER_PID)
+      workers.push(worker)
+      onWorker?.(worker, state.stageDir)
+      return worker
+    }
+    const janitor = new FakeChild(JANITOR_PID)
+    state.janitorKillSpy = trackJanitorKill(janitor)
+    janitors.push(janitor)
+    if (!onWorker) setTimeout(() => janitor.exit(0, null), 0)
+    return janitor
+  })
+  return state
+}
+
+describe('statechartMain cleanup failures', () => {
+  test('clears staging, temp, and janitor without erasing the primary error when killGroup fails', async () => {
+    const state = scriptCleanupCase()
+    fake.killGroup.mockRejectedValue(Object.assign(new Error('kill EPERM'), { code: 'EPERM' }))
+    const { code, io } = await run([spec])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toBe('Janitor exited unexpectedly (0).; kill EPERM\n')
+    expect(state.stageDir !== '' && !fs.existsSync(state.stageDir)).toBe(true)
+    expect(state.tmpDir !== '' && !fs.existsSync(state.tmpDir)).toBe(true)
+    expect(state.janitorKillSpy).toHaveBeenCalledWith('SIGKILL')
+  })
+
+  test('clears staging, temp, and janitor when killGroup fails in finally after conclude', async () => {
+    const state = scriptCleanupCase((worker, stageDir) => {
+      setTimeout(() => {
+        fs.mkdirSync(path.join(stageDir, 'done'))
+        fs.writeFileSync(path.join(stageDir, 'done', 'report.md'), '# M\n')
+        worker.exit(0, null)
+      }, 0)
+    })
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+    onTestFinished(() => {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    })
+    fake.killGroup.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('finally kill failed'))
+    const { code, io } = await run([spec, '--out', path.join(dir, 'out')])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toBe('finally kill failed\n')
+    expect(fs.existsSync(state.stageDir)).toBe(false)
+    expect(fs.existsSync(state.tmpDir)).toBe(false)
+    expect(state.janitorKillSpy).toHaveBeenCalledWith('SIGKILL')
   })
 })

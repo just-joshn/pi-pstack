@@ -315,6 +315,62 @@ describe('resolveToolchain from PATH', () => {
   })
 })
 
+describe('resolveToolchain elan shim fallback', () => {
+  beforeEach(() => {
+    vi.stubEnv('LEAN_SYSROOT', '')
+  })
+
+  test('falls back to verified pinned mise when lean on PATH is an elan shim exiting nonzero', async () => {
+    const { exe } = platformStub('linux', 'x64')
+    const root = tempDir()
+    touchBins(path.join(root, 'bin'), exe)
+    const { calls } = byFile({
+      lean: () => ({ status: 1, stderr: 'error: no default toolchain configured\n' }),
+      mise: () => ({ stdout: `${root}\n` }),
+      [path.join(root, 'bin', `lean${exe}`)]: () => ({ stdout: LEAN_BANNER })
+    })
+    const found = await resolveToolchain(NEED)
+    expect(found.lean).toBe(path.join(root, 'bin', `lean${exe}`))
+    expect(calls.find((c) => c.file === 'mise')?.args).toStrictEqual(['where', miseSpec()])
+  })
+
+  test('falls back to verified pinned mise when lake on PATH exits nonzero', async () => {
+    const { exe } = platformStub('linux', 'x64')
+    const root = tempDir()
+    touchBins(path.join(root, 'bin'), exe)
+    const { calls } = byFile({
+      lean: () => ({ stdout: LEAN_BANNER }),
+      lake: () => ({ status: 1, stderr: 'error: toolchain does not provide lake\n' }),
+      mise: () => ({ stdout: `${root}\n` }),
+      [path.join(root, 'bin', `lean${exe}`)]: () => ({ stdout: LEAN_BANNER })
+    })
+    const found = await resolveToolchain(NEED)
+    expect(found.lean).toBe(path.join(root, 'bin', `lean${exe}`))
+    expect(calls.find((c) => c.file === 'mise')?.args).toStrictEqual(['where', miseSpec()])
+  })
+
+  test('reports the original PATH error when elan shim fails nonzero and mise fallback is unavailable', async () => {
+    platformStub('linux', 'x64')
+    byFile({ lean: () => ({ status: 1, stderr: 'error: no default toolchain configured\n' }) })
+    await expect(resolveToolchain(NEED)).rejects.toThrow(
+      /Lean on PATH failed `lean --version`: error: no default toolchain configured/
+    )
+  })
+
+  test('propagates cancellation during mise fallback after nonzero PATH probe', async () => {
+    platformStub('linux', 'x64')
+    const controller = new AbortController()
+    const { children } = byFile({
+      lean: () => ({ status: 1, stderr: 'error: no default toolchain configured\n' }),
+      mise: () => ({ hang: true })
+    })
+    const pending = resolveToolchain({ ...NEED, signal: controller.signal })
+    await vi.waitFor(() => expect(children).toHaveLength(2))
+    controller.abort()
+    await expect(pending).rejects.toThrow(/aborted/)
+  })
+})
+
 describe('resolveToolchain from mise', () => {
   beforeEach(() => {
     vi.stubEnv('LEAN_SYSROOT', '')

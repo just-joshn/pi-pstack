@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { parseFacts } from '../../../skills/statechart/scripts/lean/frontends/facts.ts'
 import { workerMain } from '../../../skills/statechart/scripts/worker.ts'
 import { corpusDir } from '../statechart-lean/lean-fixtures.ts'
 
@@ -88,6 +89,30 @@ describe('workerMain in Lean mode', () => {
     fs.writeFileSync(view, 'export const bogus = 1\n')
     await expect(workerMain(['lean', stage, clean, 'main', '0', view])).resolves.toBe(2)
     expect(stderr).toMatch(/exports bogus/)
+  })
+})
+
+describe('workerMain live facts publishing', () => {
+  test('writes relocatable facts.file relative to STATECHART_LEAN_OUT_DIR instead of stage', async () => {
+    const project = path.join(work, 'project')
+    fs.mkdirSync(project)
+    const source = path.join(project, 'Clean.lean')
+    fs.writeFileSync(source, 'theorem main : True := trivial\n')
+    const extractor = path.join(work, 'extract.mjs')
+    fs.writeFileSync(
+      extractor,
+      `import fs from "node:fs";\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(path.join(corpusDir('Clean'), 'facts.json'))}, "utf8"));\n`
+    )
+    const outDir = path.join(project, 'nested', 'out')
+    vi.stubEnv('STATECHART_LEAN_REPLAY', '')
+    vi.stubEnv('STATECHART_LEAN_EXTRACT_CMD', extractor)
+    vi.stubEnv('STATECHART_LEAN_OUT_DIR', outDir)
+
+    const exit = await workerMain(['lean', stage, source, 'main', '0'])
+    expect(exit, stderr).toBe(0)
+    const publishedFacts = parseFacts(doneFile('facts.json'))
+    expect(publishedFacts.file).toBe(path.join('..', '..', 'Clean.lean'))
+    expect(doneFile('report.md')).toMatch(/File: `Clean\.lean`/)
   })
 })
 

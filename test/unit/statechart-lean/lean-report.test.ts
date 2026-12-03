@@ -72,6 +72,23 @@ describe('buildReport summary line', () => {
     expect(partial).toMatch(/Note: proof\.mmd covers only the tactic sub-proofs/)
     expect(buildReport(base)).not.toMatch(/Note: proof\.mmd/)
   })
+
+  test('keeps the File metadata sensible for relative parent paths, absolute paths, and reportFile overrides', () => {
+    const base = parts('Clean')
+    expect(buildReport({ ...base, facts: { ...base.facts, file: '../../../work/Clean.lean' } })).toMatch(
+      /File: `Clean\.lean` · Module: `Clean`/
+    )
+    expect(buildReport({ ...base, facts: { ...base.facts, file: '/Users/dev/work/Clean.lean' } })).toMatch(
+      /File: `Clean\.lean` · Module: `Clean`/
+    )
+    expect(
+      buildReport({
+        ...base,
+        facts: { ...base.facts, file: '../Pkg/Clean.lean' },
+        reportFile: 'Pkg/Clean.lean'
+      })
+    ).toMatch(/File: `Pkg\/Clean\.lean` · Module: `Clean`/)
+  })
 })
 
 describe('buildReport sections', () => {

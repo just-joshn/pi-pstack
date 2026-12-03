@@ -1209,10 +1209,8 @@ private def extractOneTarget (setup : ModuleSetup) (filePath src : String)
         if !anyMissing then
           let entries := extractStructFieldEntries fieldsStx
           let miss ←
-            try
-              (hasMissingStructFields targetCi.type entries).run' {} {}
-                |>.toIO' coreCtx { env := privateEnv }
-            catch _ => pure true
+            (hasMissingStructFields targetCi.type entries).run' {} {}
+              |>.toIO' coreCtx { env := privateEnv }
           if miss then anyMissing := true
       pure anyMissing
 

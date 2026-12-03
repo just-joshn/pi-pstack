@@ -6,7 +6,7 @@ import { inspect } from 'node:util'
 import { checkView } from './frontends/view.ts'
 import { checkLeanView } from './lean/frontends/view.ts'
 import { compileLean } from './lean/pipeline.ts'
-import { extractFacts } from './lean/run.ts'
+import { extractFacts, packageRelativeFile, relocatableFactsFile } from './lean/run.ts'
 import { compile } from './pipeline.ts'
 import { check, messageOf } from './run.ts'
 
@@ -48,8 +48,12 @@ const runLean = async (stage: string, [leanFile, theorem, tactics, viewFile]: re
   if (leanFile === undefined || theorem === undefined || tactics === undefined)
     throw new Error('Expected staging, Lean file, theorem, and tactics arguments.')
   const view = checkLeanView(await loadView(viewFile), inspect)
+  const isReplay = Boolean(process.env.STATECHART_LEAN_REPLAY)
+  const outDir = process.env.STATECHART_LEAN_OUT_DIR
   const facts = await extractFacts({ file: leanFile, theorem })
-  const { files, exit } = compileLean(facts, { view, tactics: tactics === '1' })
+  const factsFile = outDir ? relocatableFactsFile(outDir, leanFile) : undefined
+  const reportFile = !isReplay ? packageRelativeFile(leanFile) : undefined
+  const { files, exit } = compileLean(facts, { view, tactics: tactics === '1', factsFile, reportFile })
   writeDraft(stage, new Map([...files].map(([name, content]) => [name, [content]])))
   return exit
 }
