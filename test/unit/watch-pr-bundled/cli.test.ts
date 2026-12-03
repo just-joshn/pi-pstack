@@ -41,6 +41,8 @@ const pastDeadlineSecond = 10
 const scheduledDeadlineSeconds = 60
 const oneMinuteMilliseconds = 60_000
 const statusQueryExitCode = 7
+const overMaxTimerSeconds = 2_200_000
+const overflowProbeMilliseconds = 20
 
 interface ChildEvent {
   readonly kind?: string
@@ -174,7 +176,14 @@ describe('usage errors', () => {
       ['--stack', '--queued-stack'],
       ['--pr', 'abc'],
       ['--stack-prs', '1,2'],
-      ['--queued-stack', '--stack-prs', '1,1']
+      ['--queued-stack', '--stack-prs', '1,1'],
+      ['--owner', 'owner/repo'],
+      ['--owner', '../evil'],
+      ['--owner', 'bad name'],
+      ['--owner', '.'],
+      ['--owner', '..'],
+      ['--repo', 'a/b'],
+      ['--repo', 'bad@repo']
     ]
     for (const argv of invalid) {
       const harness = testRuntime(fakeReader())
@@ -399,6 +408,25 @@ describe('runtime helpers', () => {
     await runtime.clock.sleep(0)
     expect(stdout).toHaveBeenCalledWith('out')
     expect(stderr).toHaveBeenCalledWith('err')
+  })
+
+  it('aborts realRuntime sleep with the signal reason and avoids 32-bit timer overflow', async () => {
+    const controller = new AbortController()
+    const deadline = new Error('watch deadline expired')
+    const abortRuntime = realRuntime(controller.signal)
+    const pendingAbort = abortRuntime.clock.sleep(scheduledDeadlineSeconds)
+    controller.abort(deadline)
+    await expect(pendingAbort).rejects.toBe(deadline)
+
+    const longController = new AbortController()
+    const longDeadline = new Error('long sleep aborted')
+    const longRuntime = realRuntime(longController.signal)
+    const warning = vi.spyOn(process, 'emitWarning')
+    const longSleep = longRuntime.clock.sleep(overMaxTimerSeconds)
+    await new Promise((resolve) => setTimeout(resolve, overflowProbeMilliseconds))
+    longController.abort(longDeadline)
+    await expect(longSleep).rejects.toBe(longDeadline)
+    expect(warning).not.toHaveBeenCalled()
   })
 })
 

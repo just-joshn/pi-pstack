@@ -327,8 +327,16 @@ test('treats partial, empty, malformed and unexpected check output as unusable',
     exitCode: 0,
     stderr: "no checks reported on the 'feature' branch"
   })
-  expect(await reader.checksFastPath(context)).toMatchObject({ kind: 'unusable', exitCode: 0 })
-  expect(await reader.checksFastPath(context)).toMatchObject({ kind: 'unusable', exitCode: 0 })
+  expect(await reader.checksFastPath(context)).toMatchObject({
+    kind: 'unusable',
+    exitCode: 0,
+    stderr: 'gh pr checks returned non-array JSON'
+  })
+  expect(await reader.checksFastPath(context)).toMatchObject({
+    kind: 'unusable',
+    exitCode: 0,
+    stderr: expect.stringContaining('gh pr checks:')
+  })
   expect(await reader.checksFastPath(context)).toMatchObject({ kind: 'unusable', exitCode: 2, stderr: 'boom' })
   expect(callArgv(fixture, 0)).toBe('checks 42 --repo owner/repo --json name,state,description,link,workflow,bucket')
 })
@@ -520,19 +528,13 @@ test('prefers the rollup target URL and falls back to the details URL', () => {
   ).toMatchObject({ kind: 'passed', link: 'https://ci/a' })
 })
 
-test('treats a missing status or conclusion as unfinished work', () => {
-  expect(mapRollupNode({ __typename: 'CheckRun', name: 'ci' })).toMatchObject({
-    kind: 'pending',
-    reportedState: 'PENDING'
-  })
+test('rejects missing status or state and fails closed on missing conclusion', () => {
+  expect(() => mapRollupNode({ __typename: 'CheckRun', name: 'ci' })).toThrow(WatcherQueryError)
   expect(mapRollupNode({ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED' })).toMatchObject({
     kind: 'failed',
     reportedState: 'FAILURE'
   })
-  expect(mapRollupNode({ __typename: 'StatusContext', context: 'ci' })).toMatchObject({
-    kind: 'failed',
-    reportedState: 'FAILURE'
-  })
+  expect(() => mapRollupNode({ __typename: 'StatusContext', context: 'ci' })).toThrow(WatcherQueryError)
   expect(mapRollupNode({ __typename: 'StatusContext', context: 'ci', state: 'FAILURE' })).toMatchObject({
     kind: 'failed',
     reportedState: 'FAILURE'

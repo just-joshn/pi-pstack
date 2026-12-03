@@ -8,6 +8,7 @@ import { failedCheck, fakeReader, passingCheck, pendingCheck } from './fakes.tes
 import {
   buildReviewThreads,
   ChecksUnavailable,
+  GhGitHubReader,
   mapRollupNode,
   orderStack,
   parseFastCheck,
@@ -25,6 +26,10 @@ const basePrNumber = 41
 const upstackPrNumber = 43
 const bugbotPassCount = 3
 const forkFixtureCleanupRetries = 3
+const paginationOverflowPages = 101
+const smallCommandTimeoutMs = 150
+const smallMaxOutputBytes = 64
+const oversizedPayloadBytes = 256
 const context = {
   owner: 'owner',
   repo: 'repo',
@@ -75,6 +80,35 @@ describe('checks fallback chain', () => {
     })
     await expect(resolveChecks(reader, context)).rejects.toBeInstanceOf(ChecksUnavailable)
     expect(reader.calls).toEqual(['checksFastPath', 'checkRollupPage:null'])
+  })
+})
+
+describe('rollup pagination guards', () => {
+  it('fails fast when rollup pagination cursor does not advance or exceeds the page cap', async () => {
+    const stuckReader = fakeReader({
+      fastPath: { kind: 'unusable', exitCode: 8, stderr: '' },
+      rollupPages: [
+        { checks: [passingCheck('first')], endCursor: 'same' },
+        { checks: [passingCheck('second')], endCursor: 'same' }
+      ]
+    })
+    await expect(resolveChecks(stuckReader, context)).rejects.toMatchObject({
+      name: 'WatcherQueryError',
+      failure: { kind: 'missing-key', retryable: true }
+    })
+
+    const overflowPages = Array.from({ length: paginationOverflowPages }, (_, index) => ({
+      checks: [passingCheck(`check-${index}`)],
+      endCursor: `cursor-${index + 1}`
+    }))
+    const overflowReader = fakeReader({
+      fastPath: { kind: 'unusable', exitCode: 8, stderr: '' },
+      rollupPages: overflowPages
+    })
+    await expect(resolveChecks(overflowReader, context)).rejects.toMatchObject({
+      name: 'WatcherQueryError',
+      failure: { kind: 'missing-key', retryable: true }
+    })
   })
 })
 
@@ -329,6 +363,29 @@ describe('review thread pagination', () => {
     expect((await resolveReviewThreads(reader, context)).length).toBe(1)
     expect(reader.calls).toEqual(['reviewThreadPage:null'])
   })
+
+  it('fails fast when review thread pagination cursor stalls or exceeds the page cap', async () => {
+    const stuckReader = fakeReader({
+      threadPages: [
+        { threads: [thread('one')], endCursor: 'loop' },
+        { threads: [thread('two')], endCursor: 'loop' }
+      ]
+    })
+    await expect(resolveReviewThreads(stuckReader, context)).rejects.toMatchObject({
+      name: 'WatcherQueryError',
+      failure: { kind: 'missing-key', retryable: true }
+    })
+
+    const overflowPages = Array.from({ length: paginationOverflowPages }, (_, index) => ({
+      threads: [thread(`t-${index}`)],
+      endCursor: `cursor-${index + 1}`
+    }))
+    const overflowReader = fakeReader({ threadPages: overflowPages })
+    await expect(resolveReviewThreads(overflowReader, context)).rejects.toMatchObject({
+      name: 'WatcherQueryError',
+      failure: { kind: 'missing-key', retryable: true }
+    })
+  })
 })
 
 describe('bugbot pass counting', () => {
@@ -455,6 +512,19 @@ describe('stack ordering', () => {
     ])
     expect(ordered.map((item) => Number(item.number))).toEqual([contextNumber])
   })
+
+  it('terminates on same-repo base-branch cycles during downward walk', () => {
+    const twoNodeCycle = orderStack(context, [
+      { number: parsePrNumber(basePrNumber), headRefName: 'a', baseRefName: 'b', isCrossRepository: false },
+      { number: context.number, headRefName: 'b', baseRefName: 'a', isCrossRepository: false }
+    ])
+    expect(twoNodeCycle.map((item) => Number(item.number))).toEqual([basePrNumber, contextNumber])
+
+    const selfCycle = orderStack(context, [
+      { number: context.number, headRefName: 'self', baseRefName: 'self', isCrossRepository: false }
+    ])
+    expect(selfCycle.map((item) => Number(item.number))).toEqual([contextNumber])
+  })
 })
 
 describe('fork cycle termination', () => {
@@ -515,6 +585,62 @@ process.stdout.write('[{"number":42,"headRefName":"feature","baseRefName":"main"
         { number: 42, headRefName: 'feature', baseRefName: 'main', isCrossRepository: true }
       ])
     } finally {
+      await rm(directory, { recursive: true, force: true, maxRetries: forkFixtureCleanupRetries })
+    }
+  })
+})
+
+describe('command bounds and invalid PR numbers', () => {
+  it('enforces output cap, per-command timeout, and wraps invalid PR numbers as WatcherQueryError', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'watch-pr-bounds-'))
+    const previousPath = process.env.PATH
+    const previousCwd = process.cwd()
+    try {
+      if (process.platform === 'win32') copyFileSync(process.execPath, join(directory, 'gh.exe'))
+      else symlinkSync(process.execPath, join(directory, 'gh'))
+      writeFileSync(join(directory, 'package.json'), '{"type":"commonjs"}')
+      writeFileSync(
+        join(directory, 'pr'),
+        `const args = process.argv.slice(2);
+if (args[0] === 'list' && args.includes('overflow/repo')) {
+  process.stdout.write('x'.repeat(${oversizedPayloadBytes}));
+} else if (args[0] === 'list' && args.includes('hang/repo')) {
+  setTimeout(() => {}, 10_000);
+} else if (args[0] === 'list') {
+  process.stdout.write(JSON.stringify([{ number: -5, headRefName: 'a', baseRefName: 'main', isCrossRepository: false }]));
+} else {
+  process.stdout.write(JSON.stringify({ number: 'bad', url: 'https://github.com/owner/repo/pull/42' }));
+}
+`
+      )
+      process.env.PATH = `${directory}${process.platform === 'win32' ? ';' : ':'}${previousPath ?? ''}`
+      process.chdir(directory)
+
+      const capped = new GhGitHubReader(undefined, { maxOutputBytes: smallMaxOutputBytes })
+      await expect(capped.openPullRequests({ owner: 'overflow', repo: 'repo' })).rejects.toMatchObject({
+        name: 'WatcherQueryError',
+        failure: { kind: 'command-exit', retryable: true }
+      })
+
+      const timed = new GhGitHubReader(undefined, { commandTimeoutMs: smallCommandTimeoutMs })
+      await expect(timed.openPullRequests({ owner: 'hang', repo: 'repo' })).rejects.toMatchObject({
+        name: 'WatcherQueryError',
+        failure: { kind: 'command-exit', retryable: true }
+      })
+
+      const reader = new GhGitHubReader()
+      await expect(reader.currentPr(null)).rejects.toMatchObject({
+        name: 'WatcherQueryError',
+        failure: { kind: 'missing-key', retryable: true }
+      })
+      await expect(reader.openPullRequests({ owner: 'owner', repo: 'repo' })).rejects.toMatchObject({
+        name: 'WatcherQueryError',
+        failure: { kind: 'missing-key', retryable: true }
+      })
+    } finally {
+      process.chdir(previousCwd)
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
       await rm(directory, { recursive: true, force: true, maxRetries: forkFixtureCleanupRetries })
     }
   })

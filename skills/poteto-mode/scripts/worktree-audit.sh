@@ -64,12 +64,17 @@ trap 'rm -f -- "$prs"' EXIT
 if command -v origin >/dev/null 2>&1 \
 	&& raw=$(origin pr list --author "@me" --state all --limit 1000 \
 		--json number,status,headRef 2>/dev/null); then
-	printf '%s' "$raw" | jq '[.[] | {number, state: .status, head: .headRef}]' > "$prs" 2>/dev/null
+	printf '%s' "$raw" | jq '[.[] | {number, state: .status, head: .headRef}]' > "$prs" \
+		|| { echo "error: failed to parse PR metadata from origin" >&2; exit 1; }
 elif raw=$(gh pr list --author "@me" --state all --limit 1000 \
 	--json number,state,headRefName 2>/dev/null); then
-	printf '%s' "$raw" | jq '[.[] | {number, state: (.state | ascii_downcase), head: .headRefName}]' > "$prs" 2>/dev/null
+	printf '%s' "$raw" | jq '[.[] | {number, state: (.state | ascii_downcase), head: .headRefName}]' > "$prs" \
+		|| { echo "error: failed to parse PR metadata from gh" >&2; exit 1; }
+else
+	echo "error: failed to fetch PR metadata via origin or gh" >&2
+	exit 1
 fi
-[ -s "$prs" ] || echo "[]" > "$prs"
+[ -s "$prs" ] || { echo "error: PR metadata output was empty" >&2; exit 1; }
 
 # Pi transcripts: this repository's sessions in <agent-dir>/sessions/--<path with / as ->--/,
 # and pstack worker sessions in <agent-dir>/pstack/sessions/, which run in their own worktrees.
@@ -115,9 +120,9 @@ for wt in "${worktrees[@]:1}"; do
 	# Most recent chat whose transcript operated in this worktree. Match path
 	# followed by "/" or a quote so glint-482 does not match glint-482-r37.
 	last="-"; last_ts=0
-	if [ ${#transcripts[@]} -gt 0 ]; then
-		f=$(rg -l -e "${wt}/" -e "${wt}\"" "${transcripts[@]}" 2>/dev/null \
-			| xargs stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
+	if [ ${#transcripts[@]} -gt 0 ] && command -v rg >/dev/null 2>&1; then
+		f=$( { rg -Fl0 -e "${wt}/" -e "${wt}\"" "${transcripts[@]}" 2>/dev/null || true; } \
+			| xargs -0 stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
 		if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
 			last=$(fmt_day "$last_ts" 2>/dev/null); fi
 	fi

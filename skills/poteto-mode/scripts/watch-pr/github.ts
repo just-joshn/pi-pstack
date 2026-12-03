@@ -34,36 +34,67 @@ const prUrlPartCount = 4
 const fastPathOkCode = 0
 const fastPathFailingChecksCode = 1
 const fastPathUnavailableCode = 8
+const defaultCommandTimeoutMs = 30_000
+const defaultMaxOutputBytes = 10_485_760
+const maxPaginationPages = 100
+
+interface RunOptions {
+  readonly signal?: AbortSignal | undefined
+  readonly timeoutMs?: number | undefined
+  readonly maxOutputBytes?: number | undefined
+}
+export interface ReaderOptions {
+  readonly commandTimeoutMs?: number
+  readonly maxOutputBytes?: number
+}
 const firstLine = (value: string): string => value.trim().split(/\r?\n/, 1)[0]?.slice(0, firstLineLimit) ?? ''
-function run(argv: readonly [string, ...string[]], signal?: AbortSignal): Promise<CommandResult> {
+function run(argv: readonly [string, ...string[]], options: RunOptions = {}): Promise<CommandResult> {
+  const { signal, timeoutMs = defaultCommandTimeoutMs, maxOutputBytes = defaultMaxOutputBytes } = options
   if (signal?.aborted) return Promise.reject(signal.reason)
   return new Promise((resolve, reject) => {
-    const child = spawn(argv[0], argv.slice(1), {
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
+    const child = spawn(argv[0], argv.slice(1), { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk
-    })
-    child.stderr.on('data', (chunk: string) => {
-      stderr += chunk
-    })
-    const abort = () => {
+    let outputBytes = 0
+    let failure: WatcherQueryError | null = null
+    const terminate = () => {
       child.kill('SIGKILL')
       child.stdout.destroy()
       child.stderr.destroy()
     }
-    signal?.addEventListener('abort', abort, { once: true })
+    const failWith = (detail: string) => {
+      if (failure !== null) return
+      failure = new WatcherQueryError({ kind: 'command-exit', retryable: true, code: -1, detail })
+      terminate()
+    }
+    const collect = (chunk: string, target: 'stdout' | 'stderr') => {
+      if (failure !== null) return
+      outputBytes += Buffer.byteLength(chunk, 'utf8')
+      if (outputBytes > maxOutputBytes) {
+        failWith(`${argv.join(' ')} exceeded output limit of ${maxOutputBytes} bytes`)
+        return
+      }
+      if (target === 'stdout') stdout += chunk
+      else stderr += chunk
+    }
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => collect(chunk, 'stdout'))
+    child.stderr.on('data', (chunk: string) => collect(chunk, 'stderr'))
+    const timer = setTimeout(() => failWith(`${argv.join(' ')} timed out after ${timeoutMs}ms`), timeoutMs)
+    const cleanup = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', terminate)
+    }
+    signal?.addEventListener('abort', terminate, { once: true })
     child.once('error', (error) => {
-      signal?.removeEventListener('abort', abort)
-      reject(signal?.aborted ? signal.reason : error)
+      cleanup()
+      reject(signal?.aborted ? signal.reason : (failure ?? error))
     })
     child.once('close', (code) => {
-      signal?.removeEventListener('abort', abort)
+      cleanup()
       if (signal?.aborted) reject(signal.reason)
+      else if (failure !== null) reject(failure)
       else resolve({ code: code ?? -1, stdout, stderr })
     })
   })
@@ -79,8 +110,8 @@ function parseJson(text: string, label: string): unknown {
     })
   }
 }
-async function runJson(argv: readonly [string, ...string[]], signal?: AbortSignal): Promise<unknown> {
-  const result = await run(argv, signal)
+async function runJson(argv: readonly [string, ...string[]], options: RunOptions = {}): Promise<unknown> {
+  const result = await run(argv, options)
   if (result.code !== 0)
     throw new WatcherQueryError({
       kind: 'command-exit',
@@ -90,19 +121,13 @@ async function runJson(argv: readonly [string, ...string[]], signal?: AbortSigna
     })
   return parseJson(result.stdout, argv.join(' '))
 }
-function raw(value: unknown): string {
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return String(value)
-  }
-}
 function missing(path: string, value?: unknown): never {
+  const rawValue = value === undefined ? undefined : JSON.stringify(value)
   throw new WatcherQueryError({
     kind: 'missing-key',
     retryable: true,
-    detail: value === undefined ? `missing ${path}` : `invalid ${path}: ${raw(value)}`,
-    ...(value === undefined ? {} : { rawValue: raw(value) })
+    detail: rawValue === undefined ? `missing ${path}` : `invalid ${path}: ${rawValue}`,
+    ...(rawValue === undefined ? {} : { rawValue })
   })
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -111,6 +136,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function record(value: unknown, path: string): Record<string, unknown> {
   if (!isRecord(value)) missing(path, value)
   return value
+}
+function prNumberField(value: unknown, path: string): T.PrNumber {
+  try {
+    return parsePrNumber(value, path)
+  } catch {
+    return missing(path, value)
+  }
 }
 function list(value: unknown, path: string): readonly unknown[] {
   if (!Array.isArray(value)) missing(path, value)
@@ -261,7 +293,7 @@ export function mapRollupNode(value: unknown): T.Check | null {
   const details = checkDetails(object, typename === 'CheckRun' ? 'name' : 'context')
   const link = typeof object.targetUrl === 'string' ? object.targetUrl : details.link
   if (typename === 'CheckRun') {
-    const status = typeof object.status === 'string' ? object.status.toUpperCase() : ''
+    const status = string(object.status, 'rollup node.status').toUpperCase()
     const conclusion = typeof object.conclusion === 'string' ? object.conclusion.toUpperCase() : ''
     if (status !== 'COMPLETED') return checkOrCodeReviewGate('pending', { ...details, link }, 'PENDING')
     if (conclusion === 'SUCCESS') return { ...details, link, kind: 'passed', reportedState: 'SUCCESS' }
@@ -270,7 +302,7 @@ export function mapRollupNode(value: unknown): T.Check | null {
     if (conclusion === 'ACTION_REQUIRED') return checkOrCodeReviewGate('failed', { ...details, link }, conclusion)
     return { ...details, link, kind: 'failed', reportedState: 'FAILURE' }
   }
-  const state = typeof object.state === 'string' ? object.state.toUpperCase() : ''
+  const state = string(object.state, 'rollup node.state').toUpperCase()
   if (state === 'PENDING' || state === 'EXPECTED')
     return checkOrCodeReviewGate('pending', { ...details, link }, 'PENDING')
   return state === 'SUCCESS'
@@ -384,23 +416,27 @@ function graphqlArgs(query: string, context: T.PrContext): [string, ...string[]]
 }
 
 export class GhGitHubReader implements T.GitHubReader {
-  private readonly signal: AbortSignal | undefined
-  constructor(signal?: AbortSignal) {
-    this.signal = signal
+  private readonly runOptions: RunOptions
+  constructor(signal?: AbortSignal, options?: ReaderOptions) {
+    this.runOptions = {
+      signal,
+      timeoutMs: options?.commandTimeoutMs,
+      maxOutputBytes: options?.maxOutputBytes
+    }
   }
   async originRepo(): Promise<T.Repository | null> {
-    const result = await run(['git', 'remote', 'get-url', 'origin'], this.signal)
+    const result = await run(['git', 'remote', 'get-url', 'origin'], this.runOptions)
     return result.code === 0 ? parseRemote(result.stdout) : null
   }
   async currentPr(pr: T.PrNumber | null): Promise<T.PrContext> {
     const argv: [string, ...string[]] = ['gh', 'pr', 'view']
     if (pr !== null) argv.push(String(pr))
     argv.push('--json', 'number,url')
-    const object = record(await runJson(argv, this.signal), 'current PR')
+    const object = record(await runJson(argv, this.runOptions), 'current PR')
     const parsed = parsePrUrl(string(object.url, 'current PR.url'))
     return {
       ...parsed,
-      number: pr ?? parsePrNumber(object.number, 'current PR.number')
+      number: pr ?? prNumberField(object.number, 'current PR.number')
     }
   }
   async pullRequest(context: T.PrContext): Promise<T.PullRequestFacts> {
@@ -416,7 +452,7 @@ export class GhGitHubReader implements T.GitHubReader {
           '--json',
           'mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,state,mergedAt,isDraft'
         ],
-        this.signal
+        this.runOptions
       ),
       context
     )
@@ -436,7 +472,7 @@ export class GhGitHubReader implements T.GitHubReader {
         '--json',
         'number,headRefName,baseRefName,isCrossRepository'
       ],
-      this.signal
+      this.runOptions
     )
     return list(value, 'open PRs').map((item, index) => {
       const object = record(item, `open PRs[${index}]`)
@@ -444,7 +480,7 @@ export class GhGitHubReader implements T.GitHubReader {
         missing(`open PRs[${index}].isCrossRepository`, object.isCrossRepository)
       return {
         isCrossRepository: object.isCrossRepository,
-        number: parsePrNumber(object.number, `open PRs[${index}].number`),
+        number: prNumberField(object.number, `open PRs[${index}].number`),
         headRefName: string(object.headRefName, `open PRs[${index}].headRefName`),
         baseRefName: string(object.baseRefName, `open PRs[${index}].baseRefName`)
       }
@@ -462,7 +498,7 @@ export class GhGitHubReader implements T.GitHubReader {
         '--json',
         'name,state,description,link,workflow,bucket'
       ],
-      this.signal
+      this.runOptions
     )
     if (
       [fastPathOkCode, fastPathFailingChecksCode, fastPathUnavailableCode].includes(result.code) &&
@@ -471,8 +507,18 @@ export class GhGitHubReader implements T.GitHubReader {
       try {
         const value = parseJson(result.stdout, 'gh pr checks')
         if (Array.isArray(value)) return { kind: 'checks', checks: value.map(parseFastCheck) }
+        return {
+          kind: 'unusable',
+          exitCode: result.code,
+          stderr: result.stderr || 'gh pr checks returned non-array JSON'
+        }
       } catch (error) {
         if (!(error instanceof WatcherQueryError)) throw error
+        return {
+          kind: 'unusable',
+          exitCode: result.code,
+          stderr: result.stderr ? `${result.stderr.trim()}; ${error.message}` : error.message
+        }
       }
     }
     return { kind: 'unusable', exitCode: result.code, stderr: result.stderr }
@@ -480,7 +526,7 @@ export class GhGitHubReader implements T.GitHubReader {
   async checkRollupPage(context: T.PrContext, after: string | null): Promise<T.RollupPage> {
     const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context)
     if (after !== null) argv.push('-f', `after=${after}`)
-    const value = await runJson(argv, this.signal)
+    const value = await runJson(argv, this.runOptions)
     const commits = list(at(value, ['data', 'repository', 'pullRequest', 'commits', 'nodes']), 'commits.nodes')
     if (commits.length === 0) return { checks: [], endCursor: null }
     const commit = record(at(commits[commits.length - 1], ['commit']), 'commit')
@@ -497,10 +543,10 @@ export class GhGitHubReader implements T.GitHubReader {
   async reviewThreadPage(context: T.PrContext, after: string | null): Promise<T.ReviewThreadPage> {
     const argv = graphqlArgs(REVIEW_THREADS_QUERY, context)
     if (after !== null) argv.push('-f', `after=${after}`)
-    return parseReviewThreadPage(await runJson(argv, this.signal))
+    return parseReviewThreadPage(await runJson(argv, this.runOptions))
   }
   async commitRollups(context: T.PrContext): Promise<readonly T.CommitRollup[]> {
-    const value = await runJson(graphqlArgs(PR_COMMIT_STATUS_QUERY, context), this.signal)
+    const value = await runJson(graphqlArgs(PR_COMMIT_STATUS_QUERY, context), this.runOptions)
     const commits = list(at(value, ['data', 'repository', 'pullRequest', 'commits', 'nodes']), 'commits.nodes')
     return commits.map((item, index) => {
       const commit = record(at(item, ['commit']), `commits[${index}].commit`)
@@ -516,17 +562,46 @@ export class GhGitHubReader implements T.GitHubReader {
   }
 }
 
+async function collectPages<Item>(
+  label: string,
+  fetchPage: (after: string | null) => Promise<{ readonly items: readonly Item[]; readonly endCursor: string | null }>
+): Promise<Item[]> {
+  const collected: Item[] = []
+  const seenCursors = new Set<string>()
+  let after: string | null = null
+  let pages = 0
+  do {
+    pages += 1
+    if (pages > maxPaginationPages)
+      throw new WatcherQueryError({
+        kind: 'missing-key',
+        retryable: true,
+        detail: `${label} pagination exceeded ${maxPaginationPages} pages`
+      })
+    const page = await fetchPage(after)
+    collected.push(...page.items)
+    if (page.endCursor !== null) {
+      if (page.endCursor === after || seenCursors.has(page.endCursor))
+        throw new WatcherQueryError({
+          kind: 'missing-key',
+          retryable: true,
+          detail: `${label} pagination cursor did not advance: ${page.endCursor}`
+        })
+      seenCursors.add(page.endCursor)
+    }
+    after = page.endCursor
+  } while (after !== null)
+  return collected
+}
+
 export async function resolveChecks(reader: T.GitHubReader, context: T.PrContext): Promise<T.CheckRead> {
   const fast = await reader.checksFastPath(context)
   const direct = fast.kind === 'checks' ? nonEmpty(fast.checks) : null
   if (direct !== null) return { source: 'gh-pr-checks', checks: direct }
-  const checks: T.Check[] = []
-  let after: string | null = null
-  do {
+  const checks = await collectPages('check rollup', async (after) => {
     const page = await reader.checkRollupPage(context, after)
-    checks.push(...page.checks)
-    after = page.endCursor
-  } while (after !== null)
+    return { items: page.checks, endCursor: page.endCursor }
+  })
   const fallback = nonEmpty(checks)
   if (fallback !== null) return { source: 'graphql-rollup', checks: fallback }
   const suffix =
@@ -539,13 +614,10 @@ export async function resolveReviewThreads(
   reader: T.GitHubReader,
   context: T.PrContext
 ): Promise<readonly T.ReviewThread[]> {
-  const threads: T.RawReviewThread[] = []
-  let after: string | null = null
-  do {
+  const threads = await collectPages('review threads', async (after) => {
     const page = await reader.reviewThreadPage(context, after)
-    threads.push(...page.threads)
-    after = page.endCursor
-  } while (after !== null)
+    return { items: page.threads, endCursor: page.endCursor }
+  })
   return buildReviewThreads(threads)
 }
 export async function resolveContext(args: {
@@ -580,15 +652,16 @@ export function orderStack(context: T.PrContext, open: readonly T.OpenPullReques
   for (const values of children.values()) values.sort((a, b) => a.number - b.number)
   const start = byNumber.get(context.number)
   if (start === undefined) return [context]
+  const seen = new Set<T.PrNumber>([start.number])
   const down: T.OpenPullRequest[] = []
   let current = start
   while (sameRepoByHead.has(current.baseRefName)) {
     const parent = sameRepoByHead.get(current.baseRefName)
-    if (parent === undefined) break
+    if (parent === undefined || seen.has(parent.number)) break
+    seen.add(parent.number)
     down.push(parent)
     current = parent
   }
-  const seen = new Set<T.PrNumber>([...down.map((pr) => pr.number), start.number])
   const up: T.OpenPullRequest[] = []
   const visit = (parent: T.OpenPullRequest): void => {
     if (parent.isCrossRepository) return

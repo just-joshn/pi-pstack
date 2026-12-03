@@ -19,6 +19,7 @@ const defaultMaxQueryErrors = 5
 const millisecondsPerSecond = 1_000
 const maxTimerDelayMilliseconds = 2_147_483_647
 const usageErrorExitCode = 64
+const githubIdentifierPattern = /^[A-Za-z0-9._-]+$/
 export interface CliOptions {
   readonly owner: string | null
   readonly repo: string | null
@@ -43,6 +44,11 @@ function positiveInteger(value: string): number {
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed <= 0) throw new InvalidArgumentError('must be a positive integer')
   return parsed
+}
+function githubIdentifier(value: string): string {
+  if (!githubIdentifierPattern.test(value) || value === '.' || value === '..')
+    throw new InvalidArgumentError('must contain only letters, digits, ".", "_", or "-"')
+  return value
 }
 function prNumber(value: string): T.PrNumber {
   try {
@@ -80,8 +86,8 @@ export function parseArgs(argv: readonly string[], io: Pick<CliRuntime, 'stdout'
     )
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
     .exitOverride()
-    .option('--owner <owner>', 'GitHub repository owner')
-    .option('--repo <repo>', 'GitHub repository name')
+    .option('--owner <owner>', 'GitHub repository owner', githubIdentifier)
+    .option('--repo <repo>', 'GitHub repository name', githubIdentifier)
     .option('--pr <number>', 'pull request number', prNumber)
     .addOption(new Option('--stack', 'watch the connected open stack').default(false).conflicts('queuedStack'))
     .option('--queued-stack', 'watch the captured stack until all PRs merge', false)
@@ -126,7 +132,21 @@ export function realRuntime(signal?: AbortSignal): CliRuntime {
       now: () => performance.now() / millisecondsPerSecond,
       observedAt: () => new Date().toISOString(),
       sleep: async (seconds) => {
-        await delay(seconds * millisecondsPerSecond)
+        const delayOptions = signal === undefined ? undefined : { signal }
+        let remainingMs = seconds * millisecondsPerSecond
+        try {
+          if (remainingMs <= 0) {
+            await delay(0, undefined, delayOptions)
+            return
+          }
+          while (remainingMs > 0) {
+            const stepMs = Math.min(remainingMs, maxTimerDelayMilliseconds)
+            await delay(stepMs, undefined, delayOptions)
+            remainingMs -= stepMs
+          }
+        } catch (error) {
+          throw signal?.aborted ? signal.reason : error
+        }
       }
     },
     stdout: (value) => process.stdout.write(value),

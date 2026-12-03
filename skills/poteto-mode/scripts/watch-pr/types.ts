@@ -1,11 +1,9 @@
 declare const prNumberBrand: unique symbol
 export type PrNumber = number & { readonly [prNumberBrand]: 'PrNumber' }
 export type NonEmpty<T> = readonly [T, ...T[]]
-function isNonEmpty<T>(items: readonly T[]): items is NonEmpty<T> {
-  return items.length > 0
-}
 export function nonEmpty<T>(items: readonly T[]): NonEmpty<T> | null {
-  return isNonEmpty(items) ? [items[0], ...items.slice(1)] : null
+  for (const first of items) return [first, ...items.slice(1)]
+  return null
 }
 function isPrNumber(value: unknown): value is PrNumber {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
