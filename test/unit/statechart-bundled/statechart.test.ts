@@ -165,18 +165,21 @@ describe('statechartMain input and output folders', () => {
 })
 
 describe('statechartMain failures from the child processes', () => {
-  test('reports a worker that cannot start and removes its folders', async () => {
+  test('reports a worker that cannot start, skips spawning janitor, and removes its folders', async () => {
     scriptWorker(() => undefined)
-    fake.spawn.mockImplementationOnce((_file: string, args: string[]) => {
+    let workerFolders: string[] = []
+    fake.spawn.mockImplementationOnce((_file: string, args: string[], options?: childProcess.SpawnOptions) => {
+      const at = args.findIndex((arg) => arg.endsWith('worker.ts'))
+      workerFolders = [args[at + 2] ?? '', options?.env?.TMPDIR ?? '']
       const failed = new FakeChild(undefined)
       setTimeout(() => failed.emit('error', new Error('spawn missing-node ENOENT')), 0)
-      janitorArgs = args
       return failed
     })
     const { code, io } = await run([spec])
     expect(code).toBe(2)
     expect(io.stderr.text()).toMatch(/spawn missing-node ENOENT/)
-    for (const folder of janitorArgs.slice(-2)) expect(fs.existsSync(folder)).toBe(false)
+    expect(janitors).toHaveLength(0)
+    for (const folder of workerFolders) expect(folder !== '' && !fs.existsSync(folder)).toBe(true)
   })
 
   test('reports a janitor that exits before the worker', async () => {
@@ -355,5 +358,31 @@ describe('statechartMain publication and cancellation', () => {
     await expect(running).resolves.toBe(SIGINT_EXIT)
     expect(io.stderr.text()).toBe('SIGINT stopped the check, so the command wrote nothing.\n')
     expect(fake.killGroup).toHaveBeenCalled()
+  })
+})
+
+describe('statechartMain edge cases', () => {
+  test('fails with a clear error when no ancestor folder of --out exists', async () => {
+    const out = path.join(dir, 'nonexistent', 'out')
+    const exists = fs.existsSync.bind(fs)
+    vi.spyOn(fs, 'existsSync').mockImplementation((p) => (p === config ? exists(p) : false))
+    const { code, io } = await run([spec, '--out', out])
+    expect(code).toBe(2)
+    expect(io.stderr.text()).toMatch(/Cannot find an existing parent folder/)
+  })
+
+  test('ignores EPIPE/ERR_STREAM_DESTROYED on janitor stdin but rethrows other errors', async () => {
+    scriptWorker((worker, stage) => {
+      const onError: unknown = janitors[0]?.stdin.on.mock.calls.find(([event]) => event === 'error')?.[1]
+      if (typeof onError !== 'function') throw new Error('expected janitor stdin error handler')
+      expect(() => onError(Object.assign(new Error('epipe'), { code: 'EPIPE' }))).not.toThrow()
+      expect(() => onError(Object.assign(new Error('destroyed'), { code: 'ERR_STREAM_DESTROYED' }))).not.toThrow()
+      expect(() => onError(Object.assign(new Error('boom'), { code: 'EIO' }))).toThrow('boom')
+      fs.mkdirSync(path.join(stage, 'done'))
+      fs.writeFileSync(path.join(stage, 'done', 'report.md'), '# M\n')
+      worker.exit(0, null)
+    })
+    const { code } = await run([spec])
+    expect(code).toBe(0)
   })
 })

@@ -1,4 +1,6 @@
-import { type CheckedView, checked, list, type Value, type Vars } from '../ir.ts'
+import { type CheckedView, checked, isFunction, isPlainObject, list, type Value, type Vars } from '../ir.ts'
+
+const MAX_INTERVAL_SIZE = 100_000
 
 type Json = boolean | number | string | Json[] | { [key: string]: Json }
 
@@ -10,6 +12,12 @@ export const json = (v: Value): Json => {
   let j = projected.get(v)
   if (j === undefined) {
     if (v.kind === 'interval') {
+      const size = v.hi - v.lo + 1
+      if (v.hi >= v.lo && (!Number.isSafeInteger(v.lo) || !Number.isSafeInteger(v.hi) || size > MAX_INTERVAL_SIZE)) {
+        throw new Error(
+          `Interval ${v.lo}..${v.hi} has ${size} elements, exceeding the ${MAX_INTERVAL_SIZE}-element limit for view projection.`
+        )
+      }
       const members: Json[] = []
       for (let k = v.lo; k <= v.hi; k++) members.push(k)
       j = members
@@ -47,16 +55,6 @@ const jsonVars = (vars: Vars) => {
 
 const THEME_COLORS = ['blue', 'orange', 'purple', 'yellow', 'teal', 'tan', 'pink']
 
-const isFunction = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function'
-
-const isPlainObject = (v: unknown): v is { [key: string]: unknown } => {
-  if (typeof v !== 'object' || v === null) return false
-  const proto = Object.getPrototypeOf(v)
-  return proto === Object.prototype || proto === null
-}
-
-const isString = (v: unknown) => typeof v === 'string'
-
 const VIEW_EXPORTS = ['state', 'step', 'group', 'colors', 'title']
 
 type Inspect = (value: unknown, options: { breakLength: number }) => string
@@ -80,7 +78,7 @@ export function checkView(view: { readonly [name: string]: unknown }, inspect: I
   const step = pick('step', 'a function', isFunction)
   const group = pick('group', 'a function', isFunction)
   const exported = pick('colors', 'a plain object', isPlainObject)
-  const title = pick('title', 'a string', isString)
+  const title = pick('title', 'a string', (v): v is string => typeof v === 'string')
   if (wrong.length) throw new Error(`The view's ${list(wrong)}.`)
   if (group !== undefined && exported === undefined)
     throw new Error('The view exports group() but no colors. Give each group a color in colors.')

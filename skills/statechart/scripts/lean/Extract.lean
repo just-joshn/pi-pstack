@@ -878,12 +878,8 @@ private def ppGoalInfo (rec : GoalRecord) (goalSet : Std.HashSet MVarId)
           hs := hs.push { name := hName, type := hType, value := hVal? }
         let tgt ← ppExprLine mdecl.type
         return (tag?, hs, tgt)
-  let (tag?, hs, tgt) ←
-    try
-      let res ← rec.ctx.runCoreM (action.run {} { mctx := rec.mctx })
-      pure res.1
-    catch _ =>
-      pure (none, #[], "?")
+  let res ← rec.ctx.runCoreM (action.run {} { mctx := rec.mctx })
+  let (tag?, hs, tgt) := res.1
   return (tag?, hs, tgt, finalStr, closedBy?)
 
 private structure StepEmitState where
@@ -1216,7 +1212,7 @@ private def extractOneTarget (setup : ModuleSetup) (filePath src : String)
             try
               (hasMissingStructFields targetCi.type entries).run' {} {}
                 |>.toIO' coreCtx { env := privateEnv }
-            catch _ => pure false
+            catch _ => pure true
           if miss then anyMissing := true
       pure anyMissing
 

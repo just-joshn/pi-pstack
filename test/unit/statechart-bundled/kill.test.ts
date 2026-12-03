@@ -9,6 +9,8 @@ const spawnMock = vi.hoisted(() => vi.fn())
 const MISSING_GROUP_PID = 4_000_000
 const WINDOWS_PID = 42
 const BROKEN_TASKKILL_PID = 7
+const NEGATIVE_PID = -5
+const FRACTIONAL_PID = 1.5
 
 vi.mock('node:child_process', async (original) => {
   const actual = await original<typeof childProcess>()
@@ -81,6 +83,38 @@ describe('killGroup', () => {
       taskkill.emit('error', new Error('spawn taskkill ENOENT'))
       await expect(done).resolves.toBeUndefined()
     } finally {
+      restore()
+    }
+  })
+})
+
+describe('killGroup validation and errors', () => {
+  test.each([0, 1, NEGATIVE_PID, Number.NaN, FRACTIONAL_PID])(
+    'ignores invalid pid %s without killing anything',
+    async (pid) => {
+      const restore = usePlatform('linux')
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+      try {
+        await expect(killGroup(pid)).resolves.toBeUndefined()
+        expect(kill).not.toHaveBeenCalled()
+        expect(spawnMock).not.toHaveBeenCalled()
+      } finally {
+        kill.mockRestore()
+        restore()
+      }
+    }
+  )
+
+  test('rejects on unexpected POSIX kill errors like EPERM', async () => {
+    const restore = usePlatform('linux')
+    const eperm = Object.assign(new Error('operation not permitted'), { code: 'EPERM' })
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw eperm
+    })
+    try {
+      await expect(killGroup(MISSING_GROUP_PID)).rejects.toThrow(eperm)
+    } finally {
+      kill.mockRestore()
       restore()
     }
   })

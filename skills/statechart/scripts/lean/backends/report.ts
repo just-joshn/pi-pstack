@@ -14,6 +14,7 @@ import {
   isNativeAxiom,
   isStandardAxiom,
   type LemmaGraph,
+  plural,
   type ProofTree,
   type RootDrawn,
   type Script,
@@ -65,8 +66,6 @@ function collectAllEntries(
     collectAllEntries(child, `${stableId}.${i}`, nextAncestors, out)
   }
 }
-
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 const headerLines = (facts: Facts, verdict: Verdict): string[] => {
   const standardAxioms = facts.axioms.filter(isStandardAxiom).sort(byText)

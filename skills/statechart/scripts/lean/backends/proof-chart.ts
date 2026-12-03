@@ -20,6 +20,7 @@ import {
   type LemmaGraph,
   LINE_WIDTH,
   type Mark,
+  plural,
   type Script,
   shortName,
   type Step,
@@ -82,8 +83,6 @@ type Box = {
 }
 
 type Emitted = { nodes: FlowNode[]; edges: FlowEdge[]; next: number }
-
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 const foldedLine = (box: Box): string => {
   const { block, ancestorRawTags } = box.frame

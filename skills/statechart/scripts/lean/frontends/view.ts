@@ -1,3 +1,4 @@
+import { isFunction, isPlainObject } from '../../ir.ts'
 import {
   type BranchViewAnswer,
   type BranchViewInfo,
@@ -16,14 +17,6 @@ const VIEW_EXPORTS = ['title', 'lemma', 'group', 'branch', 'caseLabel']
 const TITLE_KEYS = ['lemmas', 'proof']
 const LEMMA_KEYS = ['label', 'group', 'hide']
 const BRANCH_KEYS = ['label', 'detail']
-
-const isFunction = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function'
-
-const isPlainObject = (v: unknown): v is { [key: string]: unknown } => {
-  if (typeof v !== 'object' || v === null) return false
-  const proto = Object.getPrototypeOf(v)
-  return proto === Object.prototype || proto === null
-}
 
 const isValidLabel = (v: unknown): v is string =>
   typeof v === 'string' && v.trim() !== '' && !/\bundefined\b|\bNaN\b|\[object Object\]/.test(v)

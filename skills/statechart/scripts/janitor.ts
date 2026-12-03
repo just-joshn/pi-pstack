@@ -12,7 +12,10 @@ const readInput = async (stdin: Readable) => {
   stdin.on('data', (chunk: string) => {
     input += chunk
   })
-  await finished(stdin).catch(() => undefined)
+  await finished(stdin).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ERR_STREAM_PREMATURE_CLOSE') return
+    throw error
+  })
   return input
 }
 

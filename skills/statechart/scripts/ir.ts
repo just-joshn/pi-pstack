@@ -131,6 +131,7 @@ export type CheckResult = {
   drawing: { status: number | null } | undefined
   states: { distinct: number; initial: number; complete: boolean; cut: boolean }
   messages: Iterable<Part>
+  close?: () => void
 }
 
 export const RERUN_STATES = 100_000
@@ -238,6 +239,14 @@ export type Chart = {
 
 export const isRecord = (v: unknown): v is { [key: string]: unknown } =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export const isFunction = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function'
+
+export const isPlainObject = (v: unknown): v is { [key: string]: unknown } => {
+  if (typeof v !== 'object' || v === null) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
 
 export const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string')
 

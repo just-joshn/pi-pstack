@@ -123,7 +123,11 @@ const codeOf = (error: unknown) => (error instanceof Error && 'code' in error ? 
 
 const nearestExisting = (start: string) => {
   let base = start
-  while (!fs.existsSync(base)) base = path.dirname(base)
+  while (!fs.existsSync(base)) {
+    const parent = path.dirname(base)
+    if (parent === base) throw new Error(`Cannot find an existing parent folder for ${start}.`)
+    base = parent
+  }
   return base
 }
 
@@ -185,7 +189,7 @@ const spawnWorker = (check: Check, tmp: string) =>
     env: tempEnv(tmp)
   })
 
-const spawnJanitor = (check: Check, pid: number | undefined, tmp: string) =>
+const spawnJanitor = (check: Check, pid: number, tmp: string) =>
   spawn(
     process.execPath,
     [...runtimeFlags(), path.join(import.meta.dirname, 'janitor.ts'), String(pid), check.stage, tmp],
@@ -284,15 +288,24 @@ const run = async (check: Check, io: Io, stop: StopSignal): Promise<number> => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'statechart-'))
     worker = spawnWorker(check, tmp)
     const exited = workerExit(worker, () => janitor)
-    janitor = spawnJanitor(check, worker.pid, tmp)
-    const janitorEnded = janitorFailure(janitor)
-    janitor.stdin?.on('error', () => undefined)
-    const first = await Promise.race([stop.stopped, exited, janitorEnded])
+    let janitorEnded: Promise<Error> | undefined
+    if (worker.pid !== undefined) {
+      janitor = spawnJanitor(check, worker.pid, tmp)
+      janitorEnded = janitorFailure(janitor)
+      janitor.stdin?.on('error', (error: unknown) => {
+        const code = codeOf(error)
+        if (code !== 'EPIPE' && code !== 'ERR_STREAM_DESTROYED') throw error
+      })
+    }
+    const first = await Promise.race(
+      janitorEnded === undefined ? [stop.stopped, exited] : [stop.stopped, exited, janitorEnded]
+    )
     if (first instanceof Error) throw first
     if (first && 'error' in first) throw first.error
     return await conclude(check, io, stop, worker, exited)
   } finally {
-    if (worker?.pid !== undefined && worker.exitCode === null && worker.signalCode === null) await killGroup(worker.pid)
+    const running = worker !== undefined && worker.exitCode === null && worker.signalCode === null
+    if (worker?.pid !== undefined && (running || process.platform !== 'win32')) await killGroup(worker.pid)
     fs.rmSync(check.stage, { recursive: true, force: true })
     if (tmp !== undefined) fs.rmSync(tmp, { recursive: true, force: true })
     janitor?.kill('SIGKILL')

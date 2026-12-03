@@ -327,6 +327,8 @@ export const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 
 export const list = (items: readonly string[], join = 'and'): string =>
   items.length <= 2 ? items.join(` ${join} `) : `${items.slice(0, -1).join(', ')}, ${join} ${items[items.length - 1]}`
 
+export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
 export const isStandardAxiom = (name: string): boolean => STANDARD_SET.has(name)
 
 export const isCompilerAxiom = (name: string): boolean => COMPILER_SET.has(name)

@@ -258,8 +258,12 @@ const platformStub = (platform: string, arch: string) => {
   return { exe: exeOn(platform) }
 }
 
+const enoent = (file: string): Reply => ({
+  startError: Object.assign(new Error(`spawn ${file} ENOENT`), { code: 'ENOENT' })
+})
+
 const byFile = (rules: Record<string, (call: Call) => Reply>) =>
-  fakeProcesses((call) => rules[call.file]?.(call) ?? { startError: new Error(`unexpected ${call.file}`) })
+  fakeProcesses((call) => rules[call.file]?.(call) ?? enoent(call.file))
 
 describe('resolveToolchain from PATH', () => {
   beforeEach(() => {
@@ -293,6 +297,22 @@ describe('resolveToolchain from PATH', () => {
     await expect(resolveToolchain(NEED)).rejects.toThrow(/Cannot find Lean/)
     expect(calls.map((c) => c.file)).toStrictEqual(['lean'])
   })
+
+  test('fails fast when lean on PATH errors with non-ENOENT (e.g. EACCES)', async () => {
+    byFile({ lean: () => ({ startError: Object.assign(new Error('EACCES'), { code: 'EACCES' }) }) })
+    await expect(resolveToolchain(NEED)).rejects.toThrow(/Lean on PATH failed `lean --version`: EACCES/)
+  })
+
+  test('fails fast when lake on PATH crashes instead of being missing', async () => {
+    byFile({ lean: () => ({ stdout: LEAN_BANNER }), lake: () => ({ status: 2, stderr: 'segfault\n' }) })
+    await expect(resolveToolchain(NEED)).rejects.toThrow(/Lake on PATH failed `lake --version`: segfault/)
+  })
+
+  test('aborts immediately when signal is already aborted', async () => {
+    const { calls } = byFile({ lean: () => ({ stdout: LEAN_BANNER }) })
+    await expect(resolveToolchain({ ...NEED, signal: AbortSignal.abort() })).rejects.toThrow(/aborted/)
+    expect(calls).toStrictEqual([])
+  })
 })
 
 describe('resolveToolchain from mise', () => {
@@ -306,7 +326,6 @@ describe('resolveToolchain from mise', () => {
     touchBins(path.join(root, 'bin'), exe)
     const { calls } = byFile({
       lean: () => ({ stdout: LEAN_BANNER }),
-      lake: () => ({ status: 1 }),
       mise: () => ({ stdout: `${root}\n` }),
       [path.join(root, 'bin', `lean${exe}`)]: () => ({ stdout: LEAN_BANNER })
     })
@@ -336,12 +355,17 @@ describe('resolveToolchain from mise', () => {
     expect(calls.filter((c) => c.file === 'mise').map((c) => c.args[0])).toStrictEqual(['where', 'install', 'where'])
   })
 
-  test.each([
-    ['the install fails', { status: 1 }],
-    ['mise cannot start', { startError: new Error('no mise') }]
-  ])('reports that Lean cannot be found when %s', async (_name, reply) => {
+  test('reports mise install failure details when mise install fails', async () => {
     platformStub('linux', 'x64')
-    byFile({ mise: () => reply })
+    byFile({
+      mise: ({ args }) => (args[0] === 'install' ? { status: 1, stderr: 'checksum mismatch\n' } : { status: 1 })
+    })
+    await expect(resolveToolchain(NEED)).rejects.toThrow(/Cannot install Lean v4\.34\.1 via mise: checksum mismatch/)
+  })
+
+  test('reports that Lean cannot be found when mise cannot start', async () => {
+    platformStub('linux', 'x64')
+    byFile({ mise: () => ({ startError: new Error('no mise') }) })
     await expect(resolveToolchain(NEED)).rejects.toThrow(/Cannot find Lean/)
   })
 

@@ -3,7 +3,7 @@ import { inspect } from 'node:util'
 import { expect, test } from 'vitest'
 
 import { parseValue } from '../../skills/statechart/scripts/frontends/value.ts'
-import { checkView } from '../../skills/statechart/scripts/frontends/view.ts'
+import { checkView, json } from '../../skills/statechart/scripts/frontends/view.ts'
 
 const three = 3
 const unknownColor = 7
@@ -50,4 +50,10 @@ test.each([
   [{ colors: unknownColors }, /the color "red" and "Other" the color 7/]
 ] as const)('rejects unsupported Statechart view exports (%j)', (exports, diagnostic) => {
   expect(() => checkView(exports, inspect)).toThrow(diagnostic)
+})
+
+test('json() rejects oversized intervals to avoid memory exhaustion', () => {
+  expect(json({ kind: 'interval', lo: 1, hi: 3 })).toStrictEqual([1, 2, three])
+  expect(json({ kind: 'interval', lo: 5, hi: 2 })).toStrictEqual([])
+  expect(() => json({ kind: 'interval', lo: 0, hi: 100_000 })).toThrow(/exceeding the 100000-element limit/)
 })

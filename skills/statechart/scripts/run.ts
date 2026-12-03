@@ -80,7 +80,6 @@ const EXIT_ERROR = 2
 // TLC reports a broken rule with exit code 11, 12, or 13.
 const BROKEN_EXIT_FIRST = 11
 const BROKEN_EXIT_LAST = 13
-const TAIL_BYTES = 1 << 28
 const TAIL_LINES = 30
 const MESSAGE_LINES = 40
 const CHART_TAG_BYTES = 16
@@ -118,12 +117,32 @@ const envWith = (entries: [string, string][], base: NodeJS.ProcessEnv = process.
   ...Object.fromEntries(entries)
 })
 
-const joined = (files: string[]): Output => {
-  const handles = files.map((file) => {
-    const fd = fs.openSync(file, 'r')
-    return { fd, size: fs.fstatSync(fd).size }
-  })
+type JoinedOutput = Output & { close(): void }
+
+const joined = (files: string[]): JoinedOutput => {
+  const handles: { fd: number; size: number }[] = []
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    for (const { fd } of handles) fs.closeSync(fd)
+  }
+  try {
+    for (const file of files) {
+      const fd = fs.openSync(file, 'r')
+      try {
+        handles.push({ fd, size: fs.fstatSync(fd).size })
+      } catch (error) {
+        fs.closeSync(fd)
+        throw error
+      }
+    }
+  } catch (error) {
+    close()
+    throw error
+  }
   return {
+    close,
     *[Symbol.iterator]() {
       for (const { fd, size } of handles)
         for (let pos = 0; pos < size; ) {
@@ -154,41 +173,57 @@ function* outputLines(output: Output) {
   yield* splitLines(utf8.decode(rest))
 }
 
-const messagesOf = (output: Output): Iterable<Part> => ({
-  [Symbol.iterator]: () => readMessages(outputLines(output))
-})
+const outputOf = new WeakMap<Iterable<Part>, JoinedOutput>()
+
+const messagesOf = (output: JoinedOutput): Iterable<Part> => {
+  const iter: Iterable<Part> = {
+    [Symbol.iterator]: () => readMessages(outputLines(output))
+  }
+  outputOf.set(iter, output)
+  return iter
+}
 
 type FileResult = {
   status: number | null
   stdout: string
-  output: Output
+  output: JoinedOutput
   error: Error | undefined
 }
 
 const runToFiles = (
   file: string,
   args: string[],
-  { out, ...options }: { out: string; cwd: string; env: NodeJS.ProcessEnv }
+  { out, ...options }: { out: string; cwd: string; env: NodeJS.ProcessEnv },
+  opened?: Set<JoinedOutput>
 ) =>
-  new Promise<FileResult>((resolve) => {
+  new Promise<FileResult>((resolve, reject) => {
     const stdout = `${out}.stdout`
     const files = [stdout, `${out}.stderr`]
     const fds: number[] = []
-    for (const f of files) fds.push(fs.openSync(f, 'w'))
     let child: ChildProcess
     try {
+      for (const f of files) fds.push(fs.openSync(f, 'w'))
       child = spawn(file, args, { ...options, stdio: ['ignore', ...fds], windowsHide: true })
     } finally {
       for (const fd of fds) fs.closeSync(fd)
     }
     let error: Error | undefined
-    const settle = (code: number | null) =>
+    const settle = (code: number | null) => {
+      let output: JoinedOutput
+      try {
+        output = joined(files)
+      } catch (openError) {
+        reject(openError)
+        return
+      }
+      opened?.add(output)
       resolve({
         status: error ? null : code,
         stdout,
-        output: joined(files),
+        output,
         error
       })
+    }
     child.on('error', (e) => {
       error = e
       if (child.pid === undefined) settle(null)
@@ -208,9 +243,14 @@ async function findTlc(cwd: string) {
     const r = await mise('install', JAVA_TOOL, TLC_TOOL)
     if (r.status !== 0)
       throw new Error(
-        `Cannot find TLC: mise install failed: ${r.error?.message ?? r.stderr.trim()}\nOr set TLA2TOOLS to the path of tla2tools.jar, and JAVA to a java binary (Java 11 or later).`
+        `Cannot find TLC: mise install failed: ${r.error?.message ?? (r.stderr.trim() || `exit ${r.status}`)}\nOr set TLA2TOOLS to the path of tla2tools.jar, and JAVA to a java binary (Java 11 or later).`
       )
     found = await where()
+    const failedWhere = found.find((res) => res.status !== 0)
+    if (failedWhere)
+      throw new Error(
+        `Cannot find TLC after mise install: ${failedWhere.error?.message ?? (failedWhere.stderr.trim() || `exit ${failedWhere.status}`)}\nOr set TLA2TOOLS to the path of tla2tools.jar, and JAVA to a java binary (Java 11 or later).`
+      )
   }
   return {
     jar: path.join(found[0].stdout.trim(), 'tla2tools.jar'),
@@ -225,19 +265,52 @@ const exitClass = (status: number | null): CheckResult['exit'] => {
   return status !== null && isBrokenExit(status) ? EXIT_BREAKS : EXIT_ERROR
 }
 
+function* textLines(chunks: Iterable<string>) {
+  let rest = ''
+  for (const chunk of chunks) {
+    const combined = rest + chunk
+    const parts = combined.split('\n')
+    rest = parts.pop() ?? ''
+    yield* parts
+  }
+  if (rest.length > 0) yield rest
+}
+
 const tail = (r: FileResult) => {
   if (r.error) return r.error.message
-  const kept: string[] = []
-  let size = 0
-  for (const chunk of plainText(messagesOf(r.output))) {
-    kept.push(chunk)
-    size += chunk.length
-    while (kept[0] !== undefined && size - kept[0].length >= TAIL_BYTES) {
-      size -= kept[0].length
-      kept.shift()
+  const ring: string[] = []
+  let head = 0
+  let seenNonBlank = false
+  let pendingBlanks = 0
+  const push = (line: string) => {
+    if (ring.length < TAIL_LINES) ring.push(line)
+    else {
+      ring[head] = line
+      head = (head + 1) % TAIL_LINES
     }
   }
-  return kept.join('').trim().split('\n').slice(-TAIL_LINES).join('\n')
+  for (const line of textLines(plainText(messagesOf(r.output)))) {
+    if (line.trim() === '') {
+      if (seenNonBlank && pendingBlanks < TAIL_LINES) pendingBlanks++
+      continue
+    }
+    if (!seenNonBlank) {
+      seenNonBlank = true
+      push(line.trimStart())
+    } else {
+      while (pendingBlanks > 0) {
+        push('')
+        pendingBlanks--
+      }
+      push(line)
+    }
+  }
+  const lines = head === 0 ? ring : [...ring.slice(head), ...ring.slice(0, head)]
+  if (lines.length > 0) {
+    const last = lines[lines.length - 1]
+    if (last !== undefined) lines[lines.length - 1] = last.trimEnd()
+  }
+  return lines.join('\n')
 }
 
 const firstLines = (text: string) => {
@@ -261,9 +334,34 @@ const stopOf = (r: FileResult): Stop => {
 
 const sanyErrors = (r: FileResult) => {
   if (r.error) return undefined
-  const text = [...plainText(messagesOf(r.output))].join('')
-  const at = text.search(SANY_ERRORS)
-  return at === -1 ? undefined : firstLines(text.slice(at))
+  const lines: string[] = []
+  let found = false
+  let trailingBlanks = 0
+  let more = 0
+  for (const line of textLines(plainText(messagesOf(r.output)))) {
+    if (!found) {
+      if (!SANY_ERRORS.test(line)) continue
+      found = true
+    }
+    if (line.trim() === '') {
+      trailingBlanks++
+      continue
+    }
+    while (trailingBlanks > 0) {
+      if (lines.length < MESSAGE_LINES) lines.push('')
+      else more++
+      trailingBlanks--
+    }
+    if (lines.length < MESSAGE_LINES) lines.push(line)
+    else more++
+  }
+  if (!found) return undefined
+  if (more > 0) lines.push(`... ${more} more lines`)
+  else if (lines.length > 0) {
+    const last = lines[lines.length - 1]
+    if (last !== undefined) lines[lines.length - 1] = last.trimEnd()
+  }
+  return lines.join('\n')
 }
 
 const names = (rules: Rule[], kind: Rule['kind']) => {
@@ -319,13 +417,18 @@ const javaEnv = (): NodeJS.ProcessEnv =>
   process.platform === 'darwin' ? process.env : envWith([['LC_ALL', 'C.UTF-8']])
 
 const javaRunner =
-  (dir: string, folder: string, tlc: { jar: string; java: string }): RunJava =>
+  (dir: string, folder: string, tlc: { jar: string; java: string }, opened: Set<JoinedOutput>): RunJava =>
   (name, main, args, jvm = []) => {
     const tmp = path.join(dir, `tmp-${name}`)
     fs.mkdirSync(tmp)
     const flags = [`-Djava.io.tmpdir=${tmp}`, `-DTLA-Library=${folder}`, '-Dstdout.encoding=UTF-8']
     const encoding = ['-Dstderr.encoding=UTF-8', ...jvm, '-cp', tlc.jar, main, ...args]
-    return runToFiles(tlc.java, [...flags, ...encoding], { cwd: dir, out: path.join(dir, name), env: javaEnv() })
+    return runToFiles(
+      tlc.java,
+      [...flags, ...encoding],
+      { cwd: dir, out: path.join(dir, name), env: javaEnv() },
+      opened
+    )
   }
 
 const failed = (specFile: string, r: FileResult) =>
@@ -338,11 +441,16 @@ const sanyFailure = async (runJava: RunJava, xml: FileResult, specFile: string) 
   return errors ?? tail(xml)
 }
 
-async function openSession(specFile: string, configFile: string, dir: string): Promise<Session> {
+async function openSession(
+  specFile: string,
+  configFile: string,
+  dir: string,
+  opened: Set<JoinedOutput>
+): Promise<Session> {
   const cfg = readConfig({ file: configFile, text: fs.readFileSync(configFile, 'utf8') })
   const checks = readChecks({ configFile, config: cfg })
   const folder = path.dirname(path.resolve(specFile))
-  const runJava = javaRunner(dir, folder, await findTlc(dir))
+  const runJava = javaRunner(dir, folder, await findTlc(dir), opened)
   const xml = await runJava('sany', 'tla2sany.xml.XMLExporter', ['-o', '-I', folder, path.resolve(specFile)], SANY_JVM)
   if (xml.status !== 0)
     throw new Error(
@@ -546,8 +654,10 @@ const drawPaths = (session: Session, common: Common): CheckResult => {
 
 export async function check(specFile: string, configFile: string): Promise<CheckResult> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'statechart-'))
+  const opened = new Set<JoinedOutput>()
+  const retained = new Set<JoinedOutput>()
   try {
-    const session = await openSession(specFile, configFile, dir)
+    const session = await openSession(specFile, configFile, dir, opened)
     fs.writeFileSync(path.join(dir, 'ChartBound.tla'), boundRun(session.spec.module))
     const judged = await judge(session)
     const exit = exitClass(judged.first.status)
@@ -560,8 +670,20 @@ export async function check(specFile: string, configFile: string): Promise<Check
       messages: messagesOf(judged.first.output),
       rules: session.rules.map((rule) => must(session.verdicts, ruleKey(rule)))
     } satisfies Common
-    return (await drawFromGraph(session, common, judged)) ?? drawPaths(session, common)
+    const result = (await drawFromGraph(session, common, judged)) ?? drawPaths(session, common)
+    retained.add(judged.first.output)
+    for (const { messages } of session.verdicts.values()) {
+      const out = messages && outputOf.get(messages)
+      if (out) retained.add(out)
+    }
+    return {
+      ...result,
+      close: () => {
+        for (const out of retained) out.close()
+      }
+    }
   } finally {
+    for (const out of opened) if (!retained.has(out)) out.close()
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }

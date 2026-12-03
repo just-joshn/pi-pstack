@@ -1,4 +1,6 @@
 import type * as childProcess from 'node:child_process'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -253,4 +255,57 @@ test('reports the spawn error when the java command is missing', async () => {
   const error = await rejection(check(path.join(folder, 'Counter.tla'), path.join(folder, 'Counter.cfg')))
   expect(error.message).toMatch(/^SANY could not read .*Counter\.tla \(exit null\):/)
   expect(error.message).toMatch(/statechart-missing-java/)
+})
+
+test('streams bounded tail and SANY error lines without retaining unbounded output', async () => {
+  const folder = path.join(fixtures, 'outcomes', 'counter-pass')
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'statechart-tail-'))
+  const fakeJava = path.join(tmp, 'fake-java.sh')
+  try {
+    writeFileSync(
+      fakeJava,
+      '#!/bin/sh\n' +
+        'echo ""\n' +
+        'echo "  first line"\n' +
+        'echo ""\n' +
+        'i=1\n' +
+        'while [ "$i" -le 45 ]; do\n' +
+        '  echo "line $i"\n' +
+        '  i=$((i + 1))\n' +
+        'done\n' +
+        'echo ""\n' +
+        'exit 2\n',
+      'utf8'
+    )
+    const executableMode = 0o755
+    chmodSync(fakeJava, executableMode)
+    vi.stubEnv('JAVA', fakeJava)
+    vi.stubEnv('TLA2TOOLS', path.join(fixtures, 'unused.jar'))
+    const error = await rejection(check(path.join(folder, 'Counter.tla'), path.join(folder, 'Counter.cfg')))
+    expect(error.message).toContain('line 45')
+    expect(error.message).not.toContain('line 1\n')
+    expect(error.message).toMatch(/SANY could not read/)
+
+    writeFileSync(
+      fakeJava,
+      '#!/bin/sh\n' +
+        'echo "preamble"\n' +
+        'echo "*** Errors:"\n' +
+        'echo ""\n' +
+        'i=1\n' +
+        'while [ "$i" -le 45 ]; do\n' +
+        '  echo "err $i"\n' +
+        '  i=$((i + 1))\n' +
+        'done\n' +
+        'echo ""\n' +
+        'echo "err 46"\n' +
+        'exit 2\n',
+      'utf8'
+    )
+    const sanyError = await rejection(check(path.join(folder, 'Counter.tla'), path.join(folder, 'Counter.cfg')))
+    expect(sanyError.message).toContain('err 1')
+    expect(sanyError.message).toMatch(/\.\.\. \d+ more lines/)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
 })

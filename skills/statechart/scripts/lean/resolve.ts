@@ -53,7 +53,15 @@ const parseLeanVersionOutput = (text: string): string | undefined => {
 
 const succeeded = (result: SpawnResult): boolean => result.status === 0 && !result.error
 
+const isMissing = (result: SpawnResult): boolean =>
+  result.error !== undefined && 'code' in result.error && result.error.code === 'ENOENT'
+
+const throwIfAborted = (signal: AbortSignal | undefined) => {
+  if (signal?.aborted) throw new Error('Lean toolchain resolution aborted.')
+}
+
 async function verifyLeanVersion(input: Wanted & { lean: string; env: NodeJS.ProcessEnv; source: string }) {
+  throwIfAborted(input.signal)
   const probe = await runChild({
     file: input.lean,
     args: ['--version'],
@@ -61,6 +69,7 @@ async function verifyLeanVersion(input: Wanted & { lean: string; env: NodeJS.Pro
     env: input.env,
     signal: input.signal
   })
+  throwIfAborted(input.signal)
   if (!succeeded(probe)) {
     throw new Error(
       `${input.source} failed \`lean --version\`: ${probe.stderr.trim() || probe.error?.message || `exit ${probe.status}`}`
@@ -89,26 +98,49 @@ async function fromSysroot(input: Wanted, sysroot: string): Promise<Toolchain> {
 }
 
 async function fromPath(input: Wanted): Promise<Toolchain | undefined> {
+  throwIfAborted(input.signal)
   const probe = (file: string) =>
     runChild({ file, args: ['--version'], cwd: input.pkgDir, env: process.env, signal: input.signal })
   const lean = await probe('lean')
-  if (!succeeded(lean)) return undefined
+  throwIfAborted(input.signal)
+  if (!succeeded(lean)) {
+    if (isMissing(lean)) return undefined
+    throw new Error(
+      `Lean on PATH failed \`lean --version\`: ${lean.stderr.trim() || lean.error?.message || `exit ${lean.status}`}`
+    )
+  }
   const found = parseLeanVersionOutput(lean.stdout)
   if (found !== input.wanted) {
     throw new Error(
       `Lean on PATH is ${found ?? 'unknown'}, but statechart requires ${input.wanted}. Set LEAN_SYSROOT to a ${input.wanted} toolchain.`
     )
   }
-  return succeeded(await probe('lake')) ? { lean: 'lean', lake: 'lake', env: process.env } : undefined
+  const lake = await probe('lake')
+  throwIfAborted(input.signal)
+  if (!succeeded(lake)) {
+    if (isMissing(lake)) return undefined
+    throw new Error(
+      `Lake on PATH failed \`lake --version\`: ${lake.stderr.trim() || lake.error?.message || `exit ${lake.status}`}`
+    )
+  }
+  return { lean: 'lean', lake: 'lake', env: process.env }
 }
 
 async function miseRoot(input: Wanted, toolSpec: string): Promise<string | undefined> {
+  throwIfAborted(input.signal)
   const env = { ...process.env, ...Object.fromEntries([['MISE_CEILING_PATHS', input.pkgDir]]) }
   const mise = (...args: string[]) => runChild({ file: 'mise', args, cwd: input.pkgDir, env, signal: input.signal })
   let where = await mise('where', toolSpec)
+  throwIfAborted(input.signal)
   if (where.status !== 0 && !where.error) {
     const installed = await mise('install', toolSpec)
-    if (installed.status === 0) where = await mise('where', toolSpec)
+    throwIfAborted(input.signal)
+    if (installed.status !== 0) {
+      const detail = installed.error?.message || installed.stderr.trim() || `exit ${installed.status}`
+      throw new Error(`Cannot install Lean ${input.wanted} via mise: ${detail}`)
+    }
+    where = await mise('where', toolSpec)
+    throwIfAborted(input.signal)
   }
   return succeeded(where) ? where.stdout.trim() : undefined
 }
@@ -143,6 +175,7 @@ export async function resolveToolchain(input: {
   pinnedVersion: string | undefined
   signal: AbortSignal | undefined
 }): Promise<Toolchain> {
+  throwIfAborted(input.signal)
   const wanted = input.pinnedVersion ? assertSupportedLean(input.pinnedVersion) : SUPPORTED_LEAN
   const need: Wanted = { pkgDir: input.pkgDir, wanted, signal: input.signal }
   const sysroot = process.env.LEAN_SYSROOT

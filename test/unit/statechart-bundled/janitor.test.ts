@@ -81,14 +81,23 @@ describe('janitorMain', () => {
     expect(fs.existsSync(stage)).toBe(false)
   })
 
-  test('still cleans up when reading its input fails', async () => {
+  test('still cleans up when reading its input closes prematurely', async () => {
     const stage = tempDir('broken')
     const kill = vi.fn(async () => undefined)
     const stdin = new PassThrough()
     const running = janitorMain([String(CLOSED_PIPE_PID), stage], stdin, kill)
-    stdin.destroy(new Error('the parent closed the pipe'))
+    stdin.destroy()
     await expect(running).resolves.toBeUndefined()
     expect(kill).toHaveBeenCalledWith(CLOSED_PIPE_PID)
     expect(fs.existsSync(stage)).toBe(false)
+  })
+
+  test('rethrows unexpected stdin errors', async () => {
+    const stage = tempDir('unexpected')
+    const kill = vi.fn(async () => undefined)
+    const stdin = new PassThrough()
+    const running = janitorMain([String(CLOSED_PIPE_PID), stage], stdin, kill)
+    stdin.destroy(new Error('unexpected stream failure'))
+    await expect(running).rejects.toThrow('unexpected stream failure')
   })
 })

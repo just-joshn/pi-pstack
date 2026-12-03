@@ -21,6 +21,10 @@ function readFactsFile(file: string) {
   return fs.readFileSync(file, 'utf8')
 }
 
+// facts.json is published in an output folder, and replay resolves relative names from that folder.
+// Live facts therefore record the absolute source; recorded fixtures keep their relative names.
+const withSource = (facts: Facts, absFile: string): Facts => ({ ...facts, file: absFile })
+
 const pinnedVersionOf = (pkg: PackageRoot): string | undefined => {
   if (!pkg.toolchainFile) return undefined
   return assertSupportedLean(parseLeanToolchain(fs.readFileSync(pkg.toolchainFile, 'utf8')))
@@ -40,9 +44,10 @@ async function setupJson(input: {
 }): Promise<string> {
   if (!input.pkg.hasLakefile) return bareSetup(input.absFile)
   const rel = path.relative(input.pkg.dir, input.absFile)
+  const target = rel.startsWith('.') || rel.startsWith('/') || path.isAbsolute(rel) ? rel : `./${rel}`
   const res = await runChild({
     file: input.toolchain.lake,
-    args: ['setup-file', rel],
+    args: ['setup-file', target],
     cwd: input.pkg.dir,
     env: input.toolchain.env,
     signal: input.signal
@@ -86,7 +91,7 @@ async function runExtractor(input: {
         `Extract.lean returned ${lines.length} results for ${input.theorems.length} theorems in ${relFile}.`
       )
     }
-    return lines.map(parseFacts)
+    return lines.map((line) => withSource(parseFacts(line), input.absFile))
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }
@@ -113,8 +118,9 @@ function replaySource(file: string) {
   const absolute = path.resolve(file)
   try {
     return path.join(fs.realpathSync(path.dirname(absolute)), path.basename(absolute))
-  } catch {
-    return absolute
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return absolute
+    throw error
   }
 }
 
@@ -154,7 +160,7 @@ export async function extractFacts(input: {
       signal: input.signal
     })
     if (res.status !== 0) throw new Error(res.error?.message || res.stderr.trim() || `Extractor exited ${res.status}.`)
-    return parseFacts(res.stdout)
+    return withSource(parseFacts(res.stdout), absFile)
   }
 
   const [facts] = await extractFactsBatch({ file: absFile, theorems: [input.theorem], signal: input.signal })

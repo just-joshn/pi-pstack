@@ -34,9 +34,14 @@ const loadView = async (viewFile: string | undefined): Promise<{ readonly [name:
 const runTla = async (stage: string, [specFile, configFile, viewFile]: readonly (string | undefined)[]) => {
   if (specFile === undefined || configFile === undefined) throw new Error('Expected staging, spec, and config paths.')
   const view = checkView(await loadView(viewFile), inspect)
-  const { files, exit } = compile(await check(specFile, configFile), view)
-  writeDraft(stage, files)
-  return exit
+  const result = await check(specFile, configFile)
+  try {
+    const { files, exit } = compile(result, view)
+    writeDraft(stage, files)
+    return exit
+  } finally {
+    result.close?.()
+  }
 }
 
 const runLean = async (stage: string, [leanFile, theorem, tactics, viewFile]: readonly (string | undefined)[]) => {

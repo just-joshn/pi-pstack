@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { LEAN_OUTPUT_LIMIT } from '../../../skills/statechart/scripts/lean/child.ts'
+import { compileLean } from '../../../skills/statechart/scripts/lean/pipeline.ts'
 import { extractFacts, extractFactsBatch } from '../../../skills/statechart/scripts/lean/run.ts'
 import { type Call, fakeProcesses, type Reply, spawnMock } from './fake-spawn.ts'
 import { corpusDir, loadFacts, readFixture } from './lean-fixtures.ts'
@@ -70,7 +71,10 @@ describe('extractFactsBatch', () => {
   test('runs Extract.lean on a standalone file with a bare setup and parses one fact per theorem', async () => {
     const { calls } = fakeLean({ lines: [factsLine('Clean'), '', factsLine('Clean')] })
     const facts = await extractFactsBatch({ file: leanFile, theorems: ['main', 'main'] })
-    expect(facts.map((f) => f.target)).toStrictEqual(['Clean.main', 'Clean.main'])
+    expect(facts.map((f) => [f.target, f.file])).toStrictEqual([
+      ['Clean.main', leanFile],
+      ['Clean.main', leanFile]
+    ])
     const run = extractorCall(calls)
     expect(run?.file).toBe(path.join(sysroot, 'bin', `lean${EXE}`))
     expect(run?.args[1]).toMatch(/Extract\.lean$/)
@@ -79,13 +83,23 @@ describe('extractFactsBatch', () => {
     expect(calls.some((c) => c.args[0] === 'setup-file')).toBe(false)
   })
 
-  test('asks Lake for the file setup inside a Lake package', async () => {
+  test('asks Lake for the file setup inside a Lake package with a ./ prefix', async () => {
     fs.writeFileSync(path.join(work, 'lakefile.toml'), '')
     const { calls } = fakeLean({ lines: [factsLine('Clean')] })
     await extractFactsBatch({ file: leanFile, theorems: ['main'] })
     const setup = calls.find((c) => c.args[0] === 'setup-file')
     expect(setup?.file).toBe(path.join(sysroot, 'bin', `lake${EXE}`))
-    expect(setup?.args).toStrictEqual(['setup-file', 'Clean.lean'])
+    expect(setup?.args).toStrictEqual(['setup-file', './Clean.lean'])
+  })
+
+  test('prefixes leading-dash filenames with ./ in lake setup-file', async () => {
+    fs.writeFileSync(path.join(work, 'lakefile.toml'), '')
+    const dashFile = path.join(work, '-flag.lean')
+    fs.writeFileSync(dashFile, 'theorem t : True := trivial\n')
+    const { calls } = fakeLean({ lines: [factsLine('Clean')] })
+    await extractFactsBatch({ file: dashFile, theorems: ['main'] })
+    const setup = calls.find((c) => c.args[0] === 'setup-file')
+    expect(setup?.args).toStrictEqual(['setup-file', './-flag.lean'])
   })
 })
 
@@ -173,13 +187,30 @@ describe('recorded facts replay', () => {
       /STATECHART_LEAN_REPLAY facts \(Clean\.lean Clean\.main\) do not match requested/
     )
   })
+
+  test('rethrows non-ENOENT errors when resolving replay source paths', async () => {
+    vi.stubEnv('STATECHART_LEAN_REPLAY', corpusDir('Clean'))
+    const spy = vi.spyOn(fs, 'realpathSync').mockImplementation(() => {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    })
+    try {
+      await expect(
+        extractFacts({ file: path.join(corpusDir('Clean'), 'Clean.lean'), theorem: 'main' })
+      ).rejects.toThrow('permission denied')
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })
 
 describe('live extraction', () => {
   test('runs a custom extractor command through node and parses its output', async () => {
     vi.stubEnv('STATECHART_LEAN_EXTRACT_CMD', path.join(work, 'extract.mjs'))
     const { calls } = fakeProcesses(() => ({ stdout: readFixture('Clean', 'facts.json') }))
-    await expect(extractFacts({ file: leanFile, theorem: 'main' })).resolves.toStrictEqual(loadFacts('Clean'))
+    await expect(extractFacts({ file: leanFile, theorem: 'main' })).resolves.toStrictEqual({
+      ...loadFacts('Clean'),
+      file: leanFile
+    })
     expect(calls[0]).toMatchObject({
       file: process.execPath,
       args: ['--', path.join(work, 'extract.mjs'), leanFile, 'main']
@@ -197,7 +228,10 @@ describe('live extraction', () => {
 
   test('extracts through the real toolchain path when nothing is overridden', async () => {
     fakeLean({ lines: [factsLine('Clean')] })
-    await expect(extractFacts({ file: leanFile, theorem: 'main' })).resolves.toStrictEqual(loadFacts('Clean'))
+    await expect(extractFacts({ file: leanFile, theorem: 'main' })).resolves.toStrictEqual({
+      ...loadFacts('Clean'),
+      file: leanFile
+    })
   })
 
   test('stops on an aborted signal without starting Lean', async () => {
@@ -213,5 +247,31 @@ describe('live extraction', () => {
     )
     fs.writeFileSync(path.join(work, 'lean-toolchain'), '4.32.2\n')
     await expect(extractFacts({ file: leanFile, theorem: 't' })).rejects.toThrow(/Unsupported Lean toolchain/)
+  })
+})
+
+describe('published live facts', () => {
+  test.each([
+    ['Extract.lean', () => fakeLean({ lines: [factsLine('Clean')] })],
+    [
+      'a custom extractor',
+      () => {
+        vi.stubEnv('STATECHART_LEAN_EXTRACT_CMD', path.join(work, 'extract.mjs'))
+        return fakeProcesses(() => ({ stdout: readFixture('Clean', 'facts.json') }))
+      }
+    ]
+  ])('published facts from %s replay from a separate output folder without Lean', async (_name, extractor) => {
+    const { calls } = extractor()
+    const facts = await extractFacts({ file: leanFile, theorem: 'main' })
+    expect(facts).toStrictEqual({ ...loadFacts('Clean'), file: leanFile })
+
+    const out = tempDir()
+    for (const [name, text] of compileLean(facts).files) fs.writeFileSync(path.join(out, name), text)
+    const ran = calls.length
+    fs.rmSync(sysroot, { recursive: true })
+    vi.stubEnv('STATECHART_LEAN_EXTRACT_CMD', '')
+    vi.stubEnv('STATECHART_LEAN_REPLAY', out)
+    await expect(extractFacts({ file: leanFile, theorem: 'main' })).resolves.toStrictEqual(facts)
+    expect(calls).toHaveLength(ran)
   })
 })

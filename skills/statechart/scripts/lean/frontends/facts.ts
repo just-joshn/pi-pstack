@@ -1,3 +1,4 @@
+import { isRecord } from '../../ir.ts'
 import {
   DECL_KINDS,
   type Decl,
@@ -19,17 +20,13 @@ import {
   type Step
 } from '../ir.ts'
 
-const KIND_SET: ReadonlySet<string> = new Set(DECL_KINDS)
-
 type RawRecord = { [key: string]: unknown }
 
 const fail = (where: string, expected: string): never => {
   throw new Error(`Invalid facts JSON at ${where}: expected ${expected}.`)
 }
 
-const isObj = (v: unknown): v is RawRecord => typeof v === 'object' && v !== null && !Array.isArray(v)
-
-const obj = (v: unknown, where: string): RawRecord => (isObj(v) ? v : fail(where, 'an object'))
+const obj = (v: unknown, where: string): RawRecord => (isRecord(v) ? v : fail(where, 'an object'))
 
 const str = (v: unknown, where: string): string => (typeof v === 'string' ? v : fail(where, 'a string'))
 
@@ -52,7 +49,6 @@ const intArr = (v: unknown, where: string): number[] => arr(v, where).map((item,
 
 const declKind = (v: unknown, where: string): DeclKind => {
   const s = str(v, where)
-  if (!KIND_SET.has(s)) fail(where, `one of ${DECL_KINDS.join(', ')}`)
   switch (s) {
     case 'theorem':
     case 'axiom':
