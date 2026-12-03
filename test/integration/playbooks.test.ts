@@ -47,6 +47,8 @@ test('exactly the authored 22 playbooks can initialize native todos', async () =
   }
   expect(hasPlaybook('constructor')).toBe(false)
   expect(() => startPlan('../SKILL', 'goal')).toThrow()
+  await expect(readPlaybook('../SKILL')).rejects.toThrow(/Unknown playbook/)
+  await expect(readPlaybook('constructor')).rejects.toThrow(/Unknown playbook/)
 })
 
 test('todo items preserve authored steps and their continuation lines', async () => {

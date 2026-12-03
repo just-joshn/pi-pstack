@@ -48,6 +48,7 @@ async function runPlanAction(
 ) {
   const { plan, wake, hold } = session.state()
   if (p.action === 'show') return summary(session.state())
+  if (hold) fail('The run checkpoint is incomplete. Start a new run with /poteto-mode new task.')
   if (p.action === 'resume') {
     if (plan?.phase !== 'paused') fail('No paused run to resume')
     if (!ctx.hasUI || !(await ctx.ui.confirm(`Resume ${plan.route}?`, plan.goal))) fail('Resume not authorized')
@@ -62,7 +63,6 @@ async function runPlanAction(
     return { state: summary(session.state()) }
   }
   if (plan?.phase === 'paused') fail('The run is paused. Resume it or use /poteto-mode new task.')
-  if (hold) fail('The run checkpoint is incomplete. Start a new run with /poteto-mode new task.')
   switch (p.action) {
     case 'start': {
       const route = p.route

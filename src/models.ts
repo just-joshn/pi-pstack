@@ -28,6 +28,7 @@ import {
 } from './lib/models.ts'
 import { atomicWrite } from './lib/fs.ts'
 import { piCommand } from './lib/pi-command.ts'
+import { pool } from './lib/pool.ts'
 import { type LoadedConfig, migrateConfig } from './lib/models-migration.ts'
 import { errorMessage, hasErrorCode, isRecord, parseJson } from './lib/validation.ts'
 import { modelName, WORKER_MODEL_ENTRY } from './internal/model-probe.ts'
@@ -85,30 +86,41 @@ export const modelsInScope = (ctx: ExtensionContext) =>
 const modelProbePath = fileURLToPath(new URL('./internal/model-probe.ts', import.meta.url))
 const MODEL_PROBE_MAX_BYTES = 1_048_576
 const MODEL_PROBE_TIMEOUT_MS = 30_000
+const MODEL_PROBE_CONCURRENCY = 4
 const probeSucceeded = (run: ExecResult) => run.code === 0 && !run.killed && !run.truncated
+
+type ProbeResult = { ok: true; models: string[] } | { ok: false; reason: string }
+
+function probeFailure(run: ExecResult): string {
+  if (run.killed) return 'probe was killed or timed out'
+  if (run.truncated) return 'probe output was truncated'
+  if (run.code !== 0) return `probe exited with code ${run.code}`
+  return 'probe output did not contain a valid model report'
+}
 
 function readModelProbe(stdout: string) {
   let models: string[] | undefined
-  try {
-    for (const line of stdout.split('\n')) {
-      if (!line) continue
-      const event: unknown = JSON.parse(line)
-      if (!isRecord(event)) continue
-      const { type, entry } = event
-      if (type !== 'entry_appended' || !isRecord(entry)) continue
-      const { type: entryType, customType, data } = entry
-      if (entryType !== 'custom' || customType !== WORKER_MODEL_ENTRY) continue
-      if (models || !Array.isArray(data) || !data.every((id: unknown) => typeof id === 'string')) return undefined
-      models = data
+  for (const line of stdout.split('\n')) {
+    if (!line) continue
+    let event: unknown
+    try {
+      event = JSON.parse(line)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      continue
     }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error
-    return undefined
+    if (!isRecord(event)) continue
+    const { type, entry } = event
+    if (type !== 'entry_appended' || !isRecord(entry)) continue
+    const { type: entryType, customType, data } = entry
+    if (entryType !== 'custom' || customType !== WORKER_MODEL_ENTRY) continue
+    if (models || !Array.isArray(data) || !data.every((id: unknown) => typeof id === 'string')) return undefined
+    models = data
   }
   return models
 }
 
-async function registeredModels(pi: ExtensionAPI, extension: string, options: ExecOptions) {
+async function registeredModels(pi: ExtensionAPI, extension: string, options: ExecOptions): Promise<ProbeResult> {
   const [file, args] = piCommand(piBin(), [
     ...workerIsolation,
     '-e',
@@ -121,10 +133,47 @@ async function registeredModels(pi: ExtensionAPI, extension: string, options: Ex
     '--no-context-files'
   ])
   const run = await pi.exec(file, args, options)
-  return probeSucceeded(run) ? readModelProbe(run.stdout) : undefined
+  if (!probeSucceeded(run)) return { ok: false, reason: probeFailure(run) }
+  const models = readModelProbe(run.stdout)
+  return models ? { ok: true, models } : { ok: false, reason: probeFailure(run) }
 }
 
-export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, signal?: AbortSignal) {
+type ProbeTask = { kind: 'baseline' } | { kind: 'extension'; extension: string }
+type ProbeOutput = { kind: 'baseline'; run: ExecResult } | { kind: 'extension'; extension: string; result: ProbeResult }
+
+function collectProbeReports(
+  loaded: readonly string[],
+  wanted: ReadonlySet<string>,
+  extensionResults: readonly Awaited<ReturnType<typeof pool<ProbeTask, ProbeOutput>>>[number][]
+) {
+  const failures: string[] = []
+  const reports = extensionResults.flatMap((entry, i) => {
+    const extension = loaded[i]
+    if (!extension) return []
+    if (entry.status === 'rejected') {
+      failures.push(`${extension}: ${entry.reason}`)
+      return []
+    }
+    if (entry.value.kind !== 'extension') return []
+    if (!entry.value.result.ok) {
+      failures.push(`${extension}: ${entry.value.result.reason}`)
+      return []
+    }
+    return [...new Set(entry.value.result.models)]
+      .filter((listed) => wanted.has(listed))
+      .map((listed) => [listed, extension] as const)
+  })
+  const extensions = new Map(
+    [...Map.groupBy(reports, ([listed]) => listed).values()].filter((group) => group.length === 1).flat()
+  )
+  return { extensions, failures }
+}
+
+async function probeWorkerExtensions(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  signal?: AbortSignal
+): Promise<{ extensions: Map<string, string>; failures: string[] }> {
   const registered = new Set(ctx.modelRegistry.getRegisteredProviderIds())
   const wanted = new Set(
     modelsInScope(ctx)
@@ -139,7 +188,7 @@ export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, 
         .map((command) => command.sourceInfo.path)
     )
   ]
-  if (!wanted.size || !loaded.length) return new Map<string, string>()
+  if (!wanted.size || !loaded.length) return { extensions: new Map<string, string>(), failures: [] }
   const options = {
     cwd: ctx.cwd,
     timeout: MODEL_PROBE_TIMEOUT_MS,
@@ -148,16 +197,30 @@ export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, 
   }
   const bin = piBin()
   const [file, args] = piCommand(bin, [...workerIsolation, '--list-models'])
-  const [baseline, ...listings] = await Promise.all([
-    pi.exec(file, args, options),
-    ...loaded.map((extension) => registeredModels(pi, extension, options))
-  ])
+  const tasks: ProbeTask[] = [
+    { kind: 'baseline' },
+    ...loaded.map((extension) => ({ kind: 'extension' as const, extension }))
+  ]
+  const settled = await pool<ProbeTask, ProbeOutput>(tasks, MODEL_PROBE_CONCURRENCY, async (task) => {
+    if (signal?.aborted) fail('Cancelled')
+    if (task.kind === 'baseline') return { kind: 'baseline', run: await pi.exec(file, args, options) }
+    return { kind: 'extension', extension: task.extension, result: await registeredModels(pi, task.extension, options) }
+  })
   if (signal?.aborted) fail('Cancelled')
-  if (!probeSucceeded(baseline)) fail(`Could not list worker models: ${bin} --list-models failed`)
-  const reports = loaded.flatMap((extension, i) =>
-    [...new Set(listings[i] ?? [])].filter((listed) => wanted.has(listed)).map((listed) => [listed, extension] as const)
+  const [baselineResult, ...extensionResults] = settled
+  if (
+    baselineResult?.status !== 'fulfilled' ||
+    baselineResult.value.kind !== 'baseline' ||
+    !probeSucceeded(baselineResult.value.run)
   )
-  return new Map([...Map.groupBy(reports, ([listed]) => listed).values()].filter((group) => group.length === 1).flat())
+    fail(`Could not list worker models: ${bin} --list-models failed`)
+  const { extensions, failures } = collectProbeReports(loaded, wanted, extensionResults)
+  if (failures.length && ctx.hasUI) ctx.ui.notify(`Extension model probe failed:\n${failures.join('\n')}`, 'warning')
+  return { extensions, failures }
+}
+
+export async function workerExtensions(pi: ExtensionAPI, ctx: ExtensionContext, signal?: AbortSignal) {
+  return (await probeWorkerExtensions(pi, ctx, signal)).extensions
 }
 
 export function availableWorkerModels(ctx: ExtensionContext, extensions: ReadonlyMap<string, string>) {
@@ -233,7 +296,12 @@ const verificationOffers = [
 ]
 async function offerVerification(pi: ExtensionAPI, ctx: ExtensionContext) {
   const listed = await Promise.all(
-    ['.pi', '.agents'].map((dir) => readdir(join(ctx.cwd, dir, 'skills')).catch(() => []))
+    ['.pi', '.agents'].map((dir) =>
+      readdir(join(ctx.cwd, dir, 'skills')).catch((error: unknown) => {
+        if (hasErrorCode(error, 'ENOENT')) return []
+        throw error
+      })
+    )
   )
   const skills = listed.flat()
   for (const offer of verificationOffers) {
@@ -248,7 +316,7 @@ async function loadForSetup(available: readonly string[]) {
   const stored = await readStored()
   if (stored.source === 'defaults') return { stored, loaded: { ...resolveDefaults(available), notes: [] } }
   try {
-    const loaded = migrateConfig(stored.value, available)
+    const loaded = migrateConfig(stored.value, available, stored.source)
     if (stored.source === 'legacy') loaded.notes.unshift(`${stored.path} to ${canonicalConfigPath()}`)
     return { stored, loaded }
   } catch (cause) {
@@ -260,7 +328,8 @@ export function registerModelSetup(pi: ExtensionAPI, notify: Notify) {
   pi.registerCommand('setup-pstack', {
     description: 'Configure pstack role models and reasoning budget',
     handler: async (args, ctx) => {
-      const available = availableWorkerModels(ctx, await workerExtensions(pi, ctx))
+      const { extensions, failures: probeWarnings } = await probeWorkerExtensions(pi, ctx)
+      const available = availableWorkerModels(ctx, extensions)
       const parent = ctx.model && modelName(ctx.model)
       const warning =
         parent && !available.includes(parent)
@@ -271,7 +340,19 @@ export function registerModelSetup(pi: ExtensionAPI, notify: Notify) {
       const input = args.trim()
       if (input === 'show' || (!input && !ctx.hasUI)) {
         const { config, unresolved, notes } = loaded
-        notify(ctx, text({ config, available, path: configPath, source: stored.source, unresolved, notes, warning }))
+        notify(
+          ctx,
+          text({
+            config,
+            available,
+            path: configPath,
+            source: stored.source,
+            unresolved,
+            notes,
+            warning,
+            ...(probeWarnings.length && { probeWarnings })
+          })
+        )
         return
       }
       if (!ctx.hasUI) fail('Use /setup-pstack interactively to confirm model configuration.')

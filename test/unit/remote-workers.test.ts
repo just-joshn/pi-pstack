@@ -35,12 +35,16 @@ const config = (targets: unknown, version: unknown = 1) => ({ version, targets }
 
 test('parses both transports with defaults and keeps the operator-declared isolation', () => {
   const parsed = parseRemoteConfig(
-    config({ build: target(), lab: target({ transport: exec, timeoutMs: 60_000, passEnv: ['SSH_AUTH_SOCK'] }) })
+    config({
+      build: target({ repo: '  git@example.com:org/repo.git  ' }),
+      lab: target({ transport: exec, timeoutMs: 60_000, passEnv: ['SSH_AUTH_SOCK'] })
+    })
   )
   expect([...parsed.keys()]).toStrictEqual(['build', 'lab'])
   const build = parsed.get('build')
   expect(build).toMatchObject({
     name: 'build',
+    repo: 'git@example.com:org/repo.git',
     timeoutMs: 1_800_000,
     passEnv: [],
     transport: { type: 'ssh', executable: 'ssh', host: 'build.internal', user: 'pstack', port: 2222 },

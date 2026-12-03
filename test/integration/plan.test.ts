@@ -65,6 +65,16 @@ test('/poteto-mode accepts --on and --off without sending a model turn', async (
   expect(h.messages).toStrictEqual([])
 })
 
+test('/poteto-mode keeps the legacy on and off aliases without sending a model turn', async () => {
+  const h = host()
+  await h.cmd('poteto-mode', ' on ')
+  expect(h.state().mode).toBe(true)
+  await h.cmd('poteto-mode', 'off')
+  expect(h.state().mode).toBe(false)
+  expect(h.messages).toStrictEqual([])
+  expect(h.notifications).toStrictEqual([])
+})
+
 test('/poteto-mode new task starts fresh without dropping persistent mode', async () => {
   const h = host()
   await h.cmd('poteto-mode', '--on')

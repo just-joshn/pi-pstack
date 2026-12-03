@@ -7,6 +7,10 @@ import { packageRoot, srcDir } from '../../src/lib/resources.ts'
 import { host } from './host.ts'
 import { exists } from './support.ts'
 
+// Finder writes .DS_Store into folders a user opens; it is gitignored and never part of the package layout.
+const sourceEntries = async (dir: string) =>
+  (await readdir(dir, { withFileTypes: true })).filter((entry) => entry.name !== '.DS_Store')
+
 async function markdownFiles() {
   const found = ['README.md', 'CHANGELOG.md']
   for (const dir of ['skills', 'agents', 'automations', 'docs', 'upstream', 'licenses']) {
@@ -55,10 +59,10 @@ test('package layout matches §3 canonical directories and top-level src modules
   for (const required of ['package.json', 'extensions', 'src', 'skills', 'agents', 'upstream', 'automations']) {
     expect(rootEntries.has(required), `missing root entry ${required}`).toBe(true)
   }
-  const extensions = await readdir(join(packageRoot, 'extensions'))
+  const extensions = (await sourceEntries(join(packageRoot, 'extensions'))).map((entry) => entry.name)
   expect(extensions).toStrictEqual(['pstack.ts'])
 
-  const topSrcFiles = (await readdir(srcDir, { withFileTypes: true }))
+  const topSrcFiles = (await sourceEntries(srcDir))
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name)
     .sort()

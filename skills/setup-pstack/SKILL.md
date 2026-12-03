@@ -15,9 +15,9 @@ Enumerate the models a worker can run on. `pi --list-models` prints each `provid
 
 ### 2. Load current state
 
-The default role-to-model mapping is the file shape shown in step 5 below. If `pstack/models.json` already exists, read it and treat its `budget` and its role values as the current choices. Otherwise start from those defaults. A role that is not in step 5, such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`, is from a retired role. Drop it, because `pstack_delegate` refuses a file with a role it does not know.
+Read `pstack/models.json` if it exists. Otherwise look for `pstack-models.json` in the Pi agent directory, then use the defaults in step 5 if neither file exists. A role that is not in step 5, such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`, is a retired role. Drop it, because `pstack_delegate` refuses a file with a role it does not know.
 
-Older versions of this package wrote `inherit-parent` for every role and left `arena cross-judge pool` empty. So a file whose every role is exactly that is an old default, not a set of choices. Each role takes its step 5 default. Tell the user which entries you replaced.
+Older versions wrote `inherit-parent` for every role and left `arena cross-judge pool` empty. Replace that pattern with the step 5 defaults only in the legacy file or in an older config version. In `pstack/models.json` with `"defaults": 3`, keep explicit choices, including this pattern and named Gemini panel models. Tell the user which legacy entries you replaced.
 
 A file without `"defaults": 3` does not come from this setup, and `pstack_delegate` refuses it. Before step 3, replace these values:
 

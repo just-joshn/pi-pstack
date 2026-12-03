@@ -359,7 +359,11 @@ function wakeLifecycle(pi: ExtensionAPI, store: ReturnType<typeof createStore>) 
   }
   const reopen = async (ctx: ExtensionContext) => {
     const wake = await root.restore(ctx, restoreBranch(ctx))
-    if (!wake || !canWake(ctx, wake)) return
+    if (!wake) return
+    if (!canWake(ctx, wake)) {
+      root.release()
+      return
+    }
     store.apply(ctx, frozenCopy({ wake }))
     schedule(ctx)
   }
@@ -406,8 +410,9 @@ export function registerModeCommands(pi: ExtensionAPI, session: ModeSession, not
     description: 'Run a task, start a fresh playbook with new task, or persist the mode with --on/--off',
     handler: async (args, ctx) => {
       const value = args.trim()
-      if (value === '--on') return session.commit(ctx, { mode: true })
-      if (value === '--off') return session.commit(ctx, { mode: false })
+      // `on` and `off` are the pre-0.6 spellings; keep them so they toggle the mode instead of running as a task.
+      if (value === '--on' || value === 'on') return session.commit(ctx, { mode: true })
+      if (value === '--off' || value === 'off') return session.commit(ctx, { mode: false })
       const fresh = /^new\s+task(?:\s+([\s\S]+))?$/.exec(value)
       if (fresh) {
         const goal = fresh[1]?.trim()

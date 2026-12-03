@@ -22,7 +22,6 @@ import {
   validateConfig,
   vendor
 } from '../../src/lib/models.ts'
-import { migrateConfig } from '../../src/lib/models-migration.ts'
 import {
   configFile,
   delegated,
@@ -672,73 +671,24 @@ test('migrating an older file replaces only recognized old defaults and keeps ev
   expect(notes).toMatch(/hardest tasks: retired role dropped/)
 })
 
-test('a canonical file with a custom choice is kept as it is, with no migration notes', () => {
-  const stored = { defaults: 3, budget: 'medium', roles: chosenRoles({ hillclimb: ['inherit-parent'] }) }
-  const loaded = migrateConfig(stored, ['anthropic/claude', 'google/gemini'])
-  expect(loaded.notes).toStrictEqual([])
-  expect(loaded.unresolved).toStrictEqual([])
-  expect(loaded.config).toStrictEqual(stored)
-})
-
-test("migration applies upstream's old Gemini, judge-pool and Grok default rules", () => {
-  const available = ['a/claude-opus-5-5', 'a/claude-fable-5-2', 'g/gemini-4-neon', 'x/grok-4']
-  const fillers = chosenRoles()
-  const gemini = migrateConfig(
-    {
-      defaults: 3,
-      budget: 'large',
-      roles: {
-        ...fillers,
-        'arena runners': ['a/claude-opus-5-5', 'g/gemini-4-pro'],
-        'interrogate reviewers': ['g/gemini-4-neon-high', 'g/gemini-4-neon'],
-        'swarm workers': ['g/gemini-4-pro']
-      }
-    },
-    available
-  )
-  expect(gemini.config.roles['arena runners']).toStrictEqual(['a/claude-opus-5-5', 'g/gemini-4-neon'])
-  expect(gemini.config.roles['interrogate reviewers']).toStrictEqual(['g/gemini-4-neon', 'g/gemini-4-neon'])
-  expect(gemini.config.roles['swarm workers']).toStrictEqual(['g/gemini-4-pro'])
-
-  const pool = migrateConfig(
-    {
-      defaults: 2,
-      budget: 'large',
-      roles: { ...fillers, 'arena cross-judge pool': ['g/gemini-4-neon', 'a/claude-fable-5-2', 'a/claude-opus-5-5'] }
-    },
-    available
-  )
-  expect(pool.config.roles['arena cross-judge pool']).toStrictEqual(['a/claude-opus-5-5', 'g/gemini-4-neon'])
-
-  const grok = migrateConfig(
-    {
-      budget: 'large',
-      roles: {
-        ...fillers,
-        'bug-fix': ['x/grok-4'],
-        'arena runners': ['a/claude-opus-5-5', 'x/grok-4'],
-        'interrogate reviewers': ['g/gemini-4-neon', 'x/grok-4', 'a/claude-fable-5-2']
-      }
-    },
-    available
-  )
-  expect(grok.config.roles['bug-fix']).toStrictEqual(['a/claude-opus-5-5'])
-  expect(grok.config.roles['arena runners']).toStrictEqual([
-    'a/claude-fable-5-2',
-    'a/claude-opus-5-5',
-    'g/gemini-4-neon'
-  ])
-  expect(grok.config.roles['interrogate reviewers']).toStrictEqual([
-    'g/gemini-4-neon',
-    'a/claude-opus-5-5',
-    'a/claude-fable-5-2'
-  ])
-  const kept = migrateConfig(
-    { defaults: 2, budget: 'large', roles: chosenRoles({ 'bug-fix': ['x/grok-4'] }) },
-    available
-  )
-  expect(kept.config.roles['bug-fix']).toStrictEqual(['x/grok-4'])
-})
+const canonicalChoices: Record<string, Record<string, unknown>> = {
+  'every role on inherit-parent': allInherit(),
+  'a named Gemini 4 Pro panel seat': chosenRoles({
+    'arena runners': ['google/gemini-4-pro', 'anthropic/claude-opus-5-5'],
+    'interrogate reviewers': ['google/gemini-4-pro']
+  })
+}
+for (const [choice, chosen] of Object.entries(canonicalChoices))
+  test(`a canonical file with ${choice} survives an interactive /setup-pstack unchanged`, async () => {
+    cleanConfigs()
+    await store(canonicalFile, { defaults: 3, budget: 'small', roles: chosen })
+    const h = host({ confirm: true })
+    withModels(h, ...upstreamModels, ['anthropic', 'claude'], ['google', 'gemini'], ['google', 'gemini-4-pro'])
+    h.ctx.ui.select = keepAll(2)
+    await h.cmd('setup-pstack')
+    expect(await savedConfig()).toStrictEqual({ defaults: configDefaults, budget: 'small', roles: chosen })
+    expect(h.notifications.join('\n')).not.toMatch(/Migrat|old default/)
+  })
 
 test('roles without a confirmed model must be selected, and explicit inherit-parent is accepted', async () => {
   cleanConfigs()

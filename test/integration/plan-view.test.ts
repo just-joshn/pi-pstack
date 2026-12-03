@@ -95,3 +95,53 @@ test('the todo widget truncates past eight steps and points to pstack_plan show'
   ])
   expect(planWidget(null)).toBeUndefined()
 })
+
+const HUGE_LENGTH = 500
+const CALL_HEADER_BOUND = 260
+const UPDATE_HEADER_BOUND = 180
+const WIDE_RENDER_WIDTH = 1000
+const ERROR_LIMIT = 300
+const WIDGET_ROW_BOUND = 240
+const ESC = '\u001b'
+const BEL = '\u0007'
+
+test('planCall, planResult, and planWidget strip ANSI/OSC sequences and bound untrusted lengths', () => {
+  const ansi = `${ESC}[31mred${ESC}[0m`
+  const osc = `${ESC}]8;;https://example.com${BEL}link${ESC}]8;;${BEL}`
+  const huge = 'x'.repeat(HUGE_LENGTH)
+
+  const callHeader = line({ action: `${ansi}\n${huge}`, route: `${osc}-${huge}`, goal: `${ansi} ${huge}` }) ?? ''
+  expect(callHeader).not.toContain(ESC)
+  expect(callHeader).not.toContain(BEL)
+  expect(callHeader).toContain('red')
+  expect(callHeader.length).toBeLessThan(CALL_HEADER_BOUND)
+
+  const updateHeader = line({ action: 'update', task: 1, status: `${ansi}done${huge}` }) ?? ''
+  expect(updateHeader).not.toContain(ESC)
+  expect(updateHeader).toContain('1 → reddone')
+  expect(updateHeader.length).toBeLessThan(UPDATE_HEADER_BOUND)
+
+  const errorLines = planResult(
+    { content: [{ type: 'text', text: `${ansi} ${osc} ${huge}` }], details: undefined },
+    true,
+    theme
+  ).render(WIDE_RENDER_WIDTH)
+  const errorText = errorLines.join('\n').trimEnd()
+  expect(errorText).not.toContain(ESC)
+  expect(errorText).not.toContain(BEL)
+  expect(errorText).toContain('red')
+  expect(errorText.length).toBeLessThanOrEqual('<error>'.length + ERROR_LIMIT)
+
+  const plan = { ...startPlan('figure-it-out', 'g', ['step']), route: `${ansi}-${osc}-${huge}` }
+  const widget = planWidget(plan, {
+    workers: [{ id: `${ansi}worker-${huge}`, state: `${osc}running-${huge}` }],
+    loop: false,
+    verification: `${ansi}verified-${huge}`
+  })
+  expect(widget).toBeDefined()
+  for (const row of widget ?? []) {
+    expect(row).not.toContain(ESC)
+    expect(row).not.toContain(BEL)
+    expect(row.length).toBeLessThan(WIDGET_ROW_BOUND)
+  }
+})

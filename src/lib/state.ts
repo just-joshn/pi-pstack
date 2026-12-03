@@ -122,8 +122,7 @@ type Checkpoint = {
 export function checkpoints({ mode, plan, wake }: Partial<State>): Checkpoint[] {
   const entries: Checkpoint[] = []
   if (mode !== undefined) entries.push({ type: 'custom', customType: modeEntry, data: { enabled: mode } })
-  if (plan === null) entries.push({ type: 'custom', customType: runEntry, data: null })
-  else if (plan) {
+  if (plan) {
     const { tasks, ...run } = plan
     const checkpoint = randomUUID()
     entries.push({ type: 'custom', customType: todosEntry, data: { runId: run.runId, tasks, checkpoint } })
@@ -132,7 +131,10 @@ export function checkpoints({ mode, plan, wake }: Partial<State>): Checkpoint[] 
       customType: runEntry,
       data: { ...run, checkpoint, ...(wake !== undefined && { wake }) }
     })
-  } else if (wake !== undefined) entries.push({ type: 'custom', customType: loopEntry, data: wake })
+  } else {
+    if (plan === null) entries.push({ type: 'custom', customType: runEntry, data: null })
+    if (wake !== undefined) entries.push({ type: 'custom', customType: loopEntry, data: wake })
+  }
   return entries
 }
 

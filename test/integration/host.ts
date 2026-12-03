@@ -92,6 +92,8 @@ export interface HostOptions {
   abort?: () => void
   extensionProviders?: string[]
   loadedExtensions?: string[]
+  /** Runs before each session entry is recorded; throw to simulate a failed session append. */
+  beforeAppend?: (customType: string, data: unknown) => void
 }
 
 const source = (path: string) => ({ path, source: 'local', scope: 'user', origin: 'top-level' }) as const
@@ -123,7 +125,7 @@ type Recorder = ReturnType<typeof recorder>
 
 function fakePi(
   record: Recorder,
-  { realGit = false, execute, loadedExtensions = [], thinking = 'off' }: HostOptions
+  { realGit = false, execute, loadedExtensions = [], thinking = 'off', beforeAppend }: HostOptions
 ): ExtensionAPI {
   const { commands, tools, events, entries, messages, executions } = record
   const sent = (content: unknown) => messages.push(typeof content === 'string' ? content : JSON.stringify(content))
@@ -156,6 +158,7 @@ function fakePi(
       }))
     ],
     appendEntry: (customType, data) => {
+      beforeAppend?.(customType, data)
       const id = randomUUID()
       const timestamp = new Date().toISOString()
       entries.push({ type: 'custom', id, parentId: null, timestamp, customType, data })

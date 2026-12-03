@@ -108,7 +108,7 @@ Foreground workers in `pstack_delegate` follow [Pi's subagent example](https://g
 
 Use Pi's expand binding, `Ctrl+O` by default, to read the Markdown report. Usage counts the current invocation. Context usage is the token count from the latest assistant turn that reported it. Child usage does not count toward the parent's footer totals. One `Ctrl+C` cancels active and queued foreground work without quitting Pi. `Escape` still cancels.
 
-Each worker saves a transcript, a bounded report, and private diagnostics. A failed single worker returns a tool error. Swarms return one result per task in task order.
+Local workers save a transcript, a bounded report, and private diagnostics. Remote workers return a bounded report and keep their transcript on the runner only if retention is enabled. A failed single worker returns a tool error. Swarms return one result per task in task order.
 
 Write workers can request named project MCP servers with `mcpServers`. Pi must trust the parent project, and you must approve the entries shown for this call. The worker's checkout stays untrusted. Read-only workers and Benny delegates cannot request these grants.
 

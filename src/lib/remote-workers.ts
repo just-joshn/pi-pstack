@@ -152,8 +152,8 @@ function parseTarget(name: string, value: unknown): RemoteTarget {
   const label = `targets.${name}`
   const target = record(value, label)
   exactKeys(target, ['transport', 'repo', 'environment', 'timeoutMs', 'passEnv'], label)
-  const repo = target.repo
-  if (typeof repo !== 'string' || normalizeRepo(repo) === undefined)
+  const repo = typeof target.repo === 'string' ? target.repo.trim() : undefined
+  if (repo === undefined || normalizeRepo(repo) === undefined)
     reject(`${label}.repo`, 'must be the repository URL the remote host fetches')
   return {
     name,

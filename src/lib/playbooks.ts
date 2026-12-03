@@ -11,6 +11,7 @@ export const playbookSteps = (route: string): readonly string[] | undefined =>
   hasPlaybook(route) ? catalog[route] : undefined
 
 export async function readPlaybook(route: string) {
+  if (!hasPlaybook(route)) throw new Error(`Unknown playbook: ${route}`)
   const path = `skills/poteto-mode/playbooks/${route}.md`
   return { location: potetoFileContext(join(packageRoot, path)), instructions: await packageFile(path) }
 }

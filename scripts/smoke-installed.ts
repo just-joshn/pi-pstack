@@ -38,12 +38,17 @@ for (const name of ['arena', 'swarm', 'interrogate', 'deslop', 'control-cli', 'c
 const sessionManager = SessionManager.inMemory(cwd)
 const { session } = await createAgentSession({ cwd, agentDir, settingsManager, sessionManager, resourceLoader: loader })
 try {
-  for (const enabled of [true, false]) {
-    await session.prompt(`/poteto-mode ${enabled ? '--on' : '--off'}`)
+  for (const [flag, enabled] of [
+    ['--on', true],
+    ['--off', false],
+    ['on', true],
+    ['off', false]
+  ] as const) {
+    await session.prompt(`/poteto-mode ${flag}`)
     const latest = sessionManager.getBranch().at(-1)
     const data: unknown = latest?.type === 'custom' && latest.customType === 'pstack.mode' ? latest.data : undefined
     if (typeof data !== 'object' || data === null || !('enabled' in data) || data.enabled !== enabled)
-      throw new Error('The packed command must save the requested mode on the active branch')
+      throw new Error(`The packed /poteto-mode ${flag} command did not save enabled=${enabled} on the active branch`)
   }
   const tools = session.getActiveToolNames()
   for (const tool of ['pstack_plan', 'pstack_delegate', 'pstack_watch_pr']) {
@@ -53,7 +58,7 @@ try {
 } finally {
   session.dispose()
 }
-process.stdout.write('Packed extension loaded through Pi and persisted both mode flags.\n')
+process.stdout.write('Packed extension loaded through Pi and persisted current and legacy mode toggles.\n')
 
 const scripts = resolve(packageDir, 'skills/statechart/scripts')
 const nativeWindows = process.platform === 'win32'

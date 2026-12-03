@@ -63,7 +63,7 @@ const taskLabel = (value: string, limit: number) => sanitizeTerminal(value, limi
 export function statusLine({ mode, plan, wake, hold }: State, workerCount = 0) {
   if (!mode && !plan && !wake?.running && !hold && workerCount === 0) return undefined
   const parts = plan
-    ? ['pstack', plan.route, `${closedTasks(plan)}/${plan.tasks.length} steps`]
+    ? ['pstack', taskLabel(plan.route, CALL_LABEL_LIMIT), `${closedTasks(plan)}/${plan.tasks.length} steps`]
     : ['pstack', mode ? 'on' : 'off']
   if (hold) parts.push('checkpoint incomplete')
   else if (plan?.phase === 'paused') parts.push('paused')
@@ -77,7 +77,8 @@ export function planWidget(plan: Plan | null, context: PlanWidgetContext = {}) {
   const workers = context.workers ?? []
   const workerSuffix = workers.length ? ` · ${workers.length} worker${workers.length === 1 ? '' : 's'}` : ''
   const phase = plan.phase === 'paused' ? ' · paused' : ''
-  const lines = [`pstack · ${plan.route} · ${closedTasks(plan)}/${plan.tasks.length} steps${phase}${workerSuffix}`, '']
+  const route = taskLabel(plan.route, CALL_LABEL_LIMIT)
+  const lines = [`pstack · ${route} · ${closedTasks(plan)}/${plan.tasks.length} steps${phase}${workerSuffix}`, '']
   for (const task of plan.tasks.slice(0, WIDGET_TASKS)) {
     const label = taskLabel(task.text, WIDGET_TASK_LENGTH)
     lines.push(`${marks[task.status][0]} ${task.id}. ${label}`)
@@ -85,15 +86,23 @@ export function planWidget(plan: Plan | null, context: PlanWidgetContext = {}) {
   if (plan.tasks.length > WIDGET_TASKS) lines.push(`${plan.tasks.length - WIDGET_TASKS} more steps in pstack_plan show`)
   if (workers.length) {
     lines.push('', 'Workers')
-    for (const worker of workers) lines.push(`  ${worker.id.padEnd(WORKER_ID_PAD)} ${worker.state}`)
+    for (const worker of workers) {
+      const id = taskLabel(worker.id, CALL_LABEL_LIMIT)
+      const state = taskLabel(worker.state, CALL_DETAIL_LIMIT)
+      lines.push(`  ${id.padEnd(WORKER_ID_PAD)} ${state}`)
+    }
   }
-  lines.push('', `Loop: ${context.loop ? 'active' : 'inactive'}`, `Verification: ${context.verification ?? 'pending'}`)
+  const verification = taskLabel(context.verification ?? 'pending', CALL_DETAIL_LIMIT)
+  lines.push('', `Loop: ${context.loop ? 'active' : 'inactive'}`, `Verification: ${verification}`)
   return lines
 }
 
 export function planChecklist(plan: unknown, theme: PlanTheme) {
   if (!isPlan(plan)) return new Text(theme.fg('muted', 'No plan'), 0, 0)
-  const title = theme.fg('toolTitle', `${plan.route} ${closedTasks(plan)}/${plan.tasks.length}`)
+  const title = theme.fg(
+    'toolTitle',
+    `${taskLabel(plan.route, CALL_LABEL_LIMIT)} ${closedTasks(plan)}/${plan.tasks.length}`
+  )
   const lines = plan.tasks.map((t) => {
     const [mark, color] = marks[t.status]
     return theme.fg(color, `${mark} ${t.id}. ${taskLabel(t.text, CHECKLIST_TASK_LENGTH)}`)
@@ -106,11 +115,19 @@ export function planCall(
   args: { action: string; route?: string; goal?: string; task?: number; status?: string },
   theme: PlanTheme
 ) {
-  const change =
+  const action = taskLabel(args.action, CALL_LABEL_LIMIT)
+  const status = args.status ? taskLabel(args.status, CALL_LABEL_LIMIT) || '?' : '?'
+  const rawChange =
     args.action === 'update'
-      ? `${args.task ?? '?'} → ${args.status ?? '?'}`
-      : [args.route, args.goal].filter(Boolean).join(': ')
-  const title = theme.fg('toolTitle', `pstack_plan ${args.action}`)
+      ? `${args.task ?? '?'} → ${status}`
+      : [
+          args.route ? taskLabel(args.route, CALL_LABEL_LIMIT) : undefined,
+          args.goal ? taskLabel(args.goal, CALL_DETAIL_LIMIT) : undefined
+        ]
+          .filter(Boolean)
+          .join(': ')
+  const change = taskLabel(rawChange, CALL_DETAIL_LIMIT)
+  const title = theme.fg('toolTitle', `pstack_plan ${action}`)
   return new Text(change ? `${title} ${theme.fg('dim', change)}` : title, 0, 0)
 }
 
@@ -120,7 +137,7 @@ export function planResult(
   theme: PlanTheme
 ) {
   if (!isError) return planChecklist(output.details, theme)
-  const message = output.content.map((block) => block.text ?? '').join('\n')
+  const message = sanitizeTerminal(output.content.map((block) => block.text ?? '').join('\n'), REASON_LIMIT)
   return new Text(theme.fg('error', message), 0, 0)
 }
 

@@ -54,6 +54,8 @@ function selectionList(role: Role, value: unknown, legacy: boolean, notes: strin
 interface Migration {
   legacy: boolean
   grokEra: boolean
+  /** Only an older version or the pre-canonical file can hold an old package default; canonical v3 is all user choice. */
+  oldDefaults: boolean
   available: readonly string[]
   fresh: ResolvedConfig
   notes: string[]
@@ -84,7 +86,9 @@ function migrateRole(m: Migration, role: Role, seats: string[]) {
     return takeDefault(m, role, 'it holds an old default model')
   const migrated = hasOldSlug ? replaceSeats(m, role, seats, isOldSlug, 'claude-opus-5-5') : seats
   const isOldGemini = (seat: string) => OLD_DEFAULT_GEMINI.test(modelId(seat))
-  return panel && migrated.some(isOldGemini) ? replaceSeats(m, role, migrated, isOldGemini, 'gemini-4-neon') : migrated
+  return m.oldDefaults && panel && migrated.some(isOldGemini)
+    ? replaceSeats(m, role, migrated, isOldGemini, 'gemini-4-neon')
+    : migrated
 }
 function migrateBudget(budget: unknown, legacy: boolean, notes: string[]) {
   if (isBudget(budget)) return budget
@@ -102,7 +106,11 @@ function readStoredRoles(input: Record<string, unknown>, legacy: boolean, notes:
   return stored
 }
 
-export function migrateConfig(input: unknown, available: readonly string[] = []): LoadedConfig {
+export function migrateConfig(
+  input: unknown,
+  available: readonly string[],
+  file: 'canonical' | 'legacy'
+): LoadedConfig {
   if (!isRecord(input) || !isRecord(input['roles'])) throw Error('Invalid model configuration')
   const version = input['defaults']
   if (
@@ -116,6 +124,7 @@ export function migrateConfig(input: unknown, available: readonly string[] = [])
   const m: Migration = {
     legacy,
     grokEra: version === undefined || version === FIRST_DEFAULTS_VERSION,
+    oldDefaults: legacy || file === 'legacy',
     available,
     fresh: resolveDefaults(available),
     notes: [],
@@ -123,10 +132,12 @@ export function migrateConfig(input: unknown, available: readonly string[] = [])
   }
   const budget = migrateBudget(input['budget'], legacy, m.notes)
   const stored = readStoredRoles(input['roles'], legacy, m.notes)
-  const oldPackageDefault = roles.every((role) => {
-    const seats = stored.get(role)
-    return role === judgeRole ? seats?.length === 0 : seats?.length === 1 && seats[0] === INHERIT_PARENT
-  })
+  const oldPackageDefault =
+    m.oldDefaults &&
+    roles.every((role) => {
+      const seats = stored.get(role)
+      return role === judgeRole ? seats?.length === 0 : seats?.length === 1 && seats[0] === INHERIT_PARENT
+    })
   const selections = Object.fromEntries(
     roles.map((role) => {
       const seats = stored.get(role)

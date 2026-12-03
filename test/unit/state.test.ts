@@ -121,3 +121,22 @@ test('bounded wakes and TSV escaping', () => {
   expect(() => wakeConfig(wakeSeconds, aboveMaximumWakeIterations, 'done')).toThrow()
   expect(tsvRow(['a\tb', 'c\nd', 'e\rf'])).toBe('a b\tc d\te f\n')
 })
+
+test('checkpoints emits loopEntry when plan is cleared alongside a wake and restore recovers it', () => {
+  const plan = startPlan('shipping', 'old')
+  const stoppedWake = {
+    ...wakeConfig(wakeSeconds, wakeIterations, 'green'),
+    running: false,
+    stopEvidence: 'Plan changed'
+  }
+  const cleared = checkpoints({ plan: null, wake: stoppedWake })
+  expect(cleared.map((entry) => entry.customType)).toStrictEqual(['pstack.run', 'pstack.loop'])
+  const restored = restore([...checkpoints({ plan }), ...cleared])
+  expect(restored.plan).toBeNull()
+  expect(restored.wake).toStrictEqual(stoppedWake)
+
+  const activeWake = wakeConfig(wakeSeconds, wakeIterations, 'still watching')
+  const withActiveWake = restore([...checkpoints({ plan }), ...checkpoints({ plan: null, wake: activeWake })])
+  expect(withActiveWake.plan).toBeNull()
+  expect(withActiveWake.wake).toStrictEqual(activeWake)
+})

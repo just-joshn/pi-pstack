@@ -83,6 +83,7 @@ Each worker's session directory keeps `remote-request.json` and `remote-receipt.
 - The receipt is self-reported by your runner. It shows which commit the runner says it checked out. It does not prove where the worker ran or that the host is isolated. A target declared `shared` or `container` is not machine isolation, and the result says so.
 - Remote Pi receives `read`, `grep`, `find`, and `ls`, with no Bash or MCP. The shell-enabled CI watcher role stays local. The host still needs an isolation boundary. Remote write-back is not implemented.
 - A remote worker cannot be resumed. Its Pi session stays on the host and is removed after the run unless `PSTACK_REMOTE_RETAIN=1`.
+- A remote worker has no local transcript. Pstack keeps only its final message, capped at 65,536 characters. A longer report points to the runner's retention setting instead of a local transcript.
 - Only `single` and `swarm` run remotely. Arena and interrogate need local worktrees.
 - The remote worker sees the brief only. Local skill and playbook files named by absolute path in the brief do not exist there.
 - The runner fetches full history of the pinned commit. Large repositories take time.
