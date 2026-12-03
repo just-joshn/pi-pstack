@@ -11,7 +11,7 @@ import { aliases } from '../lib/models.ts'
 import { piCommand } from '../lib/pi-command.ts'
 import { packageRoot } from '../lib/resources.ts'
 import { errorMessage, hasErrorCode, isRecord } from '../lib/validation.ts'
-import { deleteRef, fetchBranch, projectSkills } from './job-check.ts'
+import { deleteRef, fetchBranch, projectSkills, withCleanup } from './job-check.ts'
 import { type Job, isMcp, planRun, readEvent, readJob } from './job-input.ts'
 
 const privateDirectoryMode = 0o700
@@ -75,8 +75,22 @@ function runtimeFor(deps: JobRunDeps): Runtime {
   }
 }
 
-function acknowledge(runtime: Runtime, message: Record<string, unknown>): Promise<void> {
-  return runtime.announce ? runtime.announce({ type: 'admitted', ...message }) : Promise.resolve()
+const closedIpcErrorCodes = new Set(['ERR_IPC_CHANNEL_CLOSED', 'ERR_IPC_DISCONNECTED', 'EPIPE', 'ECONNRESET'])
+const isClosedIpcError = (error: unknown) =>
+  isRecord(error) && typeof error.code === 'string' && closedIpcErrorCodes.has(error.code)
+
+async function acknowledge(runtime: Runtime, message: Record<string, unknown>, runDir: string): Promise<void> {
+  if (!runtime.announce) return
+  try {
+    await runtime.announce({ type: 'admitted', ...message })
+  } catch (error) {
+    if (isClosedIpcError(error)) return
+    const detail = `Failed to announce admission for ${runDir}: ${errorMessage(error)}`
+    runtime.err(`${detail}\n`)
+    const failure = new Error(detail, { cause: error })
+    if (isRecord(error) && typeof error.code === 'string') Object.assign(failure, { code: error.code })
+    throw failure
+  }
 }
 
 async function syncDirectory(path: string) {
@@ -102,7 +116,7 @@ async function claimedRunIsIncomplete(runDir: string) {
 
 async function reportClaimedRun(runtime: Runtime, runDir: string): Promise<Outcome> {
   const incomplete = await claimedRunIsIncomplete(runDir)
-  await acknowledge(runtime, { incomplete, runDir })
+  await acknowledge(runtime, { incomplete, runDir }, runDir)
   runtime.err(`EEXIST: run already claimed${incomplete ? '; interrupted or unconfirmed' : ''}. Inspect ${runDir}\n`)
   return { status: 'existing', code: 1 }
 }
@@ -128,7 +142,7 @@ async function admit(runtime: Runtime, runDir: string, eventId: unknown, dir: st
   }
   await syncDirectory(runDir)
   await syncDirectory(dir)
-  await acknowledge(runtime, {})
+  await acknowledge(runtime, {}, runDir)
 }
 
 function sandboxEnv(env: NodeJS.ProcessEnv) {
@@ -195,16 +209,25 @@ async function openSession(request: JobRun, runtime: Runtime): Promise<Opened> {
 async function checkout(session: Session, branch: string) {
   const ref = `refs/pstack/runs/${session.key}`
   await fetchBranch(session.repository, branch, ref, session.signal)
-  try {
-    const addWorktree = ['-C', session.repository, 'worktree', 'add', '--quiet', '--detach', session.cwd, ref]
-    await git('git', addWorktree, {
-      timeout: gitCheckoutTimeoutMs,
-      signal: session.signal,
-      killSignal: 'SIGKILL'
-    })
-  } finally {
-    await Promise.allSettled([deleteRef(session.repository, ref)])
-  }
+  return withCleanup(
+    async () => {
+      const addWorktree = ['-C', session.repository, 'worktree', 'add', '--quiet', '--detach', session.cwd, ref]
+      await git('git', addWorktree, {
+        timeout: gitCheckoutTimeoutMs,
+        signal: session.signal,
+        killSignal: 'SIGKILL'
+      })
+    },
+    async () => {
+      try {
+        await deleteRef(session.repository, ref)
+        return []
+      } catch (reason) {
+        return [{ label: `ref deletion (${ref})`, reason }]
+      }
+    },
+    'runtime checkout cleanup failed'
+  )
 }
 
 /** Pi leaves skills marked disable-model-invocation out of the model's skill list. */
@@ -242,7 +265,10 @@ async function prepareBennyRun(session: Session) {
   try {
     await checkout(session, branch)
   } catch (error) {
-    if (session.signal.aborted) return stopped()
+    if (session.signal.aborted) {
+      if (error instanceof AggregateError) session.err(`${error.message}\n`)
+      return stopped()
+    }
     return notStarted(`Could not check out origin/${branch} in ${session.repository}: ${errorCode(error)}`)
   }
   const files = await sharedSkillFilesOrFailure(session)

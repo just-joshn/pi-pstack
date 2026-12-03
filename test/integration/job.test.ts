@@ -2,9 +2,9 @@ import { fixture as parseFixture } from './fixture.ts'
 import { fork, spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
 import { once } from 'node:events'
-import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -602,3 +602,177 @@ test('a job reached through a symlink to its file runs a report once', jobTimeou
   const again = await run(0, undefined, 'project', linked)
   expect(again.status, 'the second dispatch is the same run').not.toBe(0)
 })
+
+const ipcWrapperMode = 0o700
+
+async function runWithIpcHook(args: { hook: string; job: string; event: string; fake: string; exitCode?: number }) {
+  const driver = join(dirname(args.job), 'ipc-driver.mjs')
+  const script = `import { main } from ${JSON.stringify(new URL('../../src/jobs/run-job.mjs', import.meta.url).href)}
+${args.hook}
+process.exitCode = await main({ jobFile: ${JSON.stringify(args.job)}, eventFile: ${JSON.stringify(args.event)} })
+`
+  await writeFile(driver, script)
+  const child = spawn(process.execPath, [driver], {
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    env: {
+      ...process.env,
+      [piBinKey]: args.fake,
+      [eventSecretKey]: 'test-secret',
+      [exitCodeKey]: String(args.exitCode ?? 0)
+    }
+  })
+  let stdout = ''
+  let stderr = ''
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdout += chunk.toString('utf8')
+  })
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString('utf8')
+  })
+  const [code] = await once(child, 'close')
+  return { code, stdout, stderr }
+}
+
+async function withFakeGit<T>(dir: string, failSubcommands: string[], run: () => Promise<T>) {
+  const realGit = (await spawned('which', ['git'])).stdout.trim()
+  const binDir = join(dir, 'fake-git')
+  await mkdir(binDir, { recursive: true })
+  const checks = failSubcommands
+    .map(
+      (sub) =>
+        `if printf '%s\\n' "$*" | grep -q -- ${JSON.stringify(sub)}; then echo "simulated failure: ${sub}" >&2; exit 1; fi`
+    )
+    .join('\n')
+  await writeFile(join(binDir, 'git'), `#!/bin/sh\n${checks}\nexec ${JSON.stringify(realGit)} "$@"\n`, {
+    mode: ipcWrapperMode
+  })
+  await chmod(join(binDir, 'git'), ipcWrapperMode)
+  const previousPath = process.env.PATH
+  process.env.PATH = `${binDir}${delimiter}${previousPath ?? ''}`
+  try {
+    return await run()
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH
+    else process.env.PATH = previousPath
+  }
+}
+
+test(
+  'IPC disconnection after durable admission continues detached and keeps the actual result',
+  jobTimeout,
+  async () => {
+    const { job, event, fake, run, writeSigned, runs } = await fixture()
+    await writeSigned(report)
+    const result = await runWithIpcHook({
+      job,
+      event,
+      fake,
+      exitCode: piExitCode,
+      hook: `const realSend = process.send.bind(process)
+process.send = (msg, cb) => {
+  if (process.connected) process.disconnect()
+  return realSend(msg, cb)
+}`
+    })
+    expect(result.code, result.stderr).toBe(piExitCode)
+    const { runDir } = outcome(result.stdout)
+    const saved = receipt(await readFile(join(runDir, 'result.json'), 'utf8'))
+    expect(saved).toMatchObject({ status: 'exited', code: piExitCode, eventId: report.message_ts })
+
+    const replay = await run()
+    expect(replay.status).toBe(1)
+    expect(replay.stderr).toContain('EEXIST: run already claimed')
+    expect(replay.stderr).not.toMatch(/interrupted|unconfirmed/i)
+    expect(await readdir(runs)).toHaveLength(1)
+  }
+)
+
+test(
+  'closed-channel announce errors continue detached while unexpected announce errors propagate with evidence',
+  jobTimeout,
+  async () => {
+    const first = await fixture()
+    await first.writeSigned(report)
+    const errPipe: string[] = []
+    const closedCode = await runJob(
+      { jobFile: first.job, eventFile: first.event },
+      {
+        env: {
+          ...process.env,
+          [piBinKey]: first.fake,
+          [eventSecretKey]: 'test-secret',
+          [exitCodeKey]: String(piExitCode)
+        },
+        out: () => undefined,
+        err: (text) => errPipe.push(text),
+        announce: async () => {
+          throw Object.assign(new Error('broken pipe'), { code: 'EPIPE' })
+        }
+      }
+    )
+    expect(closedCode, errPipe.join('')).toBe(piExitCode)
+    expect(await first.run()).toMatchObject({ status: 1 })
+
+    const second = await fixture()
+    await second.writeSigned(report)
+    const errUnexpected: string[] = []
+    const failure = await runJob(
+      { jobFile: second.job, eventFile: second.event },
+      {
+        env: { ...process.env, [piBinKey]: second.fake, [eventSecretKey]: 'test-secret' },
+        out: () => undefined,
+        err: (text) => errUnexpected.push(text),
+        announce: async () => {
+          throw Object.assign(new Error('ipc channel corrupted'), { code: 'ERR_IPC_SERIALIZATION' })
+        }
+      }
+    ).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'ERR_IPC_SERIALIZATION' })
+    expect(errUnexpected.join('')).toContain('Failed to announce admission for ')
+  }
+)
+
+if (process.platform !== 'win32')
+  test(
+    'runtime checkout ref cleanup failures are reported while preserving primary checkout errors',
+    jobTimeout,
+    async () => {
+      const first = await fixture()
+      await first.writeSigned(report)
+      const errOnlyRef: string[] = []
+      const outOnlyRef: string[] = []
+      const codeOnlyRef = await withFakeGit(dirname(first.job), ['update-ref -d'], () =>
+        runJob(
+          { jobFile: first.job, eventFile: first.event },
+          {
+            env: { ...process.env, [piBinKey]: first.fake, [eventSecretKey]: 'test-secret' },
+            out: (text) => outOnlyRef.push(text),
+            err: (text) => errOnlyRef.push(text)
+          }
+        )
+      )
+      expect(codeOnlyRef).toBe(1)
+      expect(errOnlyRef.join('')).toMatch(/runtime checkout cleanup failed.*ref deletion/)
+      expect(receipt(await readFile(join(outcome(outOnlyRef.join('')).runDir, 'result.json'), 'utf8')).status).toBe(
+        'not-started'
+      )
+
+      const second = await fixture()
+      await second.writeSigned(report)
+      const errBoth: string[] = []
+      const codeBoth = await withFakeGit(dirname(second.job), ['worktree add', 'update-ref -d'], () =>
+        runJob(
+          { jobFile: second.job, eventFile: second.event },
+          {
+            env: { ...process.env, [piBinKey]: second.fake, [eventSecretKey]: 'test-secret' },
+            out: () => undefined,
+            err: (text) => errBoth.push(text)
+          }
+        )
+      )
+      expect(codeBoth).toBe(1)
+      expect(errBoth.join('')).toMatch(
+        /simulated failure: worktree add.*runtime checkout cleanup failed.*ref deletion/s
+      )
+    }
+  )

@@ -26,13 +26,11 @@ export async function main(request) {
   const onMessage = (message) => {
     if (isRecord(message) && message.type === 'stop') stop()
   }
+  const send = process.send?.bind(process)
   /** @type {Announce | undefined} */
   const announce =
-    process.send && process.connected
-      ? (message) =>
-          new Promise((done, reject) => {
-            process.send?.(message, (error) => (error ? reject(error) : done()))
-          })
+    send && process.connected
+      ? (message) => new Promise((done, reject) => send(message, (error) => (error ? reject(error) : done())))
       : undefined
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)

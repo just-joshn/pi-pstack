@@ -1,12 +1,14 @@
-import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { access, chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { delimiter, join, relative, sep } from 'node:path'
 
-import { beforeAll, expect, test } from 'vitest'
+import { beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 
 import { checkJob, projectSkills, sharedSkills } from '../../src/jobs/job-check.ts'
 import { packageRoot, srcDir } from '../../src/lib/resources.ts'
 import { sandbox } from './host.ts'
 import { spawned } from './support.ts'
+
+vi.mock('node:fs/promises', { spy: true })
 
 const fakePi = `const lines = require("node:readline").createInterface({ input: process.stdin });
 lines.on("line", (line) => {
@@ -126,7 +128,7 @@ test('a Pi that emits invalid JSON, fails get_commands, exits non-zero, or excee
 
   const hugeLine = join(dir, 'huge-line-pi.cjs')
   await writeFile(hugeLine, 'process.stdout.write("x".repeat(2_200_000) + "\\n");\n')
-  await expect(projectSkills(clone, hugeLine)).rejects.toThrow(/exceeded .* characters/)
+  await expect(projectSkills(clone, hugeLine)).rejects.toThrow(/exceeded .* bytes/)
 })
 
 test('a Pi that cannot start is an error, not an empty skill list', async () => {
@@ -207,3 +209,188 @@ test('a required file committed as a symlink counts as missing', async () => {
   await git(origin, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'link')
   expect((await checkJob(job, fake)).uncommitted).toStrictEqual([operational])
 })
+
+const pipeHoldMs = 10_000
+const fixtureReadyTimeoutMs = 2000
+const multiByteCount = 1_100_000
+const executableMode = 0o700
+
+function killOnFinish(pidFile: string) {
+  onTestFinished(async () => {
+    const pid = Number((await readFile(pidFile, 'utf8').catch(() => '')).trim())
+    if (!Number.isInteger(pid) || pid <= 1) return
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // Already exited.
+    }
+  })
+}
+
+function pipeHolderScript(pidFile: string, body: string) {
+  return `const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${pipeHoldMs})"], { detached: true, stdio: "inherit" });
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid));
+holder.unref();
+${body}`
+}
+
+async function withFakeGit<T>(failPattern: string, run: () => Promise<T>) {
+  const realGit = (await spawned('which', ['git'])).stdout.trim()
+  const binDir = await mkdtemp(join(sandbox, 'fake-git-'))
+  onTestFinished(() => rm(binDir, { recursive: true, force: true }))
+  const wrapper = join(binDir, 'git')
+  const script = `#!/bin/sh
+if printf '%s\\n' "$*" | grep -q -- ${JSON.stringify(failPattern)}; then
+  echo "simulated git failure: ${failPattern}" >&2
+  exit 1
+fi
+exec ${JSON.stringify(realGit)} "$@"
+`
+  await writeFile(wrapper, script)
+  await chmod(wrapper, executableMode)
+  const previousPath = process.env.PATH
+  process.env.PATH = `${binDir}${delimiter}${previousPath ?? ''}`
+  try {
+    return await run()
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH
+    else process.env.PATH = previousPath
+  }
+}
+
+async function secondaryWorktrees(repo: string) {
+  const listed = (await git(repo, 'worktree', 'list', '--porcelain')).stdout
+  return listed
+    .split('\n')
+    .filter((line) => line.startsWith('worktree '))
+    .map((line) => line.slice('worktree '.length))
+    .slice(1)
+}
+
+async function removeWorktreesAndParents(repo: string, paths: string[]) {
+  for (const checkout of paths) {
+    await git(repo, 'worktree', 'remove', '--force', checkout).catch(() => undefined)
+    await rm(join(checkout, '..'), { recursive: true, force: true })
+  }
+}
+
+test('projectSkills returns promptly when a fake Pi leaves an inherited pipe open after answering', async () => {
+  const { clone, fake } = await target(['.pi/settings.json'])
+  const dir = join(fake, '..')
+  const pidFile = join(dir, 'child.pid')
+  killOnFinish(pidFile)
+  const leaker = join(dir, 'leaker-pi.cjs')
+  const commands = sharedSkills.map((s) => ({ name: `skill:${s}`, sourceInfo: { scope: 'project', path: `/p/${s}` } }))
+  const answer = JSON.stringify({ type: 'response', id: 'check', success: true, data: { commands } })
+  await writeFile(leaker, pipeHolderScript(pidFile, `console.log(${JSON.stringify(answer)});\n`))
+
+  const found = await projectSkills(clone, leaker, process.env, pipeHoldMs)
+  expect(found.unresolved).toStrictEqual([])
+  expect(found.files.get('why')).toBe('/p/why')
+})
+
+test('projectSkills aborts and times out promptly when an inherited pipe stays open', async () => {
+  const { clone, fake } = await target([])
+  const dir = join(fake, '..')
+  const pidFile = join(dir, 'child.pid')
+  killOnFinish(pidFile)
+  const silentLeaker = join(dir, 'silent-leaker-pi.cjs')
+  await writeFile(silentLeaker, pipeHolderScript(pidFile, 'process.exit(0);\n'))
+
+  await expect(projectSkills(clone, silentLeaker, process.env, answerTimeoutMs)).rejects.toThrow(
+    /did not answer within 300 ms/
+  )
+
+  const controller = new AbortController()
+  const ready = join(dir, 'ready')
+  const abortPidFile = join(dir, 'abort-child.pid')
+  killOnFinish(abortPidFile)
+  const abortLeaker = join(dir, 'abort-leaker-pi.cjs')
+  await writeFile(
+    abortLeaker,
+    pipeHolderScript(
+      abortPidFile,
+      `fs.writeFileSync(${JSON.stringify(ready)}, "ok"); setTimeout(() => {}, ${pipeHoldMs});\n`
+    )
+  )
+  const pending = expect(projectSkills(clone, abortLeaker, process.env, pipeHoldMs, controller.signal)).rejects.toThrow(
+    /cancelled probe/
+  )
+  try {
+    await expect.poll(() => readdir(dir), { timeout: fixtureReadyTimeoutMs }).toContain('ready')
+  } finally {
+    controller.abort(new Error('cancelled probe'))
+    await pending
+  }
+})
+
+test('projectSkills decodes split multi-byte UTF-8 responses and bounds bytes', async () => {
+  const { clone, fake } = await target(['.pi/settings.json'])
+  const dir = join(fake, '..')
+  const splitUtf8 = join(dir, 'utf8-pi.cjs')
+  const commands = sharedSkills.map((s) => ({
+    name: `skill:${s}`,
+    sourceInfo: { scope: 'project', path: `/pstack/café-${s}/SKILL.md` }
+  }))
+  const line = `${JSON.stringify({ type: 'response', id: 'check', success: true, data: { commands } })}\n`
+  const splitAt = line.indexOf('café') + Buffer.from('caf').length + 1
+  await writeFile(
+    splitUtf8,
+    `const buf = Buffer.from(${JSON.stringify(line)});
+process.stdout.write(buf.subarray(0, ${splitAt}));
+setTimeout(() => process.stdout.write(buf.subarray(${splitAt})), 10);
+`
+  )
+  const decoded = await projectSkills(clone, splitUtf8)
+  expect(decoded.files.get('why')).toBe('/pstack/café-why/SKILL.md')
+
+  const multiByteOverflow = join(dir, 'multibyte-overflow-pi.cjs')
+  await writeFile(multiByteOverflow, `process.stdout.write("é".repeat(${multiByteCount}) + "\\n");\n`)
+  await expect(projectSkills(clone, multiByteOverflow)).rejects.toThrow(/exceeded .* bytes/)
+})
+
+if (process.platform !== 'win32')
+  test('checkJob reports cleanup failures, preserves primary errors, and keeps rejected worktree checkouts', async () => {
+    const { clone, fake, job } = await target(complete)
+    await withFakeGit('worktree remove', async () => {
+      await expect(checkJob(job, fake)).rejects.toThrow(/Benny check cleanup failed.*worktree removal/)
+    })
+    const kept = await secondaryWorktrees(clone)
+    expect(kept).toHaveLength(1)
+    await access(kept[0] ?? '')
+    await removeWorktreesAndParents(clone, kept)
+    expect((await git(clone, 'for-each-ref', 'refs/pstack')).stdout).toBe('')
+
+    const badJson = join(fake, '..', 'bad-json-pi.cjs')
+    await writeFile(badJson, 'console.log("not json");\n')
+    await withFakeGit('worktree remove', async () => {
+      const failure = await checkJob(job, badJson).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(AggregateError)
+      expect(failure).toMatchObject({ message: expect.stringMatching(/Invalid JSON.*worktree removal/) })
+    })
+    expect((await git(clone, 'for-each-ref', 'refs/pstack')).stdout).toBe('')
+    const keptOnFailure = await secondaryWorktrees(clone)
+    expect(keptOnFailure).toHaveLength(1)
+    await access(keptOnFailure[0] ?? '')
+    await removeWorktreesAndParents(clone, keptOnFailure)
+  })
+
+if (process.platform !== 'win32')
+  test('checkJob reports ref and temp cleanup failures and preserves worktree add failure', async () => {
+    const { clone, fake, job } = await target(complete)
+    await withFakeGit('worktree add', async () => {
+      await expect(checkJob(job, fake)).rejects.toThrow(/simulated git failure: worktree add/)
+    })
+    await withFakeGit('update-ref -d', async () => {
+      await expect(checkJob(job, fake)).rejects.toThrow(/Benny check cleanup failed.*ref deletion/)
+    })
+    const refs = (await git(clone, 'for-each-ref', '--format=%(refname)', 'refs/pstack')).stdout.trim().split('\n')
+    for (const ref of refs) if (ref) await git(clone, 'update-ref', '-d', ref)
+
+    vi.mocked(rm).mockRejectedValueOnce(new Error('temp rm denied'))
+    await expect(checkJob(job, fake)).rejects.toThrow(
+      /Benny check cleanup failed.*temp directory removal: temp rm denied/
+    )
+  })
