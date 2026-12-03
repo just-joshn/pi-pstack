@@ -87,8 +87,11 @@ if (posix) {
     const dir = await scratch()
     vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     world.failReceipts = true
-    expect(await main(guardArgs(dir, 'run-a', '1'), supervisor().channel)).toBe(0)
-    world.failReceipts = false
+    try {
+      await expect(main(guardArgs(dir, 'run-a', '1'), supervisor().channel)).rejects.toMatchObject({ code: 'EROFS' })
+    } finally {
+      world.failReceipts = false
+    }
     await expect(access(receiptPath(dir, id, 'run-a'))).rejects.toMatchObject({ code: 'ENOENT' })
 
     const parked = Promise.withResolvers<void>()

@@ -1,6 +1,6 @@
 import { initTheme } from '@earendil-works/pi-coding-agent'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { initialState } from '../../src/lib/state.ts'
 import { emptyUsage, type WorkerUsage } from '../../src/lib/usage.ts'
@@ -264,4 +264,14 @@ test('renderWorkerCall formats mode, qualifiers, task count, and strips terminal
 test('statusLine keeps active workers visible even when no plan is active', () => {
   expect(statusLine(initialState(), 0)).toBeUndefined()
   expect(statusLine(initialState(), 2)).toBe('pstack · off · 2 workers')
+})
+
+test('WorkerLog reports sanitized callback errors to stderr without throwing', () => {
+  const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const log = new WorkerLog(() => {
+    throw new Error('ui crashed \u001b[2Jbad')
+  })
+  expect(() => log.plan([{ id: 'worker-1', model: 'anthropic/one' }])).not.toThrow()
+  expect(stderr).toHaveBeenCalledWith('worker progress update failed: ui crashed bad\n')
+  stderr.mockRestore()
 })

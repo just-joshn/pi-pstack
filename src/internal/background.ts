@@ -169,6 +169,7 @@ async function startBackground<T>(
     ids: jobs.map((job) => job.id),
     done,
     aborted: (id: string) => queue.find((worker) => worker.id === id)?.controller.signal.aborted === true,
+    sessionClosed: () => registry.admission === 'closed',
     canNotify: () => registry.admission === 'open' && queue.some((worker) => !worker.controller.signal.aborted)
   }
 }

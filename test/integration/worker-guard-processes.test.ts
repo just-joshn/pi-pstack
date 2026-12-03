@@ -229,7 +229,7 @@ if (posix) {
     expect(await readdir(dir)).toStrictEqual([])
   })
 
-  test('a receipt that cannot be written is reported on stderr and does not strand the supervisor', async () => {
+  test('a receipt that cannot be written is reported on stderr and fails without falsely settling', async () => {
     const dir = await scratch()
     const { channel, sent, disappear } = supervisor()
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
@@ -239,12 +239,12 @@ if (posix) {
     await chmod(dir, readOnlyDir)
     try {
       disappear()
-      await finished
+      await expect(finished).rejects.toMatchObject({ code: 'EACCES' })
     } finally {
       await chmod(dir, privateDir)
     }
     expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/could not publish its receipt/))
-    expect(sent.at(-1)).toMatchObject({ type: 'settled', outcome: 'supervisor-lost' })
+    expect(sent.map((message) => message.type)).not.toContain('settled')
     await expect(access(receiptPath(dir, id, run))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 

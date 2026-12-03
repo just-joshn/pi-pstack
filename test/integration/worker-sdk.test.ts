@@ -1,12 +1,16 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { AssistantMessage } from '@earendil-works/pi-ai'
-import type {
-  AgentSessionEvent,
-  AgentSessionEventListener,
-  CreateAgentSessionOptions
+import {
+  type AgentSessionEvent,
+  type AgentSessionEventListener,
+  type CreateAgentSessionOptions,
+  createAgentSession,
+  DefaultResourceLoader,
+  type ExtensionError,
+  type ExtensionFactory
 } from '@earendil-works/pi-coding-agent'
 import { afterAll, expect, test, vi } from 'vitest'
 
@@ -14,6 +18,8 @@ import { REPORT_LIMIT } from '../../src/internal/worker-events.ts'
 import { acquireClaim, publishReceipt } from '../../src/internal/worker-lease.mjs'
 import { inspectWriter } from '../../src/internal/worker-recovery.ts'
 import { runSdkWorker, type SdkSession } from '../../src/internal/worker-sdk.ts'
+import { findWorker, writeStatus } from '../../src/internal/worker-store.ts'
+import { busyPaths } from '../../src/internal/worktrees.ts'
 import { host, model, noRepository } from './host.ts'
 
 const scratch = await mkdtemp(join(tmpdir(), 'pstack-sdk-worker-'))
@@ -30,6 +36,7 @@ interface FakeSessionControls {
   model?: CreateAgentSessionOptions['model']
   thinkingLevel?: CreateAgentSessionOptions['thinkingLevel']
   onPrompt?: (emit: (event: AgentSessionEvent) => void) => Promise<void> | void
+  onShutdown?: (reportError: (error: ExtensionError) => void) => Promise<void> | void
 }
 
 function assistantMessage(text: string, input = 0, output = 0): AssistantMessage {
@@ -59,16 +66,19 @@ function fakeCreateSession(controls: FakeSessionControls = {}) {
     disposed: boolean
     aborted: boolean
     subscribedBeforePrompt: boolean
+    lifecycle: string[]
   } = {
     options: undefined,
     bound: false,
     disposed: false,
     aborted: false,
-    subscribedBeforePrompt: false
+    subscribedBeforePrompt: false,
+    lifecycle: []
   }
   const createSession = async (options?: CreateAgentSessionOptions): Promise<{ session: SdkSession }> => {
     captured.options = options
     let listeners: AgentSessionEventListener[] = []
+    const errorListeners = new Set<(error: ExtensionError) => void>()
     const emit = (event: AgentSessionEvent) => {
       for (const listener of listeners) listener(event)
     }
@@ -93,6 +103,19 @@ function fakeCreateSession(controls: FakeSessionControls = {}) {
       },
       dispose: () => {
         captured.disposed = true
+        captured.lifecycle.push('dispose')
+      },
+      extensionRunner: {
+        emit: async (event) => {
+          captured.lifecycle.push(`${event.type}:${event.reason}`)
+          await controls.onShutdown?.((error) => {
+            for (const listener of errorListeners) listener(error)
+          })
+        },
+        onError: (listener) => {
+          errorListeners.add(listener)
+          return () => errorListeners.delete(listener)
+        }
       }
     }
     return { session }
@@ -131,7 +154,8 @@ test('SDK write worker binds MCP, codemode, and tool_search extensions, streams 
   expect(activities).toStrictEqual([{ tool: 'read', preview: '' }])
   expect(captured.bound).toBe(true)
   expect(captured.subscribedBeforePrompt).toBe(true)
-  expect(captured.disposed).toBe(true)
+  expect(captured.lifecycle).toStrictEqual(['session_shutdown:quit', 'dispose'])
+  expect(captured.options?.settingsManager?.isProjectTrusted()).toBe(false)
   const loaded = captured.options?.resourceLoader?.getExtensions().extensions ?? []
   expect(loaded.length).toBeGreaterThanOrEqual(EXPECTED_MCP_EXTENSIONS)
 })
@@ -483,6 +507,7 @@ test.each([
       vi.useRealTimers()
     }
     await vi.waitFor(() => expect(blocked.captured.disposed).toBe(true))
+    expect(blocked.captured.lifecycle).toStrictEqual(['session_shutdown:quit', 'dispose'])
     expect(blocked.captured.bound).toBe(false)
     expect(blocked.captured.subscribedBeforePrompt).toBe(false)
     await vi.waitFor(async () => expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' }))
@@ -531,13 +556,16 @@ test('cancelling during extension binding stops promptly but retains the claim u
   }
   await vi.waitFor(async () => expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' }))
   expect(prompt).not.toHaveBeenCalled()
-  expect(fake.captured.disposed).toBe(true)
+  expect(fake.captured.lifecycle).toStrictEqual(['session_shutdown:quit', 'dispose'])
 })
 
-test('a failed SDK disposal does not publish a writer release', async () => {
+test('failed SDK shutdown and disposal keep the writer claim and record every reason', async () => {
   const dir = join(scratch, 'sdk-disposal-failure')
   await mkdir(join(dir, writerId), { recursive: true })
-  const fake = fakeCreateSession()
+  const fake = fakeCreateSession({
+    onShutdown: (reportError) =>
+      reportError({ extensionPath: '<inline:mcp>', event: 'session_shutdown', error: 'server would not stop' })
+  })
   await expect(
     sdkRun(
       {
@@ -556,8 +584,13 @@ test('a failed SDK disposal does not publish a writer release', async () => {
       },
       join(dir, writerId)
     )
-  ).rejects.toThrow('fixture could not dispose')
-  expect(await writerState(dir)).toMatchObject({ settled: false, reason: 'guard-live' })
+  ).rejects.toThrow(AggregateError)
+  expect(fake.captured.lifecycle).toStrictEqual(['session_shutdown:quit'])
+  expect(await writerState(dir)).toMatchObject({
+    settled: false,
+    reason: 'unverified',
+    detail: expect.stringMatching(/server would not stop; fixture could not dispose/)
+  })
 })
 
 test('a startup that fails after a stop was requested is ignored and still releases the claim', async () => {
@@ -636,4 +669,120 @@ test('an SDK startup that throws releases the writer claim and reports the error
     )
   ).resolves.toMatchObject({ status: 'failed', reason: 'factory refused' })
   expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' })
+})
+
+test('a real SDK session runs untrusted and shuts its extensions down before the writer is released', async () => {
+  const dir = join(scratch, 'sdk-real-session')
+  const sessionDir = join(dir, writerId)
+  await mkdir(sessionDir, { recursive: true })
+  const seen: unknown[] = []
+  const inert: ExtensionFactory = (pi) => {
+    pi.on('session_start', (_event, ctx) => {
+      seen.push({ start: { trusted: ctx.isProjectTrusted() } })
+    })
+    pi.on('session_shutdown', async (event) => {
+      seen.push({ shutdown: event.reason, writer: await writerState(dir) })
+    })
+  }
+  const outcome = await sdkRun(
+    {
+      writer: { dir, id: writerId },
+      createSession: async (options) => {
+        const settingsManager = options?.settingsManager
+        const resourceLoader = new DefaultResourceLoader({
+          cwd: scratch,
+          agentDir: scratch,
+          ...(settingsManager && { settingsManager }),
+          noExtensions: true,
+          noSkills: true,
+          noPromptTemplates: true,
+          noThemes: true,
+          noContextFiles: true,
+          extensionFactories: [inert]
+        })
+        await resourceLoader.reload()
+        const { session } = await createAgentSession({ ...options, resourceLoader })
+        // The fixture model has no provider; replace the model turn and keep the real extension lifecycle.
+        session.prompt = async () => undefined
+        return { session }
+      }
+    },
+    sessionDir
+  )
+  expect(outcome).toMatchObject({ status: 'failed', reason: 'worker did not settle with a final assistant message' })
+  expect(seen).toStrictEqual([
+    { start: { trusted: false } },
+    { shutdown: 'quit', writer: expect.objectContaining({ settled: false, reason: 'guard-live' }) }
+  ])
+  expect(await writerState(dir)).toMatchObject({ settled: true, proof: 'receipt' })
+})
+
+test('a cancelled run whose late shutdown fails keeps its claim and names the failing extension', async () => {
+  const root = join(scratch, 'sdk-late-shutdown-failure')
+  const dir = join(root, 'batch')
+  const sessionDir = join(dir, writerId)
+  await mkdir(sessionDir, { recursive: true })
+  await writeFile(join(sessionDir, 'worker.json'), JSON.stringify({ runtime: 'sdk' }))
+  const blocked = await blockedStartup()
+  const failing = fakeCreateSession({
+    onShutdown: (reportError) =>
+      reportError({ extensionPath: '<inline:mcp>', event: 'session_shutdown', error: 'server would not stop' })
+  })
+  const controller = new AbortController()
+  const running = sdkRun(
+    {
+      writer: { dir, id: writerId },
+      signal: controller.signal,
+      createSession: async (options) => {
+        await blocked.createSession(options)
+        return failing.createSession(options)
+      }
+    },
+    join(dir, writerId)
+  )
+  await blocked.entered
+  controller.abort()
+  expect(await running).toMatchObject({ status: 'stopped', reason: 'cancelled' })
+  await writeStatus(dir, writerId, { state: 'stopped' })
+  blocked.answer()
+  await vi.waitFor(async () =>
+    expect(await findWorker(root, writerId, { state: () => undefined }, busyPaths())).toMatchObject({
+      state: 'stopped',
+      writer: {
+        settled: false,
+        reason: 'unverified',
+        detail: expect.stringContaining('Extension <inline:mcp> failed in session_shutdown: server would not stop')
+      }
+    })
+  )
+  expect(failing.captured.lifecycle).toStrictEqual(['session_shutdown:quit', 'dispose'])
+})
+
+test('a receipt that cannot be written keeps the claim and reports both failures', async () => {
+  const dir = join(scratch, 'sdk-receipt-failure')
+  const moved = `${dir}-moved`
+  await mkdir(join(dir, writerId), { recursive: true })
+  const fake = fakeCreateSession({
+    onPrompt: async (emit) => {
+      await rename(dir, moved)
+      emit({ type: 'message_end', message: assistantMessage('done') })
+      emit({ type: 'agent_settled', aborted: false })
+    }
+  })
+  try {
+    const failure = await sdkRun(
+      { writer: { dir, id: writerId }, createSession: fake.createSession },
+      join(dir, writerId)
+    ).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(failure).toBeInstanceOf(AggregateError)
+    expect(failure).toMatchObject({
+      errors: [expect.objectContaining({ code: 'ENOENT' }), expect.objectContaining({ code: 'ENOENT' })]
+    })
+  } finally {
+    await rename(moved, dir)
+  }
+  expect(await writerState(dir)).toMatchObject({ settled: false, reason: 'guard-live' })
 })

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { piCommand } from '../lib/pi-command.ts'
 import { isBennyRun } from '../lib/jobs.ts'
 import { emptyUsage } from '../lib/usage.ts'
-import { isRecord } from '../lib/validation.ts'
+import { errorMessage, isRecord } from '../lib/validation.ts'
 import { createLineFraming, type LineFraming, signalChildGroup } from './process-io.ts'
 import {
   DIAGNOSTIC_LIMIT,
@@ -15,7 +15,7 @@ import {
   type WorkerRunOutcome,
   type WorkerTermination
 } from './worker-events.ts'
-import { guardSupported, signalGroup } from './worker-lease.mjs'
+import { FIRST_SIGNALLABLE_GROUP, guardSupported, signalGroup } from './worker-lease.mjs'
 
 export type { WorkerActivity, WorkerRunOutcome }
 
@@ -32,6 +32,7 @@ interface WorkerProcessOptions {
   env?: NodeJS.ProcessEnv | undefined
   input?: string | undefined
   onRecord?: ((record: Record<string, unknown>) => string | undefined) | undefined
+  reportNotice?: string | undefined
 }
 
 const RECORD_LIMIT = 4_194_304
@@ -51,7 +52,9 @@ function guardEvent(value: unknown): GuardEvent | undefined {
   if (!isRecord(value)) return undefined
   switch (value.type) {
     case 'launched':
-      return typeof value.pgid === 'number' ? { type: 'launched', pgid: value.pgid } : undefined
+      return typeof value.pgid === 'number' && Number.isInteger(value.pgid) && value.pgid >= FIRST_SIGNALLABLE_GROUP
+        ? { type: 'launched', pgid: value.pgid }
+        : undefined
     case 'leader-exit':
     case 'launch-failed':
     case 'stuck':
@@ -168,7 +171,8 @@ class WorkerStream {
       expectedModel: options.expectedModel,
       expectedThinking: options.expectedThinking,
       onActivity: options.onActivity,
-      onRecord: options.onRecord
+      onRecord: options.onRecord,
+      reportNotice: options.reportNotice
     })
     const onSignalError = () => {
       this.termination ??= { status: 'failed', reason: 'could not signal worker' }
@@ -292,7 +296,6 @@ function launch(options: WorkerProcessOptions, guarded: boolean) {
       detached: process.platform !== 'win32'
     })
   const { dir, id } = options.lease
-  if (options.input !== undefined) throw new Error('guarded worker processes do not accept stdin input')
   return spawn(process.execPath, [guardScript, '--dir', dir, '--id', id, '--run', randomUUID(), '--', file, ...args], {
     ...common,
     detached: true,
@@ -301,19 +304,22 @@ function launch(options: WorkerProcessOptions, guarded: boolean) {
 }
 
 export function runWorkerProcess(options: WorkerProcessOptions): Promise<WorkerRunOutcome> {
+  const guarded = Boolean(options.lease && guardSupported())
+  if (guarded && options.lease && options.input !== undefined)
+    return Promise.reject(new Error('guarded worker processes do not accept stdin input'))
   if (options.signal?.aborted)
     return Promise.resolve({ status: 'stopped', reason: 'cancelled', report: '', diagnostics: '', usage: emptyUsage() })
   return new Promise((resolve) => {
-    const guarded = Boolean(options.lease && guardSupported())
     let child: ChildProcess
     try {
       child = launch(options, guarded)
-    } catch {
+    } catch (error) {
+      const detail = errorMessage(error)
       resolve({
         status: 'failed',
-        reason: 'could not start worker',
+        reason: `could not start worker: ${detail}`,
         report: '',
-        diagnostics: '',
+        diagnostics: detail.slice(-DIAGNOSTIC_LIMIT),
         usage: emptyUsage()
       })
       return

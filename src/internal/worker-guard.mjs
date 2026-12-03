@@ -140,11 +140,12 @@ class Guard {
   async receipt(outcome, exit) {
     const { dir, id, run } = this.options
     const at = new Date().toISOString()
-    await publishReceipt(dir, { v: 1, id, run, outcome, exit, by: 'guard', at }).catch(
-      (/** @type {unknown} */ error) => {
-        process.stderr.write(`worker guard could not publish its receipt: ${String(error)}\n`)
-      }
-    )
+    try {
+      await publishReceipt(dir, { v: 1, id, run, outcome, exit, by: 'guard', at })
+    } catch (error) {
+      process.stderr.write(`worker guard could not publish its receipt: ${String(error)}\n`)
+      throw error
+    }
   }
 
   /**
@@ -156,9 +157,12 @@ class Guard {
     clearTimeout(this.escalation)
     clearTimeout(this.deadline)
     const { channel } = this.options
-    await this.receipt(outcome, exit)
-    await channel.send({ type: 'settled', outcome, code: exit?.code ?? null, signal: exit?.signal ?? null })
-    channel.close()
+    try {
+      await this.receipt(outcome, exit)
+      await channel.send({ type: 'settled', outcome, code: exit?.code ?? null, signal: exit?.signal ?? null })
+    } finally {
+      channel.close()
+    }
     return 0
   }
 
@@ -228,6 +232,8 @@ class Guard {
       return await this.supervise()
     } catch (error) {
       this.kill()
+      clearTimeout(this.escalation)
+      clearTimeout(this.deadline)
       throw error
     }
   }

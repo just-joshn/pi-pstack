@@ -4,7 +4,7 @@ import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 
 import { AUTHORIZATION_ENTRY } from '../lib/audit.ts'
 import { activePlan, type Plan, type State } from '../lib/state.ts'
-import { errorMessage, isRecord } from '../lib/validation.ts'
+import { isRecord } from '../lib/validation.ts'
 
 const SQLITE_BUSY = 5
 
@@ -62,12 +62,11 @@ export function rootSupervisor() {
         owned = { runId: plan.runId, release }
         return wake
       } catch (error) {
-        if (pending === epoch && ctx.hasUI) {
-          const hint =
-            isRecord(error) && error.errcode === SQLITE_BUSY
-              ? 'Another host already owns this session.'
-              : `Could not lock the session file: ${errorMessage(error)}`
-          ctx.ui.notify(`Autopilot supervision did not acquire the session. ${hint}`, 'warning')
+        if (!isRecord(error) || error.errcode !== SQLITE_BUSY) throw error
+        if (pending === epoch) {
+          const message = 'Autopilot supervision did not acquire the session. Another host already owns this session.'
+          if (ctx.hasUI) ctx.ui.notify(message, 'warning')
+          else process.stderr.write(`${message}\n`)
         }
         return undefined
       }

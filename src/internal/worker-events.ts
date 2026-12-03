@@ -38,6 +38,7 @@ export interface CollectorOptions {
   expectedThinking?: string | undefined
   onActivity?: ((activity: WorkerActivity) => void) | undefined
   onRecord?: ((record: Record<string, unknown>) => string | undefined) | undefined
+  reportNotice?: string | undefined
 }
 
 export class WorkerEventCollector {
@@ -108,7 +109,8 @@ export class WorkerEventCollector {
       .filter((part) => part.type === 'text' && typeof part.text === 'string')
       .map((part) => String(part.text))
       .join('\n')
-    this.report = text.length > REPORT_LIMIT ? text.slice(0, REPORT_LIMIT - REPORT_NOTICE.length) + REPORT_NOTICE : text
+    const notice = this.options.reportNotice ?? REPORT_NOTICE
+    this.report = text.length > REPORT_LIMIT ? text.slice(0, REPORT_LIMIT - notice.length) + notice : text
     if (typeof message.errorMessage === 'string')
       this.diagnostics = `${this.diagnostics}\n${message.errorMessage}\n`.slice(-DIAGNOSTIC_LIMIT)
     return undefined

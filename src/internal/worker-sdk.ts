@@ -4,7 +4,9 @@ import type {
   AgentSession,
   AgentSessionEvent,
   CreateAgentSessionOptions,
-  ExtensionFactory
+  ExtensionError,
+  ExtensionFactory,
+  SessionShutdownEvent
 } from '@earendil-works/pi-coding-agent'
 import {
   createAgentSession,
@@ -17,18 +19,26 @@ import {
   SettingsManager
 } from '@earendil-works/pi-coding-agent'
 
+import { sanitizeTerminal } from '../lib/text.ts'
 import { emptyUsage } from '../lib/usage.ts'
 import { errorMessage, isRecord } from '../lib/validation.ts'
 import { WorkerEventCollector, type WorkerActivity, type WorkerRunOutcome } from './worker-events.ts'
 import { workerMcpEnabled, workerReadOnlyTools } from './worker-kickoff.ts'
-import { acquireClaim, publishReceipt, selfIdentity } from './worker-lease.mjs'
+import { acquireClaim, publishFault, publishReceipt, selfIdentity } from './worker-lease.mjs'
 
 export type SdkModel = NonNullable<CreateAgentSessionOptions['model']>
 export type SdkThinking = NonNullable<CreateAgentSessionOptions['thinkingLevel']>
+/** The part of Pi's `ExtensionRunner` the worker drives at shutdown. */
+interface SdkExtensionRunner {
+  emit(event: SessionShutdownEvent): Promise<unknown>
+  onError(listener: (error: ExtensionError) => void): () => void
+}
 export type SdkSession = Pick<
   AgentSession,
   'model' | 'thinkingLevel' | 'subscribe' | 'bindExtensions' | 'prompt' | 'abort' | 'dispose'
->
+> & { readonly extensionRunner: SdkExtensionRunner }
+
+const CLEANUP_NOTICE_LIMIT = 1000
 
 export interface SdkWorkerOptions {
   cwd: string
@@ -70,7 +80,8 @@ function verifyEffectiveSelection(
 async function openSdkSession(options: SdkWorkerOptions, signal: AbortSignal) {
   if (signal.aborted) return undefined
   const resolvedAgentDir = options.agentDir ?? getAgentDir()
-  const settingsManager = SettingsManager.inMemory({})
+  // In-memory settings default to a trusted project. A worker never trusts its checkout's project config.
+  const settingsManager = SettingsManager.inMemory({}, { projectTrusted: false })
   const extensionFactories = sdkExtensions(options.readOnly)
   const resourceLoader = new DefaultResourceLoader({
     cwd: options.cwd,
@@ -165,6 +176,32 @@ async function driveSession(
   }
 }
 
+/**
+ * `AgentSession.dispose()` does not emit `session_shutdown`. Emit it first, as Pi's session runtime does.
+ */
+async function closeSession(session: SdkSession, idle: Promise<void> | undefined) {
+  const errors: unknown[] = []
+  await idle?.catch((error: unknown) => errors.push(error))
+  const stopListening = session.extensionRunner.onError(({ extensionPath, event, error }) => {
+    errors.push(new Error(`Extension ${extensionPath} failed in ${event}: ${error}`))
+  })
+  try {
+    await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })
+  } catch (error) {
+    errors.push(error)
+  } finally {
+    stopListening()
+  }
+  try {
+    session.dispose()
+  } catch (error) {
+    errors.push(error)
+  }
+  if (errors.length === 1) throw errors[0]
+  if (errors.length > 1)
+    throw new AggregateError(errors, `SDK worker shutdown failed: ${errors.map(errorMessage).join('; ')}`)
+}
+
 async function useSdkSession(options: SdkWorkerOptions, collector: WorkerEventCollector, signal: AbortSignal) {
   let opened: Awaited<ReturnType<typeof openSdkSession>>
   try {
@@ -185,11 +222,7 @@ async function useSdkSession(options: SdkWorkerOptions, collector: WorkerEventCo
     return await driveSession(session, options, collector, signal, abort)
   } finally {
     signal.removeEventListener('abort', abort)
-    try {
-      await idle
-    } finally {
-      session.dispose()
-    }
+    await closeSession(session, idle)
   }
 }
 
@@ -225,29 +258,68 @@ async function executeSdkWorker(options: SdkWorkerOptions) {
   }
 }
 
-type Settle = (status: WorkerRunOutcome['status']) => Promise<void>
+interface Writer {
+  release: (status: WorkerRunOutcome['status']) => Promise<void>
+  /** Keeps the claim, since nothing proves the session is gone, and records why. Returns the error to throw. */
+  hold: (error: unknown) => Promise<unknown>
+}
 
-async function claimWriter({ dir, id }: { dir: string; id: string }): Promise<Settle> {
+async function claimWriter({ dir, id }: { dir: string; id: string }): Promise<Writer> {
   const run = randomUUID()
   await acquireClaim(dir, { id, run, kind: 'sdk', owner: await selfIdentity() })
-  return (status) =>
-    publishReceipt(dir, {
-      v: 1,
-      id,
-      run,
-      outcome: status === 'stopped' ? 'cancelled' : 'exited',
-      exit: null,
-      by: 'sdk',
-      at: new Date().toISOString()
-    })
+  const at = () => new Date().toISOString()
+  return {
+    release: (status) =>
+      publishReceipt(dir, {
+        v: 1,
+        id,
+        run,
+        outcome: status === 'stopped' ? 'cancelled' : 'exited',
+        exit: null,
+        by: 'sdk',
+        at: at()
+      }),
+    async hold(error) {
+      try {
+        await publishFault(dir, { v: 1, id, run, error: errorMessage(error), at: at() })
+        return error
+      } catch (faultError) {
+        return new AggregateError(
+          [error, faultError],
+          `SDK worker ${id} failed to release its writer: ${errorMessage(error)}. Could not save the error: ${errorMessage(faultError)}`
+        )
+      }
+    }
+  }
+}
+
+async function settleWriter(
+  writer: Writer | undefined,
+  late: Promise<void> | undefined,
+  status: WorkerRunOutcome['status']
+) {
+  try {
+    await late
+    await writer?.release(status)
+  } catch (error) {
+    throw writer ? await writer.hold(error) : error
+  }
 }
 
 export async function runSdkWorker(options: SdkWorkerOptions): Promise<WorkerRunOutcome> {
   if (options.signal?.aborted)
     return { status: 'stopped', reason: 'cancelled', report: '', diagnostics: '', usage: emptyUsage() }
-  const settle = options.writer && (await claimWriter(options.writer))
-  const { outcome, late } = await executeSdkWorker(options)
-  if (late !== undefined) void late.then(() => settle?.(outcome.status)).catch(() => undefined)
-  else await settle?.(outcome.status)
+  const writer = options.writer && (await claimWriter(options.writer))
+  const { outcome, late } = await executeSdkWorker(options).catch(async (error: unknown) => {
+    throw writer ? await writer.hold(error) : error
+  })
+  const settled = settleWriter(writer, late, outcome.status)
+  if (late !== undefined) {
+    void settled.catch((error: unknown) => {
+      process.stderr.write(
+        `Late SDK worker cleanup failed: ${sanitizeTerminal(errorMessage(error), CLEANUP_NOTICE_LIMIT)}\n`
+      )
+    })
+  } else await settled
   return outcome
 }

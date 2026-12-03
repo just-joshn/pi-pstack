@@ -291,7 +291,7 @@ test('a guard that cannot be started at all fails the worker', async () => {
   })
   expect(
     failed(await runWorkerProcess({ bin: 'pi', args: [], cwd: '/work', lease: { dir: '/b', id: 'w' } })).reason
-  ).toBe('could not start worker')
+  ).toBe('could not start worker: spawn failed synchronously')
 })
 
 test('a Benny worker’s guard inherits the filtered environment, so Pi never sees Slack credentials', () => {

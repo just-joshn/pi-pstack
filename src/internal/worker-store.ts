@@ -4,12 +4,22 @@ import { dirname, join } from 'node:path'
 import { type Thinking, thinkingLevels } from '../lib/delegate-parameters.ts'
 import { atomicWrite } from '../lib/fs.ts'
 import { isServerName } from '../lib/mcp-access.ts'
+import { pool } from '../lib/pool.ts'
 import { hasErrorCode, isRecord, parseJson } from '../lib/validation.ts'
 import { inspectWriter, proofText, recordSettlement, summarizeWriter, type WriterTarget } from './worker-recovery.ts'
 import type { BusyPaths } from './worktrees.ts'
 
 export const STATUS_SUFFIX = '.status.json'
 const RECOVERY_NOTICE_ROWS = 8
+const IO_CONCURRENCY = 8
+
+async function mapBounded<T, U>(items: readonly T[], fn: (item: T) => Promise<U>): Promise<U[]> {
+  const results = await pool(items, IO_CONCURRENCY, fn)
+  return results.map((entry) => {
+    if (entry.status === 'rejected') throw new Error(entry.reason)
+    return entry.value
+  })
+}
 
 export interface WorkerRecord {
   id: string
@@ -98,19 +108,15 @@ async function entries(dir: string) {
 }
 
 async function lastActivity(dir: string) {
-  const files = await entries(dir)
-  const times = await Promise.all(
-    files
-      .filter((f) => f.isFile())
-      .map(async (f) => {
-        try {
-          return (await stat(join(dir, f.name))).mtimeMs
-        } catch (error) {
-          if (!hasErrorCode(error, 'ENOENT')) throw error
-          return undefined
-        }
-      })
-  )
+  const files = (await entries(dir)).filter((f) => f.isFile())
+  const times = await mapBounded(files, async (f) => {
+    try {
+      return (await stat(join(dir, f.name))).mtimeMs
+    } catch (error) {
+      if (!hasErrorCode(error, 'ENOENT')) throw error
+      return undefined
+    }
+  })
   const latest = times.reduce<number>((max, time) => Math.max(max, time ?? -Infinity), -Infinity)
   return latest === -Infinity ? null : new Date(latest).toISOString()
 }
@@ -137,6 +143,11 @@ async function workerState(dir: string, id: string, background: WorkerStateLooku
 async function workerRow(dir: string, id: string, background: WorkerStateLookup, active: BusyPaths) {
   const { sessionDir, status, state, report, record } = await workerState(dir, id, background, active)
   const source = record ?? (await readJson(join(sessionDir, 'worker.json'))) ?? {}
+  const writer =
+    report ??
+    (source.runtime === 'sdk' && (state === 'stopped' || state === 'failed')
+      ? await inspectWriter(writerTarget(dir, id, sessionDir, status, source))
+      : undefined)
   return {
     id,
     state,
@@ -152,23 +163,21 @@ async function workerRow(dir: string, id: string, background: WorkerStateLookup,
     sessionDir,
     report: typeof status?.report === 'string' ? status.report : join(dir, `${id}.txt`),
     lastActivity: await lastActivity(sessionDir),
-    ...(report && { writer: summarizeWriter(report) })
+    ...(writer && (state === 'interrupted' || !writer.settled) && { writer: summarizeWriter(writer) })
   }
 }
 
 async function eachWorker<T>(root: string, visit: (dir: string, id: string) => Promise<T>) {
   const batches = (await entries(root)).filter((e) => e.isDirectory())
-  const found = await Promise.all(
-    batches.map(async (batch) => {
-      const dir = join(root, batch.name)
-      const listed = await entries(dir)
-      const ids = new Set([
-        ...listed.filter((e) => e.isDirectory() && e.name.startsWith('worker-')).map((e) => e.name),
-        ...listed.flatMap((e) => (e.name.endsWith(STATUS_SUFFIX) ? [e.name.slice(0, -STATUS_SUFFIX.length)] : []))
-      ])
-      return Promise.all([...ids].map((id) => visit(dir, id)))
-    })
-  )
+  const found = await mapBounded(batches, async (batch) => {
+    const dir = join(root, batch.name)
+    const listed = await entries(dir)
+    const ids = new Set([
+      ...listed.filter((e) => e.isDirectory() && e.name.startsWith('worker-')).map((e) => e.name),
+      ...listed.flatMap((e) => (e.name.endsWith(STATUS_SUFFIX) ? [e.name.slice(0, -STATUS_SUFFIX.length)] : []))
+    ])
+    return mapBounded([...ids], (id) => visit(dir, id))
+  })
   return found.flat()
 }
 

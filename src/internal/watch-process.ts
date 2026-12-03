@@ -38,11 +38,12 @@ export function filteredEnv(
   forced: readonly (readonly [string, string])[],
   source: NodeJS.ProcessEnv = process.env
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = Object.fromEntries(forced)
+  const env: NodeJS.ProcessEnv = {}
   for (const name of [...COMMON_ENV_ALLOWLIST, ...extraAllowlist]) {
     const value = source[name]
     if (value !== undefined) env[name] = value
   }
+  for (const [name, value] of forced) env[name] = value
   return env
 }
 

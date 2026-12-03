@@ -2,6 +2,7 @@ import type { AgentToolUpdateCallback } from '@earendil-works/pi-coding-agent'
 
 import { sanitizeTerminal } from '../lib/text.ts'
 import { emptyUsage, type WorkerUsage } from '../lib/usage.ts'
+import { errorMessage } from '../lib/validation.ts'
 import type { ForegroundSettlement } from './background.ts'
 import type { WorkerActivity } from './worker-process.ts'
 
@@ -100,8 +101,8 @@ export class WorkerLog {
     const workers = this.details().workers.map((worker) => (isTerminal(worker) ? { ...worker, summary: '' } : worker))
     try {
       this.#emit({ content: [{ type: 'text', text: progressText(workers) }], details: { workers } })
-    } catch {
-      return
+    } catch (error) {
+      process.stderr.write(`worker progress update failed: ${sanitizeTerminal(errorMessage(error), REASON_LIMIT)}\n`)
     }
   }
 }

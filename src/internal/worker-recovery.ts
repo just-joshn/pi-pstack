@@ -14,6 +14,7 @@ import {
   type Lease,
   leasePath,
   publishReceipt,
+  readFault,
   readReceipt,
   type Receipt
 } from './worker-lease.mjs'
@@ -133,8 +134,15 @@ async function withoutLease({ sessionDir, saved, remote }: WriterTarget): Promis
   return { settled: false, reason: 'unverified', detail }
 }
 
+const UNREADABLE_RECORD = {
+  settled: false,
+  reason: 'unverified',
+  detail: 'The process-guard record is unreadable.'
+} as const
+
 async function withLease(dir: string, lease: Lease): Promise<WriterReport> {
   const receipt = await readReceipt(dir, lease.id, lease.run)
+  if (receipt === 'invalid') return UNREADABLE_RECORD
   if (receipt) return { settled: true, proof: 'receipt', outcome: receipt.outcome }
   const guardAlive = (await guardStatus(lease.guard)) === 'alive'
   if (!lease.group)
@@ -148,8 +156,15 @@ async function withLease(dir: string, lease: Lease): Promise<WriterReport> {
     : { settled: false, reason: 'orphaned', detail: `Process group ${pgid} is still running and its guard is gone.` }
 }
 
-async function withClaim(claim: Claim): Promise<WriterReport> {
+async function withClaim(dir: string, claim: Claim): Promise<WriterReport> {
   const { owner } = claim
+  const fault = claim.kind === 'sdk' ? await readFault(dir, claim.id, claim.run) : undefined
+  if (fault)
+    return {
+      settled: false,
+      reason: 'unverified',
+      detail: `SDK run ${claim.run} could not confirm its shutdown at ${fault.at}: ${fault.error}`
+    }
   if (!owner)
     return {
       settled: false,
@@ -174,22 +189,18 @@ export async function inspectWriter(target: WriterTarget): Promise<WriterReport>
   if (!isToken(target.id))
     return { settled: false, reason: 'unverified', detail: 'The worker ID cannot name a process-guard record.' }
   const { dir, id } = target
-  const unreadable = {
-    settled: false,
-    reason: 'unverified',
-    detail: 'The process-guard record is unreadable.'
-  } as const
   const claim = await latestClaim(dir, id)
-  if (claim === 'invalid') return unreadable
+  if (claim === 'invalid') return UNREADABLE_RECORD
   if (claim) {
     const receipt = await readReceipt(dir, id, claim.run)
+    if (receipt === 'invalid') return UNREADABLE_RECORD
     if (receipt) return { settled: true, proof: 'receipt', outcome: receipt.outcome }
-    if (claim.kind === 'sdk') return withClaim(claim)
+    if (claim.kind === 'sdk') return withClaim(dir, claim)
   }
   const lease = await readLease(dir, id, claim?.gen ? claim.run : undefined)
-  if (lease === 'invalid') return unreadable
+  if (lease === 'invalid') return UNREADABLE_RECORD
   if (!claim) return lease ? withLease(dir, lease) : withoutLease(target)
-  return lease?.run === claim.run ? withLease(dir, lease) : withClaim(claim)
+  return lease?.run === claim.run ? withLease(dir, lease) : withClaim(dir, claim)
 }
 
 export function summarizeWriter(report: WriterReport): WriterSummary {

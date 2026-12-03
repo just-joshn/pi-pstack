@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
@@ -11,7 +11,8 @@ import { isBennyRun } from '../lib/jobs.ts'
 import type { McpGrant } from '../lib/mcp-access.ts'
 import { type Budget, effort, type Role } from '../lib/models.ts'
 import type { PoolResult } from '../lib/pool.ts'
-import { parseJson } from '../lib/validation.ts'
+import { sanitizeTerminal } from '../lib/text.ts'
+import { errorMessage, hasErrorCode, parseJson } from '../lib/validation.ts'
 import { availableWorkerModels, modelName, readConfig, workerExtensions } from '../models.ts'
 import { type RenderTheme, renderWorkerCall, renderWorkerResult, type WorkerDetails, WorkerLog } from '../ui.ts'
 import { arenaJudgment } from './arena.ts'
@@ -41,6 +42,7 @@ const REPORT_SUMMARY_LIMIT = 6_000
 const WORKER_TIMEOUT_MS = 1_800_000
 const DEFAULT_CONCURRENCY = 3
 const ID_SUFFIX_LENGTH = 8
+const SETTLEMENT_NOTICE_LIMIT = 1000
 
 interface WorkerRequest {
   task: string
@@ -258,6 +260,15 @@ function assertResumable(p: DelegateParams) {
     fail(`Resume continues the worker as it was; omit ${launchOptions.join(', ')}`)
 }
 
+async function canonicalPath(path: string) {
+  try {
+    return await realpath(path)
+  } catch (error) {
+    if (hasErrorCode(error, 'ENOENT')) return undefined
+    throw error
+  }
+}
+
 async function loadResumableWorker(
   ctx: ExtensionContext,
   workers: { active: BusyPaths; background: BackgroundWorkers },
@@ -265,21 +276,26 @@ async function loadResumableWorker(
   signal: AbortSignal | undefined
 ) {
   assertResumable(p)
-  const workersDir = join(artifacts(ctx), 'workers')
-  const sessionDir = resolve(p.resume)
-  if (!sessionDir.startsWith(workersDir + sep)) fail(`Resume a worker session under ${workersDir}`)
+  const rawWorkersDir = join(artifacts(ctx), 'workers')
+  const [workersDir, sessionDir] = await Promise.all([canonicalPath(rawWorkersDir), canonicalPath(resolve(p.resume))])
+  if (!workersDir || !sessionDir?.startsWith(workersDir + sep)) fail(`Resume a worker session under ${rawWorkersDir}`)
   const worker: unknown = parseJson(await readFile(join(sessionDir, 'worker.json'), 'utf8'), 'worker record')
-  if (!isWorkerRecord(worker) || worker.sessionDir !== sessionDir) fail('Invalid worker record')
+  const recordSessionDir = isWorkerRecord(worker) ? await canonicalPath(worker.sessionDir) : undefined
+  if (!isWorkerRecord(worker) || recordSessionDir !== sessionDir) fail('Invalid worker record')
   if (worker.remote) fail(`Worker ${worker.id} ran remotely and cannot be resumed; start a new remote worker`)
   const sessions = (await readdir(sessionDir, { recursive: true })).filter((f) => f.endsWith('.jsonl'))
   if (!sessions.length) fail(`Worker ${worker.id} has no session to resume; start a new worker`)
   if (worker.runtime === 'sdk' && sessions.length !== 1)
     fail(`SDK worker ${worker.id} has ${sessions.length} transcripts in ${sessionDir}; start a new worker`)
-  if (workers.background.state(worker.id) || workers.active.has(worker.sessionDir))
+  if (workers.background.state(worker.id) || workers.active.has(worker.sessionDir) || workers.active.has(sessionDir))
     fail(`Worker ${worker.id} is still running; resume it after it exits`)
-  await workers.background.writerSettled(worker.id, sessionDir, signal)
+  await workers.background.writerSettled(worker.id, worker.sessionDir, signal)
   const [only] = sessions
-  return { worker, sessionDir, resumeFile: sessions.length === 1 && only ? join(sessionDir, only) : undefined }
+  return {
+    worker,
+    sessionDir: worker.sessionDir,
+    resumeFile: sessions.length === 1 && only ? join(worker.sessionDir, only) : undefined
+  }
 }
 
 async function resumeWorker(
@@ -482,6 +498,20 @@ function settledWorkerEntries(
   })
 }
 
+// Nothing awaits a background batch, so a failed session append or wake must surface here instead of rejecting.
+function reportUnrecordedBatch(ctx: ExtensionContext, dir: string, error: unknown) {
+  let message = `Background worker batch ${dir} settled, but Pi could not record or announce it: ${errorMessage(error)}. Check pstack_workers list.`
+  try {
+    if (ctx.hasUI) {
+      ctx.ui.notify(sanitizeTerminal(message, SETTLEMENT_NOTICE_LIMIT), 'error')
+      return
+    }
+  } catch (notifyError) {
+    message += ` Could not notify the session: ${errorMessage(notifyError)}`
+  }
+  process.stderr.write(`${sanitizeTerminal(message, SETTLEMENT_NOTICE_LIMIT)}\n`)
+}
+
 async function delegateBackground(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
@@ -503,21 +533,24 @@ async function delegateBackground(
   const batch = await workers.background.start(dir, jobs, concurrency, () =>
     pi.appendEntry(workerBatchEntry, { dir, workers: handles.map((handle) => ({ ...handle, status: 'queued' })) })
   )
-  void batch.done.then((outcomes) => {
-    if (!activeWorkerBatches(ctx).has(dir)) return
-    const settled = settledWorkerEntries(handles, outcomes, batch.aborted)
-    pi.appendEntry(workerBatchEntry, { dir, workers: settled })
-    if ((ctx.mode !== 'tui' && ctx.mode !== 'rpc') || !batch.canNotify()) return
-    const rows = settled.map(({ id, status }) => `${id}: ${status}`)
-    pi.sendMessage(
-      {
-        customType: 'pstack.workers-settled',
-        content: `Background worker batch settled. Inspect pstack_workers and actual evidence before proceeding.\n${rows.join('\n')}`,
-        display: true
-      },
-      { triggerTurn: true, deliverAs: 'followUp' }
-    )
-  })
+  void batch.done
+    .then((outcomes) => {
+      // After shutdown the ctx is stale. Worker status files still record the outcome for pstack_workers.
+      if (batch.sessionClosed() || !activeWorkerBatches(ctx).has(dir)) return
+      const settled = settledWorkerEntries(handles, outcomes, batch.aborted)
+      pi.appendEntry(workerBatchEntry, { dir, workers: settled })
+      if ((ctx.mode !== 'tui' && ctx.mode !== 'rpc') || !batch.canNotify()) return
+      const rows = settled.map(({ id, status }) => `${id}: ${status}`)
+      pi.sendMessage(
+        {
+          customType: 'pstack.workers-settled',
+          content: `Background worker batch settled. Inspect pstack_workers and actual evidence before proceeding.\n${rows.join('\n')}`,
+          display: true
+        },
+        { triggerTurn: true, deliverAs: 'followUp' }
+      )
+    })
+    .catch((error: unknown) => reportUnrecordedBatch(ctx, dir, error))
   return { background: handles, dir, next: 'Check them with pstack_workers action list.' }
 }
 

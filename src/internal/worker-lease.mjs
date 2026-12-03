@@ -37,12 +37,14 @@ import { promisify } from 'node:util'
  *   by: 'guard' | 'recovery' | 'sdk',
  *   at: string
  * }} Receipt
+ * @typedef {{ v: 1, id: string, run: string, error: string, at: string }} Fault
  */
 
 const claimOutcomes = /** @type {const} */ (['exited', 'cancelled', 'supervisor-lost', 'launch-failed', 'recovered'])
 const MAX_GENERATION = 999_999_999
 const PRIVATE_FILE_MODE = 0o600
 const PS_TIMEOUT_MS = 2000
+const FAULT_TEXT_LIMIT = 4000
 /** Zero-based index of `starttime` after the command name in `/proc/<pid>/stat` (field 22, counted from field 3). */
 const PROC_START_INDEX = 19
 /** Process group IDs 0 and 1 mean "mine" and "everything" to kill(2); a persisted value must never reach them. */
@@ -69,6 +71,7 @@ export const isObject = (value) => typeof value === 'object' && value !== null &
  * @returns {unknown}
  */
 export function signalGroup(pgid, signal) {
+  if (!Number.isInteger(pgid) || pgid < FIRST_SIGNALLABLE_GROUP) throw RangeError('Invalid process group')
   try {
     process.kill(-pgid, signal)
     return undefined
@@ -163,14 +166,15 @@ export async function publishReceipt(dir, receipt) {
  * @param {string} dir
  * @param {string} id
  * @param {string} run
+ * @returns {Promise<Receipt | 'invalid' | undefined>}
  */
 export async function readReceipt(dir, id, run) {
   try {
     const value = JSON.parse(await readFile(receiptPath(dir, id, run), 'utf8'))
-    if (!isObject(value) || value.v !== 1 || value.id !== id || value.run !== run) return undefined
+    if (!isObject(value) || value.v !== 1 || value.id !== id || value.run !== run) return 'invalid'
     const outcome = claimOutcomes.find((known) => known === value.outcome)
     const { by, at, exit } = value
-    if (!outcome || (by !== 'guard' && by !== 'sdk' && by !== 'recovery') || typeof at !== 'string') return undefined
+    if (!outcome || (by !== 'guard' && by !== 'sdk' && by !== 'recovery') || typeof at !== 'string') return 'invalid'
     const parsedExit = isObject(exit)
       ? {
           code: typeof exit.code === 'number' ? exit.code : null,
@@ -179,9 +183,56 @@ export async function readReceipt(dir, id, run) {
       : null
     return { v: /** @type {const} */ (1), id, run, outcome, by, at, exit: parsedExit }
   } catch (error) {
-    if (hasCode(error, 'ENOENT') || error instanceof SyntaxError) return undefined
+    if (hasCode(error, 'ENOENT')) return undefined
+    if (error instanceof SyntaxError) return 'invalid'
     throw error
   }
+}
+
+/**
+ * Why a run could not release its claim. It never releases the claim: it explains to inspection why a live owner
+ * will not settle on its own.
+ * @param {string} dir
+ * @param {string} id
+ * @param {string} run
+ */
+export const faultPath = (dir, id, run) => join(dir, `${token(id)}.${token(run)}.fault.json`)
+
+/**
+ * @param {string} dir
+ * @param {Fault} fault
+ */
+export async function publishFault(dir, fault) {
+  const error = fault.error.slice(0, FAULT_TEXT_LIMIT)
+  await publishFileOnce(faultPath(dir, fault.id, fault.run), JSON.stringify({ ...fault, error }))
+}
+
+/**
+ * @param {string} dir
+ * @param {string} id
+ * @param {string} run
+ * @returns {Promise<Fault | undefined>}
+ */
+export async function readFault(dir, id, run) {
+  const file = faultPath(dir, id, run)
+  let text
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return undefined
+    throw error
+  }
+  const value = JSON.parse(text)
+  if (
+    !isObject(value) ||
+    value.v !== 1 ||
+    value.id !== id ||
+    value.run !== run ||
+    typeof value.error !== 'string' ||
+    typeof value.at !== 'string'
+  )
+    throw new Error(`Invalid SDK writer fault record: ${file}`)
+  return { v: 1, id, run, error: value.error.slice(0, FAULT_TEXT_LIMIT), at: value.at }
 }
 
 /**
@@ -245,9 +296,16 @@ const held = (message) => Object.assign(new Error(message), { code: 'EEXIST' })
 export async function acquireClaim(dir, { id, run, kind, owner }) {
   const latest = await latestClaim(dir, id)
   if (latest === 'invalid') throw held(`The writer claim of worker ${id} is unreadable`)
-  if (latest?.run === run || (await readReceipt(dir, id, run)))
-    throw held(`Run ${token(run)} of worker ${id} already had a writer`)
-  if (latest && !(await readReceipt(dir, id, latest.run))) throw held(`Worker ${id} is claimed by run ${latest.run}`)
+  const currentReceipt = await readReceipt(dir, id, run)
+  if (currentReceipt === 'invalid')
+    throw held(`The release receipt for run ${token(run)} of worker ${id} is unreadable`)
+  if (latest?.run === run || currentReceipt) throw held(`Run ${token(run)} of worker ${id} already had a writer`)
+  if (latest) {
+    const priorReceipt = await readReceipt(dir, id, latest.run)
+    if (priorReceipt === 'invalid')
+      throw held(`The release receipt for run ${latest.run} of worker ${id} is unreadable`)
+    if (!priorReceipt) throw held(`Worker ${id} is claimed by run ${latest.run}`)
+  }
   /** @type {Claim} */
   const claim = { v: 1, id, run, gen: (latest?.gen ?? 0) + 1, kind, owner }
   if (claim.gen > MAX_GENERATION) throw held(`Worker ${id} has no remaining claim generations`)

@@ -198,7 +198,7 @@ test('a lease with a missing start time or group start is still a valid lease', 
   expect(kernel.guard).toHaveBeenCalledWith({ pid: guardPid, start: null })
 })
 
-test('a receipt for another run, or one that is malformed, proves nothing', async () => {
+test('a receipt for another run, or one that is malformed, is treated as unreadable', async () => {
   const dir = await scratch()
   writeLease(dir)
   kernelSays({ guard: 'gone', group: 'alive' })
@@ -211,7 +211,11 @@ test('a receipt for another run, or one that is malformed, proves nothing', asyn
     JSON.stringify({ ...exited, v: 9 })
   ]) {
     await writeFile(path, text)
-    expect(await inspectWriter(target(dir))).toMatchObject({ settled: false, reason: 'orphaned' })
+    expect(await inspectWriter(target(dir))).toMatchObject({
+      settled: false,
+      reason: 'unverified',
+      detail: /unreadable/
+    })
   }
   await writeFile(path, JSON.stringify({ ...exited, exit: { code: 'x', signal: 9 } }))
   expect(await inspectWriter(target(dir))).toStrictEqual({ settled: true, proof: 'receipt', outcome: 'exited' })

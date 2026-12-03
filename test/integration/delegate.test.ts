@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { access, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
@@ -275,6 +276,13 @@ test("resume continues a worker's own session in its own checkout with the follo
   expect(resumed.sessionDir).toBe(first.sessionDir)
 
   await expect(() => h.call('pstack_delegate', { mode: 'single', tasks: ['x'], resume: '/tmp' })).rejects.toThrow(
+    /Resume a worker session under/
+  )
+  const outside = await mkdtemp(join(tmpdir(), 'pstack-outside-worker-'))
+  onTestFinished(() => rm(outside, { recursive: true, force: true }))
+  const linkPath = join(h.artifacts, 'workers', 'escape-link')
+  await symlink(outside, linkPath)
+  await expect(() => h.call('pstack_delegate', { mode: 'single', tasks: ['x'], resume: linkPath })).rejects.toThrow(
     /Resume a worker session under/
   )
   await Promise.all(

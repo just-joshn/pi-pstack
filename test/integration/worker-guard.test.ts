@@ -285,7 +285,24 @@ test('an internal failure still kills the group it started and is rethrown', asy
   expect(w.signals).toStrictEqual([])
 })
 
-test('a receipt that cannot be written is reported on stderr and does not strand the supervisor', async () => {
+test('an internal failure after spawning kills the group and clears timers before rethrowing', async () => {
+  const dir = await scratch()
+  const { channel } = supervisor()
+  const w = world({ stubborn: true })
+  const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+  const failingChannel: Channel = {
+    ...channel,
+    send: async (message) => {
+      if ('type' in message && message.type === 'launched') throw new Error('ipc broken')
+      await channel.send(message)
+    }
+  }
+  await expect(guard(dir, failingChannel, { killWaitMs: 60_000 })).rejects.toThrow('ipc broken')
+  expect(w.signals).toStrictEqual(['SIGKILL'])
+  expect(clearSpy).toHaveBeenCalled()
+})
+
+test('a receipt that cannot be written is reported on stderr and fails without falsely settling', async () => {
   const dir = await scratch()
   const { channel, sent, disappear } = supervisor()
   const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
@@ -295,12 +312,12 @@ test('a receipt that cannot be written is reported on stderr and does not strand
   publishing.fails = true
   try {
     disappear()
-    await finished
+    await expect(finished).rejects.toMatchObject({ code: 'EROFS' })
   } finally {
     publishing.fails = false
   }
   expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/could not publish its receipt.*read-only/))
-  expect(sent.at(-1)).toMatchObject({ type: 'settled', outcome: 'supervisor-lost' })
+  expect(types(sent)).not.toContain('settled')
   await expect(access(receiptPath(dir, id, run))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 

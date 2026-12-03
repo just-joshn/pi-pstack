@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
 
 import {
+  faultPath,
   groupExists,
   groupStatus,
   guardStatus,
@@ -13,8 +14,11 @@ import {
   leasePath,
   processStart,
   publishReceipt,
+  readFault,
+  readReceipt,
   type Receipt,
   receiptPath,
+  signalGroup,
   writeLeaseSync
 } from '../../src/internal/worker-lease.mjs'
 import { alive, killGroup, posix, scratch, sleeper } from './process-fixtures.ts'
@@ -61,11 +65,31 @@ test('the first receipt published for a run is the one that stays', async () => 
   expect(await readdir(dir)).toStrictEqual(['worker-1.run-1.receipt.json'])
 })
 
+test('a missing receipt is undefined, while malformed or mismatched receipts are invalid', async () => {
+  const dir = await scratch()
+  const path = receiptPath(dir, 'worker-1', 'run-1')
+  await expect(readReceipt(dir, 'worker-1', 'run-1')).resolves.toBeUndefined()
+  await writeFile(path, '{')
+  await expect(readReceipt(dir, 'worker-1', 'run-1')).resolves.toBe('invalid')
+  await writeFile(path, JSON.stringify({ ...receipt('exited', 'guard'), run: 'run-2' }))
+  await expect(readReceipt(dir, 'worker-1', 'run-1')).resolves.toBe('invalid')
+})
+
 test('a receipt is never visible half-written and other runs are unaffected', async () => {
   const dir = await scratch()
   await publishReceipt(dir, { ...receipt('exited', 'guard'), run: 'run-a' })
   await publishReceipt(dir, { ...receipt('cancelled', 'guard'), run: 'run-b' })
   expect((await readdir(dir)).toSorted()).toStrictEqual(['worker-1.run-a.receipt.json', 'worker-1.run-b.receipt.json'])
+})
+
+test('a missing SDK fault is optional, but a malformed or mismatched record is not ignored', async () => {
+  const dir = await scratch()
+  const file = faultPath(dir, 'worker-1', 'run-1')
+  await expect(readFault(dir, 'worker-1', 'run-1')).resolves.toBeUndefined()
+  await writeFile(file, '{')
+  await expect(readFault(dir, 'worker-1', 'run-1')).rejects.toBeInstanceOf(SyntaxError)
+  await writeFile(file, JSON.stringify({ v: 1, id: 'worker-1', run: 'run-2', error: 'wrong run', at: 'then' }))
+  await expect(readFault(dir, 'worker-1', 'run-1')).rejects.toThrow('Invalid SDK writer fault record')
 })
 
 test('a lease replaces the previous one atomically and leaves no temporary file', async () => {
@@ -120,7 +144,10 @@ if (posix) {
   })
 
   test('process group IDs that signal the caller or everything are rejected before any signal is sent', () => {
-    for (const pgid of invalidGroups) expect(() => groupExists(pgid)).toThrow(RangeError)
+    for (const pgid of invalidGroups) {
+      expect(() => groupExists(pgid)).toThrow(RangeError)
+      expect(() => signalGroup(pgid, 'SIGTERM')).toThrow(RangeError)
+    }
   })
 
   test('a guard is alive only while its recorded process incarnation exists', async () => {

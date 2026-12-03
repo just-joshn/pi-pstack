@@ -130,3 +130,45 @@ test('the grant, exact run id, RPC mode and saved hour policy are all required',
   vi.stubEnv('PSTACK_SUPERVISE_RUN', 'different-run')
   expect(await root.restore(ctx, state)).toBeUndefined()
 })
+
+test('contention without UI writes to stderr and unexpected lock errors are rethrown', async () => {
+  const { create, path, state } = await approvedRoot()
+  const first = rootSupervisor()
+  const second = rootSupervisor()
+  const { ctx } = create()
+  const headless = create().ctx
+  headless.hasUI = false
+  onTestFinished(() => {
+    first.release()
+    second.release()
+  })
+  const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  expect(await first.restore(ctx, state)).toEqual(state.wake)
+  expect(await second.restore(headless, state)).toBeUndefined()
+  expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Another host already owns this session.'))
+
+  const broken = rootSupervisor()
+  ctx.sessionManager.getSessionFile = () => `${path}.missing`
+  await expect(broken.restore(ctx, state)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+test('reopen releases the SQLite root lock when canWake becomes false after restore', async () => {
+  const { create, state } = await approvedRoot()
+  const h = create()
+  const originalSessionFile = h.ctx.sessionManager.getSessionFile
+  let calls = 0
+  h.ctx.sessionManager.getSessionFile = () => {
+    calls++
+    if (calls === 1) {
+      queueMicrotask(() => {
+        h.ctx.mode = 'print'
+      })
+    }
+    return originalSessionFile()
+  }
+  await h.emit('session_start')
+  const other = rootSupervisor()
+  onTestFinished(() => other.release())
+  const fresh = create()
+  expect(await other.restore(fresh.ctx, state)).toEqual(state.wake)
+})

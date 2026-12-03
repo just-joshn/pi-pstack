@@ -113,11 +113,19 @@ test('a late lease update by the previous guard cannot hide the new guard proces
   })
 })
 
-test('a corrupt receipt cannot authorize another writer', async () => {
+test('a corrupt receipt cannot authorize another writer and reports unreadable', async () => {
   const dir = await scratch()
   await claim(dir, 'run-1')
   await writeFile(receiptPath(dir, id, 'run-1'), JSON.stringify({ v: 1, id, run: 'run-1', outcome: 'unknown' }))
-  await expect(claim(dir, 'run-2')).rejects.toMatchObject({ code: 'EEXIST' })
+  await expect(claim(dir, 'run-2')).rejects.toMatchObject({
+    code: 'EEXIST',
+    message: expect.stringMatching(/unreadable/)
+  })
+  expect(await inspectWriter(target(dir))).toMatchObject({
+    settled: false,
+    reason: 'unverified',
+    detail: /unreadable/
+  })
 })
 
 test('a guard that died after claiming but before recording a group is never presumed gone', async () => {

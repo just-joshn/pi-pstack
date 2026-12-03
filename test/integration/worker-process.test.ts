@@ -349,3 +349,16 @@ test('rejects a worker whose effective thinking level diverges from the selected
   const ok = await run(`process.stdout.write(${JSON.stringify(matching)});`, { expectedThinking: 'high' })
   expect(ok.status).toBe('success')
 })
+
+if (process.platform !== 'win32')
+  test('fails fast when stdin input is passed to a guarded worker', async () => {
+    await expect(run('', { lease: { dir: tmpdir(), id: 'worker-1' }, input: 'stdin payload' })).rejects.toThrow(
+      'guarded worker processes do not accept stdin input'
+    )
+  })
+
+test('surfaces synchronous spawn errors in reason and diagnostics', async () => {
+  const invalid = await run('', { cwd: `${process.cwd()}\0bad` })
+  expect(failed(invalid).reason).toMatch(/^could not start worker: .+/)
+  expect(invalid.diagnostics).not.toBe('')
+})
