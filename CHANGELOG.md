@@ -5,17 +5,18 @@
 FIXED:
 
 - SDK workers keep project resources untrusted and shut down extensions before releasing the writer claim. Background settlement and late cleanup failures are reported. Remote report truncation no longer points to a missing transcript.
-- Setup preserves explicit choices in the canonical model config. The previous `/poteto-mode on` and `/poteto-mode off` spellings still toggle mode. A paused run with an incomplete checkpoint cannot resume until the hold is resolved.
+- Setup preserves explicit choices in the canonical model config and warns if the optional verification skill check fails after saving. The previous `/poteto-mode on` and `/poteto-mode off` spellings still toggle mode. A paused run with an incomplete checkpoint cannot resume until the hold is resolved.
 - Origin watches preserve the selected repository in recheck instructions, report cancellation during the final snapshot, and identify omitted evidence. GitHub watches produce a terminal verdict on the default timeout.
-- Lean facts generated in a separate output directory can be replayed against their original source.
+- Statechart writes the Lean source path relative to `facts.json` when possible, so you can move the source and output together and still replay the facts. It tries the pinned mise toolchain when a PATH shim cannot select Lean.
 - Guarded workers, `signalGroup`, and Statechart `killGroup` validate process group IDs before signalling, propagate guard receipt write failures, clear timers on error, and treat corrupted receipts as unreadable.
 - `checkpoints()` preserves `wake` when clearing a plan; `reopen()` releases the SQLite root lock when a restored wake cannot run; headless RPC supervision only suppresses `SQLITE_BUSY` contention and rethrows unexpected errors.
-- Terminal renderers in `src/ui.ts` sanitize and bound untrusted tool arguments, errors, and verification text. Model probe, worker store, and PR forge subprocess fan-out is bounded with `pool`.
+- Terminal renderers in `src/ui.ts` sanitize and bound untrusted tool arguments, errors, and verification text. Model discovery checks the baseline first, shares one deadline across all probes, and reports unexpected failures in headless runs. Worker-store and PR forge subprocess fan-out is bounded with `pool`.
 - `loadResumableWorker` enforces canonical `realpath` containment; `readPlaybook` validates route names; `parseTarget` stores trimmed repository URLs; `filteredEnv` gives `forced` entries precedence over inherited variables.
-- Slack watcher and Benny job runners validate Slack timestamps, bound history pagination and RPC stdout/stderr, enforce HTTP and git timeouts, recover stale Unix domain socket claims, handle `SIGINT`/`SIGTERM`, and fail fast on fatal errors and unknown CLI flags.
+- The Slack watcher catches up on large backlogs in bounded batches, oldest first, and keeps its place after a restart. Watchers use a host-local claim that releases on exit regardless of their temporary directory. The watcher also validates Slack timestamps, enforces HTTP deadlines, handles `SIGINT` and `SIGTERM`, and rejects unknown CLI flags.
+- Benny completes durably admitted jobs if the watcher disconnects, enforces the skill-check deadline even when a subprocess inherits a pipe, bounds RPC output and Git commands, and reports cleanup failures.
 - `remote-runner.mjs` enforces `MAX_REQUEST_CHARS` even when a chunk contains a newline; `git.probe`, `untrackedPatches`, and `probeRemote` propagate `AbortSignal` cancellations; `resolveExecutable` ignores directories on `PATH`.
 - `watch-pr` guards `orderStack()` against base-branch cycles, bounds subprocess output and timeouts, caps GraphQL pagination, validates `--owner`/`--repo` and rollup node statuses, and makes `clock.sleep` abort-aware. `worktree-audit.sh` fails fast on PR lookup failures and uses fixed-string NUL-delimited `rg` matching.
-- Statechart closes `joined` and `runToFiles` file descriptors deterministically, streams bounded `tail()` and `sanyErrors()` output, bounds interval expansion in views, checks post-install `mise` status, prevents `nearestExisting()` infinite loops, and hardens Lean toolchain resolution and `Extract.lean` failure handling.
+- Statechart closes output file descriptors, bounds diagnostic output and interval expansion in views, and checks post-install mise status. Statechart and its janitor attempt cleanup after process or pipe errors. Lean field analysis errors fail extraction instead of appearing as missing proof fields.
 
 ## 0.6.0 (2026-12-01)
 
