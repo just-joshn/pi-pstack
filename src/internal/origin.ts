@@ -225,14 +225,17 @@ function collector(headLimit: number, tailLimit: number) {
         start = 0
       }
     },
-    text: () => [...head, ...(omitted ? [`[... ${omitted} lines omitted ...]`] : []), ...tail.slice(start)].join('\n')
+    text: () => [...head, ...(omitted ? [`[... ${omitted} lines omitted ...]`] : []), ...tail.slice(start)].join('\n'),
+    omitted: () => omitted
   }
 }
 
-export function excerpt(value: string) {
+// `value` is exactly what the evidence file holds, so the cut characters are there; `droppedLines` never reached it.
+export function excerpt(value: string, droppedLines = 0) {
   if (value.length <= OUTPUT_HEAD + OUTPUT_TAIL) return value
   const omitted = value.length - OUTPUT_HEAD - OUTPUT_TAIL
-  return `${value.slice(0, OUTPUT_HEAD)}\n[... ${omitted} characters omitted; the full text is in the evidence file ...]\n${value.slice(-OUTPUT_TAIL)}`
+  const lost = droppedLines ? `, which itself omits ${droppedLines} lines of the CLI output` : ''
+  return `${value.slice(0, OUTPUT_HEAD)}\n[... ${omitted} characters omitted; they are in the evidence file${lost} ...]\n${value.slice(-OUTPUT_TAIL)}`
 }
 
 function statusSummary(output: string) {
@@ -296,7 +299,7 @@ async function readStatus(run: OriginRun, exec: Exec, hardTimeoutMs: number) {
   )
   const output = lines.text()
   run.evidence.append(output, true)
-  return { exit, output }
+  return { exit, output, droppedLines: lines.omitted() }
 }
 
 async function watchChecks(run: OriginRun, exec: Exec) {
@@ -349,19 +352,27 @@ export function originWatchTarget(p: OriginWatchParams): OriginTarget {
   return { pr: p.pr, repo: originRepo(p.owner, p.repo) }
 }
 
-export const originContinuationNote = (pr: number | undefined, evidence: string) =>
-  `The Origin output for #${pr} is in ${evidence}. Read it, apply the babysit or shipping policy, and re-read live state with \`origin pr view ${pr} --checks\` before acting.`
+export const originContinuationNote = (target: OriginTarget, evidence: string) =>
+  `The Origin output for #${target.pr} is in ${evidence}. Read it, apply the babysit or shipping policy, and re-read live state with \`${['origin', 'pr', 'view', String(target.pr), '--checks', ...repoFlag(target)].join(' ')}\` before acting.`
 
 export async function runOriginWatch(run: OriginRun): Promise<OriginOutcome> {
   const exec = runner(run)
   if (!run.watching) {
-    const { exit, output } = await readStatus(run, exec, run.hardTimeoutMs)
-    return exit.status === 'completed' ? { exit, summary: statusSummary(output), output: excerpt(output) } : { exit }
+    const status = await readStatus(run, exec, run.hardTimeoutMs)
+    return status.exit.status === 'completed'
+      ? {
+          exit: status.exit,
+          summary: statusSummary(status.output),
+          output: excerpt(status.output, status.droppedLines)
+        }
+      : { exit: status.exit }
   }
   const watched = await watchChecks(run, exec)
   if (watched.exit.status !== 'completed') return watched
   const snapshot = await readStatus(run, exec, SNAPSHOT_TIMEOUT_MS)
-  return snapshot.exit.status === 'completed'
-    ? { ...watched, output: excerpt(snapshot.output) }
-    : { ...watched, snapshotError: describe(snapshot.exit) }
+  if (snapshot.exit.status === 'completed')
+    return { ...watched, output: excerpt(snapshot.output, snapshot.droppedLines) }
+  // A cancelled snapshot means the caller stopped this watch, so the watch did not complete for them.
+  if (snapshot.exit.status === 'cancelled') return { ...watched, exit: snapshot.exit }
+  return { ...watched, snapshotError: describe(snapshot.exit) }
 }

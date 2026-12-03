@@ -13,9 +13,8 @@ lines.on("line", (line) => {
   const { id } = JSON.parse(line);
   const scope = require("node:fs").existsSync(".pi/settings.json") ? "project" : "user";
   const commands = ${JSON.stringify(sharedSkills)}.map((s) => ({ name: "skill:" + s, sourceInfo: { scope, path: "/pstack/" + s + "/SKILL.md" } }));
-  console.log("not json is skipped");
-  console.log(JSON.stringify({ type: "response", id: "other", data: {} }));
-  console.log(JSON.stringify({ type: "response", id, data: { commands: [...commands, "noise"] } }));
+  console.log(JSON.stringify({ type: "response", id: "other", success: true, data: {} }));
+  console.log(JSON.stringify({ type: "response", id, success: true, data: { commands: [...commands, "noise"] } }));
 });
 setTimeout(() => {}, 60000);
 `
@@ -95,18 +94,39 @@ test('only Benny jobs are checked', async () => {
   await expect(checkJob(custom, fake)).rejects.toThrow(/Only Benny jobs are checked/)
 })
 
-test('a Pi that exits without answering, or answers without commands, resolves nothing', async () => {
+test('a Pi that exits without answering fails, while a successful empty answer resolves nothing', async () => {
   const { clone, fake } = await target([])
   const silent = join(fake, '..', 'silent-pi.cjs')
   await writeFile(silent, 'process.exit(0);\n')
-  expect((await projectSkills(clone, silent)).unresolved).toStrictEqual(sharedSkills)
+  await expect(projectSkills(clone, silent)).rejects.toThrow(/exited without answering get_commands/)
   const empty = join(fake, '..', 'empty-pi.cjs')
-  const answer = JSON.stringify({ type: 'response', id: 'check', data: null })
+  const answer = JSON.stringify({ type: 'response', id: 'check', success: true, data: null })
   await writeFile(
     empty,
     `require("node:readline").createInterface({ input: process.stdin }).once("line", () => console.log(${JSON.stringify(answer)}));\n`
   )
   expect((await projectSkills(clone, empty)).unresolved).toStrictEqual(sharedSkills)
+})
+
+test('a Pi that emits invalid JSON, fails get_commands, exits non-zero, or exceeds the line cap fails fast', async () => {
+  const { clone, fake } = await target([])
+  const dir = join(fake, '..')
+  const badJson = join(dir, 'bad-json-pi.cjs')
+  await writeFile(badJson, 'console.log("not json");\n')
+  await expect(projectSkills(clone, badJson)).rejects.toThrow(/Invalid JSON/)
+
+  const failedRpc = join(dir, 'failed-rpc-pi.cjs')
+  const failureAnswer = JSON.stringify({ type: 'response', id: 'check', success: false, error: 'boom' })
+  await writeFile(failedRpc, `process.stderr.write("rpc stderr\\n"); console.log(${JSON.stringify(failureAnswer)});\n`)
+  await expect(projectSkills(clone, failedRpc)).rejects.toThrow(/get_commands failed: boom: rpc stderr/)
+
+  const crashed = join(dir, 'crashed-pi.cjs')
+  await writeFile(crashed, 'process.stderr.write("fatal crash\\n"); process.exit(2);\n')
+  await expect(projectSkills(clone, crashed)).rejects.toThrow(/exited with code 2.*fatal crash/)
+
+  const hugeLine = join(dir, 'huge-line-pi.cjs')
+  await writeFile(hugeLine, 'process.stdout.write("x".repeat(2_200_000) + "\\n");\n')
+  await expect(projectSkills(clone, hugeLine)).rejects.toThrow(/exceeded .* characters/)
 })
 
 test('a Pi that cannot start is an error, not an empty skill list', async () => {

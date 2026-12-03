@@ -1,5 +1,5 @@
-import { readFile, realpath, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { delimiter, isAbsolute, join, relative, sep } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
 
@@ -11,6 +11,7 @@ import {
   runRemoteWorker
 } from '../../src/internal/remote-transport.ts'
 import type { RemoteTarget } from '../../src/lib/remote-workers.ts'
+import { REPORT_LIMIT } from '../../src/internal/worker-events.ts'
 import { isRecord } from '../../src/lib/validation.ts'
 import { alive } from './process-fixtures.ts'
 import {
@@ -101,9 +102,11 @@ async function scriptedRunner(dir: string, lines: string[], tail: 'exit' | 'hang
     `import { writeFileSync } from 'node:fs'
 process.stdin.once('data', () => {
   writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
-  process.stdout.write(${JSON.stringify(`${lines.join('\n')}\n`)})
+  // Exit only after stdout drains; a pipe write can still be pending when write() returns.
+  process.stdout.write(${JSON.stringify(`${lines.join('\n')}\n`)}, () => {
+    if (${tail === 'exit'}) process.exit(0)
+  })
   if (${tail === 'hang'}) setInterval(() => undefined, 1000)
-  else process.exit(0)
 })
 `
   )
@@ -347,6 +350,21 @@ test('a second receipt mid-stream is rejected', async () => {
   expect(outcome).toMatchObject({ status: 'failed', reason: 'remote runner sent a second receipt' })
 })
 
+test('a long remote report is capped with a notice that no local transcript holds the rest', async () => {
+  const { repo, dir } = await fixture()
+  const text = 'r'.repeat(REPORT_LIMIT * 2)
+  const runner = await scriptedRunner(dir, [receipt(repo.origin, repo.sha), ...piStream(text)])
+  const target = execTarget(repo.origin, { transport: { type: 'exec', command: [process.execPath, runner.path] } })
+  const outcome = await runRemoteWorker({ target, sha: repo.sha, bin: process.execPath }, runFor(dir))
+  expect(outcome.status).toBe('success')
+  expect(outcome.report.length).toBe(REPORT_LIMIT)
+  expect(text.startsWith(outcome.report.replace(/\n\[Report truncated\.[^\]]*\]$/, ''))).toBe(true)
+  expect(outcome.report).toMatch(
+    /\[Report truncated\. The remote worker has no local transcript.*PSTACK_REMOTE_RETAIN=1\.\]$/
+  )
+  expect(outcome.report).not.toContain('saved Pi session')
+})
+
 test('a clean Pi stream without any receipt is a failure, not a success', async () => {
   const { repo, dir } = await fixture()
   const runner = await scriptedRunner(dir, piStream('unverified'))
@@ -431,6 +449,29 @@ test('a probe reports a missing Pi, a short runtime limit, a missing executable 
   )
   expect(crashed).toMatchObject({ state: 'not-ready' })
   expect('reason' in crashed && crashed.reason).toMatch(/probe failed/)
+
+  const controller = new AbortController()
+  const hang = join(dir, 'hang-probe.mjs')
+  await writeFile(hang, 'setInterval(() => undefined, 1000)\n')
+  const probing = probeRemote(
+    execTarget(repo.origin, { transport: { type: 'exec', command: [process.execPath, hang] } }),
+    controller.signal
+  )
+  controller.abort(new Error('probe aborted'))
+  await expect(probing).rejects.toThrow()
+})
+
+test('resolveExecutable ignores directories on PATH and matches executable files', async () => {
+  const executableMode = 0o700
+  const dir = await scratch()
+  const first = join(dir, 'first')
+  const second = join(dir, 'second')
+  await mkdir(join(first, 'my-tool'), { recursive: true })
+  await mkdir(second, { recursive: true })
+  const tool = join(second, 'my-tool')
+  await writeFile(tool, '#!/bin/sh\nexit 0\n')
+  await chmod(tool, executableMode)
+  expect(await resolveExecutable('my-tool', `${first}${delimiter}${second}`)).toBe(tool)
 })
 
 test('the configuration is read only when it belongs to the operator and nobody else can write it', async () => {

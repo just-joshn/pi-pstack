@@ -59,7 +59,7 @@ const args = process.argv.slice(2)
 if (args.includes('rpc')) {
   const scope = process.env.PSTACK_TEST_SCOPE ?? 'project'
   const commands = ${JSON.stringify(sharedSkills)}.map((name) => ({ name: 'skill:' + name, sourceInfo: { scope, path: '/skills/' + name + '/SKILL.md' } }))
-  process.stdout.write(JSON.stringify({ id: 'check', data: { commands } }) + '\\n')
+  process.stdout.write(JSON.stringify({ id: 'check', success: true, data: { commands } }) + '\\n')
   return
 }
 const prompt = fs.readFileSync(0, 'utf8')
@@ -208,6 +208,10 @@ test('the watch-slack entry parses flags and rejects unusable intervals', () => 
   expect(() => watchArgs(['--once'])).toThrow(/Usage/u)
   expect(() => watchArgs(['--interval', String(minimumIntervalSeconds - 1), '/jobs/a.json'])).toThrow(/Usage/u)
   expect(() => watchArgs(['--interval', '1.5', '/jobs/a.json'])).toThrow(/Usage/u)
+  expect(() => watchArgs(['--unknown', '/jobs/a.json'])).toThrow(/Usage/u)
+  expect(() => watchArgs(['-x', '/jobs/a.json'])).toThrow(/Usage/u)
+  expect(() => watchArgs(['--interval', '10', '--interval', '20', '/jobs/a.json'])).toThrow(/Usage/u)
+  expect(watchArgs(['--', '-weird.json']).paths).toEqual(['-weird.json'])
 })
 
 test('the check-benny entry parses its target', () => {
@@ -421,14 +425,14 @@ test('planRun fills every placeholder it is given and appends the rest', async (
   expect(untrusted.prompt).toContain('untrusted report data')
 })
 
-test('project skills reports every skill a checkout did not resolve', async () => {
+test('project skills rejects a Pi that exits without answering', async () => {
   const dir = await tempDir('pstack-entry-skills-')
   const silent = join(dir, 'silent-pi.cjs')
   await writeFile(silent, 'process.exitCode = 0\n', { mode: privateFileMode })
 
-  const { files, unresolved } = await projectSkills(dir, silent, process.env, skillsTimeoutMs)
-  expect(files.size).toBe(0)
-  expect(unresolved).toEqual([...sharedSkills])
+  await expect(projectSkills(dir, silent, process.env, skillsTimeoutMs)).rejects.toThrow(
+    /exited without answering get_commands/u
+  )
 })
 
 test('project skills gives up on a Pi that never answers', async () => {
@@ -443,7 +447,7 @@ test('slackHistory follows pagination and rejects a failed page', async () => {
   const pages = [
     {
       ok: true,
-      messages: [{ ts: '1.000001' }, { ts: '1.000002' }, { bogus: true }],
+      messages: [{ ts: '1.000001' }, { ts: '1.000002' }],
       [metadataField]: { [cursorField]: 'next' }
     },
     { ok: true, messages: [{ ts: '1.000003', [triggerFields.thread]: '1.000001', subtype: 'file_share' }] }
@@ -713,9 +717,8 @@ test('check-benny refuses a custom job and project skills skips unknown response
     sourceInfo: { scope: 'project', path: `/p/${name}` }
   }))
   const lines = [
-    'not json',
     JSON.stringify({ other: true }),
-    JSON.stringify({ id: 'check', data: { commands: [...commands, { name: 'skill:tdd' }] } })
+    JSON.stringify({ id: 'check', success: true, data: { commands: [...commands, { name: 'skill:tdd' }] } })
   ]
   const payload = lines.map((line) => `${line}\n`).join('')
   await writeFile(noisy, `process.stdout.write(${JSON.stringify(payload)})\n`, { mode: privateFileMode })

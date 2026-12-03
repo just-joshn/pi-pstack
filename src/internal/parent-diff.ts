@@ -23,20 +23,21 @@ async function parentDiffBaseFromRemoteDefault(git: Git, repo: string) {
   return base?.code === 0 ? base.stdout.trim() : 'HEAD'
 }
 
-async function untrackedPatches(git: Git, repo: string, files: string[], budget: number) {
+async function untrackedPatches(git: Git, repo: string, files: string[], budget: number, signal?: AbortSignal) {
   let remaining = budget
   const kept: string[] = []
   const omitted: string[] = []
   const limit = Math.min(files.length, untrackedLimit)
   let next = 0
   while (next < limit && remaining > 0) {
+    signal?.throwIfAborted()
     const batch = files.slice(next, Math.min(next + untrackedBatch, limit))
-    const patches = await Promise.allSettled(
+    const patches = await Promise.all(
       batch.map((file) => git.probe(['diff', '--no-index', '--', '/dev/null', file], repo, remaining))
     )
+    signal?.throwIfAborted()
     for (const [i, file] of batch.entries()) {
-      const patch = patches[i]
-      const r = patch?.status === 'fulfilled' ? patch.value : undefined
+      const r = patches[i]
       if (r && (r.code === 0 || r.code === 1)) {
         const bytes = Buffer.byteLength(r.stdout)
         if (bytes <= remaining) {
@@ -72,7 +73,7 @@ export async function saveParentDiff(
   const remaining = diffBytes - Buffer.byteLength(tracked.stdout)
   if (remaining < 0) return undefined
   const files = listed.stdout.split('\0').filter(Boolean)
-  const { kept, omitted } = await untrackedPatches(git, repo, files, remaining)
+  const { kept, omitted } = await untrackedPatches(git, repo, files, remaining, signal)
   const path = join(dir, 'parent.diff')
   let uncommittedPath: string | undefined
   const writes: Promise<void>[] = [writeFile(path, [tracked.stdout, ...kept].join(''), { mode: 0o600 })]

@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { isRecord } from '../../src/lib/validation.ts'
 import { registerWatchPr, watchPrParameters, type WatchPrOptions } from '../../src/internal/pr-watch.ts'
+import { filteredEnv } from '../../src/internal/watch-process.ts'
 import { checkedPayload } from './checked-payload.ts'
 import { alive } from './process-fixtures.ts'
 import { type Content, type Context, fakeHost, type Handler, readJson, toolCaller } from './watch-host.ts'
@@ -84,6 +85,11 @@ const scenarios = {
     finish(verdict({ kind: 'STATUS', terminal: true, exitCode: 0, reason: 'status-only', rows: [{}, {}] }), 0),
   10: () => finish('{"schemaVersion":1', 0),
   18: finishWhenReleased,
+  19: () => {
+    const timeout = flag('timeout')
+    if (timeout === undefined) return hang()
+    finish(verdict({ kind: 'TIMEOUT', terminal: true, exitCode: 5, deadlineSeconds: Number(timeout) }), 5)
+  },
   16: () => {
     for (let i = 0; i < 40; i++) process.stdout.write(waiting('p'.repeat(100000)))
     finish(verdict({ kind: 'READY', terminal: true, exitCode: 0 }), 0)
@@ -109,8 +115,10 @@ const scenario = {
   partial: 10,
   flood: 16,
   trailing: 17,
-  released: 18
+  released: 18,
+  ownDeadline: 19
 } as const
+const DEFAULT_TIMEOUT_SECONDS = 1800
 const MAX_WATCHES = 4
 const FIRST_CAP_PR = 11
 const capPrs = Array.from({ length: MAX_WATCHES }, (_, i) => FIRST_CAP_PR + i)
@@ -323,8 +331,19 @@ test('stack options reach the original watcher as attached flags', async () => {
     '--queued-stack',
     '--stack-prs=1,3',
     '--sweep-interval=90',
+    `--timeout=${DEFAULT_TIMEOUT_SECONDS}`,
     '--max-query-errors=3',
     '--allow-draft'
+  ])
+})
+
+test('the default runtime cap reaches the watcher, so it ends with its own TIMEOUT verdict', async () => {
+  const h = await harness()
+  const response = await h.run({ pr: scenario.ownDeadline })
+  expect(response).toMatchObject({ outcome: 'verdict', summary: 'TIMEOUT', exitCode: 5, isError: false })
+  expect((await h.calls(scenario.ownDeadline)).argv).toStrictEqual([
+    `--pr=${scenario.ownDeadline}`,
+    `--timeout=${DEFAULT_TIMEOUT_SECONDS}`
   ])
 })
 
@@ -705,4 +724,27 @@ test('retained background results are bounded', async () => {
   }
   await expect(h.call({ action: 'list', id: ids[0] }).done).rejects.toThrow('No PR watch')
   expect(await finished(h, String(ids.at(-1)))).toMatchObject({ outcome: 'verdict' })
+})
+
+test('filteredEnv applies forced variables after allowlisted source values so source cannot override forced', () => {
+  const env = filteredEnv(
+    ['CUSTOM_VAR'],
+    [
+      ['LC_ALL', 'C'],
+      ['CUSTOM_VAR', 'forced-value']
+    ],
+    Object.fromEntries([
+      ['LC_ALL', 'en_US.UTF-8'],
+      ['CUSTOM_VAR', 'source-value'],
+      ['PATH', '/usr/bin'],
+      ['UNRELATED_SECRET', 'nope']
+    ])
+  )
+  expect(env).toStrictEqual(
+    Object.fromEntries([
+      ['PATH', '/usr/bin'],
+      ['LC_ALL', 'C'],
+      ['CUSTOM_VAR', 'forced-value']
+    ])
+  )
 })

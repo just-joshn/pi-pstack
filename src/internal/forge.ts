@@ -3,6 +3,7 @@ import { Type } from 'typebox'
 
 import { VERDICT_ENTRY } from '../lib/audit.ts'
 import { isBennyRun } from '../lib/jobs.ts'
+import { pool } from '../lib/pool.ts'
 import type { Plan } from '../lib/state.ts'
 import { sanitizeTerminal } from '../lib/text.ts'
 import { errorMessage, isRecord, parseJson, stringEnum } from '../lib/validation.ts'
@@ -16,6 +17,7 @@ const MERGE_MAX_BUFFER = 1_048_576
 const ORIGIN_STDERR_LIMIT = 500
 const DEFAULT_EXEC_TIMEOUT_MS = 30_000
 const MERGE_TIMEOUT_MS = 60_000
+const PR_FETCH_CONCURRENCY = 4
 
 const verificationVerdicts = ['PASS', 'PASS+NOTES', 'FAIL'] as const
 export interface Proof {
@@ -176,7 +178,7 @@ export const mergeRoutes = ['shipping', 'autopilot-full']
 
 async function previewPrefix(pi: ExtensionAPI, ctx: ExtensionContext, proofs: Proof[], signal?: AbortSignal) {
   signal?.throwIfAborted()
-  const reads = await Promise.allSettled(proofs.map((proof) => fetchPr(pi, ctx, proof.number, signal)))
+  const reads = await pool(proofs, PR_FETCH_CONCURRENCY, (proof) => fetchPr(pi, ctx, proof.number, signal))
   signal?.throwIfAborted()
   const statuses = reads.flatMap((read) => (read.status === 'fulfilled' ? [read.value] : []))
   const [first] = statuses
@@ -189,7 +191,7 @@ async function previewPrefix(pi: ExtensionAPI, ctx: ExtensionContext, proofs: Pr
   const next = reads[prefix.length]
   const unread = proofs[prefix.length]
   const lookupFailure =
-    unread && next?.status === 'rejected' ? { number: unread.number, error: errorMessage(next.reason) } : undefined
+    unread && next?.status === 'rejected' ? { number: unread.number, error: next.reason } : undefined
   if (!trunk || !prefix.length)
     fail(
       lookupFailure

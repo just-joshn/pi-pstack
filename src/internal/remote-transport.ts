@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
+import { access, stat } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -63,13 +63,11 @@ export async function resolveExecutable(bin: string, searchPath = process.env.PA
         .map((dir) => join(dir, bin))
   for (const candidate of candidates) {
     const mode = isNodeScript(candidate) ? constants.R_OK : constants.X_OK
-    if (
-      await access(candidate, mode).then(
-        () => true,
-        () => false
-      )
+    const usable = await Promise.all([access(candidate, mode), stat(candidate)]).then(
+      ([, info]) => info.isFile(),
+      () => false
     )
-      return candidate
+    if (usable) return candidate
   }
   return undefined
 }
@@ -149,6 +147,10 @@ export interface RemoteEvidence {
 const LIMITATION =
   "The receipt comes from the operator's runner. It records which commit that runner reports checking out; it does not prove where the worker ran or that the host is isolated. No local worktree was used."
 
+// The remote Pi session stays on the runner's host, so the local side keeps only this capped final message.
+const REMOTE_REPORT_NOTICE =
+  '\n[Report truncated. The remote worker has no local transcript; its Pi session stayed on the runner host, which deletes it unless PSTACK_REMOTE_RETAIN=1.]'
+
 function dispatchRequest({ target, sha }: AuthorizedRemote, run: RemoteRun): RemoteRunRequest {
   return {
     v: REMOTE_PROTOCOL,
@@ -190,6 +192,7 @@ export async function runRemoteWorker(remote: AuthorizedRemote, run: RemoteRun) 
     expectedModel: run.model,
     expectedThinking: run.thinking,
     onRecord: gate.onRecord,
+    reportNotice: REMOTE_REPORT_NOTICE,
     signal: run.signal,
     onActivity: run.onActivity
   })
@@ -234,6 +237,7 @@ function probeRecord(stdout: string) {
 }
 
 export async function probeRemote(target: RemoteTarget, signal?: AbortSignal): Promise<Readiness> {
+  signal?.throwIfAborted()
   const command = transportCommand(target, 'probe')
   const bin = await resolveExecutable(command.bin)
   if (!bin) return { state: 'not-ready', checks: [], probe: null, reason: 'the transport executable was not found' }
@@ -251,6 +255,7 @@ export async function probeRemote(target: RemoteTarget, signal?: AbortSignal): P
     const { ready, checks } = checkProbe(probe, target, hostname())
     return { state: ready ? 'ready' : 'not-ready', checks, probe }
   } catch (error) {
+    if (signal?.aborted) throw error
     return {
       state: 'not-ready',
       checks: [],

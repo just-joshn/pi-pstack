@@ -123,6 +123,8 @@ test("a Benny event is upstream's trigger for a new top-level report in the sour
     [],
     { ...report, [sourceChannelKey]: 'C2' },
     { ...report, [messageTsKey]: '' },
+    { ...report, [messageTsKey]: '../escape' },
+    { ...report, [messageTsKey]: '1700000000' },
     { ...report, [threadTsKey]: '1699999999.000001' }
   ]
   await Promise.all(

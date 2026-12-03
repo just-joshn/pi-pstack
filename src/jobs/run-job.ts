@@ -8,16 +8,17 @@ import { promisify } from 'node:util'
 import { bennyRunEnv } from '../lib/jobs.ts'
 import { mcpExtensions, mcpTools } from '../lib/mcp-access.ts'
 import { aliases } from '../lib/models.ts'
+import { piCommand } from '../lib/pi-command.ts'
 import { packageRoot } from '../lib/resources.ts'
-import { isRecord } from '../lib/validation.ts'
+import { errorMessage, hasErrorCode, isRecord } from '../lib/validation.ts'
 import { deleteRef, fetchBranch, projectSkills } from './job-check.ts'
 import { type Job, isMcp, planRun, readEvent, readJob } from './job-input.ts'
-import { piCommand } from '../lib/pi-command.ts'
 
 const privateDirectoryMode = 0o700
 const privateFileMode = 0o600
 const stopGraceMs = 5000
 const skillsTimeoutMs = 60_000
+const gitCheckoutTimeoutMs = 120_000
 const secretNames = new Set(['PSTACK_EVENT_SECRET', 'PSTACK_SLACK_TRIGGER_TOKEN'])
 type SkillFiles = ReadonlyMap<string, string>
 export type Announce = (message: Record<string, unknown>) => Promise<void>
@@ -59,7 +60,8 @@ interface Session extends Runtime {
 }
 
 const git = promisify(execFile)
-const errorCode = (error: unknown) => (isRecord(error) && typeof error.code === 'string' ? error.code : 'unknown error')
+const errorCode = (error: unknown) =>
+  isRecord(error) && typeof error.code === 'string' ? error.code : errorMessage(error)
 const notStarted = (error: string) => ({ status: 'not-started', code: 1, error })
 const unableToStart = (reason: string) => notStarted(`Unable to start Pi (${reason}); check PSTACK_PI_BIN`)
 
@@ -93,7 +95,7 @@ async function claimedRunIsIncomplete(runDir: string) {
     const prior: unknown = JSON.parse(await readFile(join(runDir, 'result.json'), 'utf8'))
     return !isRecord(prior) || typeof prior.status !== 'string' || !Number.isInteger(prior.code)
   } catch (failure) {
-    if (!(failure instanceof SyntaxError) && (!isRecord(failure) || failure.code !== 'ENOENT')) throw failure
+    if (!(failure instanceof SyntaxError) && !hasErrorCode(failure, 'ENOENT')) throw failure
     return true
   }
 }
@@ -110,7 +112,7 @@ async function claim(runtime: Runtime, runDir: string, dir: string) {
     await mkdir(runDir, { mode: privateDirectoryMode })
     return undefined
   } catch (error) {
-    if (!isRecord(error) || error.code !== 'EEXIST' || !(await lstat(runDir)).isDirectory()) throw error
+    if (!hasErrorCode(error, 'EEXIST') || !(await lstat(runDir)).isDirectory()) throw error
     await syncDirectory(dir)
     return reportClaimedRun(runtime, runDir)
   }
@@ -195,9 +197,13 @@ async function checkout(session: Session, branch: string) {
   await fetchBranch(session.repository, branch, ref, session.signal)
   try {
     const addWorktree = ['-C', session.repository, 'worktree', 'add', '--quiet', '--detach', session.cwd, ref]
-    await git('git', addWorktree, { signal: session.signal, killSignal: 'SIGKILL' })
+    await git('git', addWorktree, {
+      timeout: gitCheckoutTimeoutMs,
+      signal: session.signal,
+      killSignal: 'SIGKILL'
+    })
   } finally {
-    await deleteRef(session.repository, ref)
+    await Promise.allSettled([deleteRef(session.repository, ref)])
   }
 }
 
@@ -225,6 +231,7 @@ async function sharedSkillFilesOrFailure(session: Session) {
       ? notStarted(`pstack skills not in the checkout's project scope: ${unresolved.join(', ')}`)
       : files
   } catch (error) {
+    if (session.signal.aborted) return stopped()
     return unableToStart(errorCode(error))
   }
 }
@@ -234,10 +241,12 @@ async function prepareBennyRun(session: Session) {
   const branch = session.job.config.defaultBranch
   try {
     await checkout(session, branch)
-  } catch {
-    return notStarted(`Could not check out origin/${branch} in ${session.repository}`)
+  } catch (error) {
+    if (session.signal.aborted) return stopped()
+    return notStarted(`Could not check out origin/${branch} in ${session.repository}: ${errorCode(error)}`)
   }
   const files = await sharedSkillFilesOrFailure(session)
+  if (session.signal.aborted) return stopped()
   if (!(files instanceof Map)) return files
   listSkillFilesInSystemPrompt(session, files)
   return undefined
@@ -290,7 +299,7 @@ async function runPi(session: Session): Promise<Outcome> {
   } finally {
     session.signal.removeEventListener('abort', stop)
     clearTimeout(forceStop)
-    await Promise.all([out?.close(), err?.close()])
+    await Promise.allSettled([out?.close(), err?.close()])
   }
 }
 

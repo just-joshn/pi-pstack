@@ -6,12 +6,14 @@ const GIT_MAX_BUFFER = 4_194_304
 
 export function gitIn(pi: ExtensionAPI, cwd: string, signal?: AbortSignal, maxBuffer = GIT_MAX_BUFFER) {
   async function probe(args: string[], at = cwd, limit = maxBuffer) {
+    signal?.throwIfAborted()
     const r = await pi.exec('git', args, {
       cwd: at,
       timeout: 30000,
       maxBuffer: limit,
       ...(signal && { signal })
     })
+    signal?.throwIfAborted()
     return r.truncated || r.killed ? undefined : r
   }
   async function run(args: string[], at = cwd) {

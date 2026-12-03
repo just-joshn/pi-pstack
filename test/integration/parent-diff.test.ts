@@ -37,7 +37,7 @@ const LONG_TEXT_LENGTH = 350000
 const OMITTED_AFTER = 8
 const GIT_FAILURE = 128
 
-async function save(checkout: Checkout) {
+async function save(checkout: Checkout, signal?: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), 'parent-diff-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const pi = testPi({
@@ -49,7 +49,7 @@ async function save(checkout: Checkout) {
       return checkout.untracked(args.at(-1) ?? '')
     }
   })
-  const diff = await saveParentDiff(pi, dir, dir)
+  const diff = await saveParentDiff(pi, dir, dir, signal)
   return { diff, written: await readdir(dir) }
 }
 async function capture(tracked: string, patches: Record<string, string>) {
@@ -104,18 +104,41 @@ test('a tracked diff larger than the budget is not saved in part', async () => {
   expect(saved).toStrictEqual({ diff: undefined, written: [] })
 })
 
-test('an untracked file that Git cannot diff is omitted and the others are kept', async () => {
+test('an untracked file that Git cannot diff is omitted, while unexpected probe rejections and aborts surface', async () => {
   const { diff } = await save({
     tracked: ran(0, ''),
-    listed: ran(0, ['unstarted', 'unreadable', 'fine'].join('\0')),
-    untracked: (file) => {
-      if (file === 'unstarted') throw Error('spawn git EAGAIN')
-      return file === 'unreadable' ? ran(GIT_FAILURE, 'fatal') : ran(1, '+fine\n')
-    }
+    listed: ran(0, ['unreadable', 'fine'].join('\0')),
+    untracked: (file) => (file === 'unreadable' ? ran(GIT_FAILURE, 'fatal') : ran(1, '+fine\n'))
   })
   assert(diff)
-  expect(diff.omitted).toStrictEqual(['unstarted', 'unreadable'])
+  expect(diff.omitted).toStrictEqual(['unreadable'])
   expect(await readFile(diff.path, 'utf8')).toBe('+fine\n')
+
+  await expect(
+    save({
+      tracked: ran(0, ''),
+      listed: ran(0, ['unstarted', 'fine'].join('\0')),
+      untracked: (file) => {
+        if (file === 'unstarted') throw Error('spawn git EAGAIN')
+        return ran(1, '+fine\n')
+      }
+    })
+  ).rejects.toThrow(/spawn git EAGAIN/)
+
+  const controller = new AbortController()
+  await expect(
+    save(
+      {
+        tracked: ran(0, ''),
+        listed: ran(0, ['first', 'second'].join('\0')),
+        untracked: () => {
+          controller.abort(new Error('cancelled diff'))
+          return { code: 0, stdout: '', stderr: '', killed: true, truncated: false }
+        }
+      },
+      controller.signal
+    )
+  ).rejects.toThrow(/cancelled diff/)
 })
 
 test('the parent diff includes root-relative tracked and untracked paths from a subdirectory', async () => {

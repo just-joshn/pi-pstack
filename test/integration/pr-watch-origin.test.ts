@@ -26,7 +26,8 @@ const scenario = {
   pendingStatus: 9,
   flood: 10,
   secret: 11,
-  headerOnly: 12
+  headerOnly: 12,
+  statusHangs: 13
 } as const
 const SECRET = 'not an Origin credential'
 const CONTINUATION_LIMIT = 800
@@ -34,6 +35,7 @@ const EVIDENCE_LIMIT = 2_097_152
 const EVIDENCE_SLACK = 4096
 const STATUS_EVIDENCE_BOUND = 300_000
 const STATUS_EXCERPT_LIMIT = 8400
+const STATUS_DROPPED_LINE = 2000
 const PERMISSION_BITS = 0o777
 const PRIVATE_FILE_MODE = 0o600
 const CHECKS_ARGV = (pr: number) => ['pr', 'checks', String(pr), '--watch', '--color=never']
@@ -233,17 +235,24 @@ test('status-only reads the Origin status once and never starts the watch', asyn
   expect(await readFile(response.evidence, 'utf8')).toContain('Meets approvals:     yes')
 })
 
-test('a long status keeps its start and its checks for the model and everything the CLI printed as evidence', async () => {
+test('a long status keeps its start and its checks for the model and says what the bounded evidence lost', async () => {
   const h = await harness()
   const response = await h.run({ ...origin, pr: scenario.hugeDescription, statusOnly: true })
   expect(response.output?.length).toBeLessThanOrEqual(STATUS_EXCERPT_LIMIT)
   expect(response.output).toContain('Widget fix #7')
-  expect(response.output).toMatch(/\[\.\.\. \d+ characters omitted; the full text is in the evidence file \.\.\.\]/)
   expect(response.output).toContain('Meets approvals:     yes')
   const evidence = await readFile(response.evidence, 'utf8')
   expect(evidence).toContain('line 100 ')
-  expect(evidence).toMatch(/\[\.\.\. \d+ lines omitted \.\.\.\]/)
   expect(evidence).toContain('Meets approvals:     yes')
+  const lost = /\[\.\.\. (\d+) lines omitted \.\.\.\]/.exec(evidence)?.[1]
+  assert(lost !== undefined, 'the evidence file should mark the lines it dropped')
+  expect(evidence).not.toContain(`line ${STATUS_DROPPED_LINE} `)
+  expect(response.output).toMatch(
+    new RegExp(
+      `\\[\\.\\.\\. \\d+ characters omitted; they are in the evidence file, which itself omits ${lost} lines of the CLI output \\.\\.\\.\\]`
+    )
+  )
+  expect(response.output).not.toContain('full text')
   expect((await stat(response.evidence)).size).toBeLessThan(STATUS_EVIDENCE_BOUND)
 })
 
@@ -323,7 +332,7 @@ test('a background Origin watch wakes the parent once with a bounded pointer to 
   const content = String(message.content)
   expect(content).toContain(`PR watch ${id} finished: 2 checks, 1 failed (exit 1).`)
   expect(content).toContain(`The Origin output for #2 is in ${join(h.evidenceDir, `${id}.log`)}.`)
-  expect(content).toContain('re-read live state with `origin pr view 2 --checks` before acting')
+  expect(content).toContain('re-read live state with `origin pr view 2 --checks --repo=acme/widgets` before acting')
   expect(content.length).toBeLessThanOrEqual(CONTINUATION_LIMIT)
   expect(message.details).toMatchObject({ id, outcome: 'completed', exitCode: 1 })
   expect(await readJson(join(h.evidenceDir, `${id}.status.json`))).toMatchObject({
@@ -343,6 +352,7 @@ test('a failed background watch still wakes the parent and says that it failed',
   expect(String(message.content)).toContain(
     `PR watch ${started.id} finished: failed: origin exited (1) before the checks`
   )
+  expect(String(message.content)).toContain('re-read live state with `origin pr view 4 --checks` before acting')
   expect(await readJson(join(h.evidenceDir, `${started.id}.status.json`))).toMatchObject({
     state: 'failed',
     stderr: expect.stringContaining('Not authenticated')
@@ -384,6 +394,38 @@ test('foreground cancellation and session shutdown stop the Origin process', asy
   expect(alive(second)).toBe(false)
   expect(h.sent).toStrictEqual([])
   expect(h.statuses.filter(([key]) => key === `pstack-watch-${background.id}`).at(-1)?.[1]).toBeUndefined()
+})
+
+test('cancelling during the final status read cancels the watch instead of reporting it completed', async () => {
+  const h = await harness()
+  const controller = new AbortController()
+  const pending = h.call({ ...origin, pr: scenario.statusHangs }, controller.signal)
+  await vi.waitFor(async () =>
+    expect((await h.calls()).map((entry) => entry.argv[1])).toStrictEqual(['checks', 'view'])
+  )
+  const view = (await h.calls())[1]?.pid ?? 0
+  expect(alive(view)).toBe(true)
+  controller.abort()
+
+  const response = parse(await pending.done)
+  expect(response).toMatchObject({ outcome: 'cancelled', isError: true })
+  expect(response.exitCode).toBeUndefined()
+  expect(response.snapshotError).toBeUndefined()
+  expect(response.output).toBeUndefined()
+  expect(alive(view)).toBe(false)
+  expect(h.entries).toStrictEqual([])
+  expect(await readJson(join(h.evidenceDir, `${response.id}.status.json`))).toMatchObject({ state: 'cancelled' })
+})
+
+test('stopping a background watch during its final status read keeps a cancelled result and never wakes', async () => {
+  const h = await harness()
+  const started = parseHandle(await h.call({ ...origin, pr: scenario.statusHangs, background: true }).done)
+  const id = String(started.id)
+  await vi.waitFor(async () => expect(await h.calls()).toHaveLength(2))
+  expect(parseHandle(await h.call({ action: 'stop', id }).done)).toMatchObject({ id, outcome: 'cancelled' })
+  expect(parse(await h.call({ action: 'list', id }).done)).toMatchObject({ id, outcome: 'cancelled', isError: true })
+  expect(h.sent).toStrictEqual([])
+  expect(h.entries).toStrictEqual([])
 })
 
 test('the local cap ends an Origin watch that never finishes and skips the status read', async () => {

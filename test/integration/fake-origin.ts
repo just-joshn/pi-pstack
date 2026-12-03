@@ -128,6 +128,7 @@ if (group + ' ' + subcommand === 'pr checks') {
   ;(watching[pr] ?? watching[1])()
 } else {
   if (pr === 8) fail('Error: server unavailable')
-  view(pr === 9 ? PENDING : MIXED)
+  if (pr === 13) hang()
+  else view(pr === 9 ? PENDING : MIXED)
 }
 `

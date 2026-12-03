@@ -33,6 +33,7 @@ export function slackTrigger(channel: string, messageTs: string, threadTs = ''):
 }
 
 const thinkingLevels = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+export const isSlackTs = (value: unknown): value is string => typeof value === 'string' && /^\d+\.\d+$/.test(value)
 const hasText = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
 const optionalModel = (value: unknown): value is string | undefined =>
   value === undefined || (hasText(value) && !value.startsWith('-') && !value.includes('\0'))
@@ -106,7 +107,7 @@ export async function readEvent(
   if (
     !isRecord(trigger) ||
     trigger.source_channel_id !== job.config.sourceChannel ||
-    !hasText(trigger.message_ts) ||
+    !isSlackTs(trigger.message_ts) ||
     (thread !== '' && thread !== trigger.message_ts)
   )
     throw Error('Event is not a new top-level report in the configured source channel')

@@ -1,14 +1,15 @@
 import { spawn, type SpawnOptions } from 'node:child_process'
 import { createHash, createHmac } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { lstat, mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
+import { createConnection, createServer, type Server } from 'node:net'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { atomicWrite } from '../lib/fs.ts'
 import { hasErrorCode, isRecord, parseJson } from '../lib/validation.ts'
-import { readJob, slackTrigger, type SlackTrigger } from './job-input.ts'
+import { isSlackTs, readJob, slackTrigger, type SlackTrigger } from './job-input.ts'
 
 export type SlackMessage = { readonly ts: string } & Partial<Record<'thread_ts' | 'subtype', string>>
 export interface Watched {
@@ -21,9 +22,13 @@ export type RunnerChild = EventEmitter & {
   unref: () => void
 }
 export interface WatchIo {
-  history: (channel: string, oldest: string) => Promise<SlackMessage[]>
+  history: (channel: string, oldest: string, signal?: AbortSignal) => Promise<SlackMessage[]>
   dispatch: (job: string, trigger: SlackTrigger) => Promise<void>
   now: () => number
+}
+
+export class FatalWatchError extends Error {
+  readonly fatal = true
 }
 
 const privateDirectoryMode = 0o700
@@ -31,34 +36,84 @@ const privateFileMode = 0o600
 const millisecondsPerSecond = 1000
 const slackTimestampPrecision = 6
 const admissionTimeoutMs = 10_000
-const claimPortBase = 49152
-const claimPortRange = 16384
+const slackRequestTimeoutMs = 30_000
+const maxHistoryPages = 50
+const maxHistoryMessages = 10_000
+const unixClaimHashHexLength = 24
+const httpUnauthorized = 401
+const httpForbidden = 403
+const fatalHttpStatuses = new Set([httpUnauthorized, httpForbidden])
+const fatalSlackErrors = new Set([
+  'not_authed',
+  'invalid_auth',
+  'account_inactive',
+  'token_revoked',
+  'token_expired',
+  'no_permission',
+  'missing_scope',
+  'channel_not_found',
+  'not_in_channel',
+  'is_archived',
+  'invalid_arguments'
+])
 const ignoreError = () => undefined
 
 const isMessage = (value: unknown): value is SlackMessage =>
   isRecord(value) &&
-  typeof value.ts === 'string' &&
-  ['thread_ts', 'subtype'].every((key) => value[key] === undefined || typeof value[key] === 'string')
+  isSlackTs(value.ts) &&
+  (value.thread_ts === undefined || isSlackTs(value.thread_ts)) &&
+  (value.subtype === undefined || typeof value.subtype === 'string')
 // Slack gives a person's post no subtype and a file upload `file_share`; joins, edits and bot posts have others.
 const isReport = (m: SlackMessage) =>
   (m.thread_ts === undefined || m.thread_ts === m.ts) && (m.subtype === undefined || m.subtype === 'file_share')
 const oldestFirst = (a: SlackMessage, b: SlackMessage) => a.ts.localeCompare(b.ts, undefined, { numeric: true })
 
-export function slackHistory(token: string, fetcher: typeof fetch = fetch): WatchIo['history'] {
-  return async (channel, oldest) => {
+export function slackHistory(
+  token: string,
+  fetcher: typeof fetch = fetch,
+  timeoutMs = slackRequestTimeoutMs
+): WatchIo['history'] {
+  return async (channel, oldest, signal) => {
     const messages: SlackMessage[] = []
+    const seenCursors = new Set<string>()
     let cursor = ''
+    let pages = 0
     do {
+      signal?.throwIfAborted()
+      if (pages >= maxHistoryPages) throw Error(`Slack conversations.history exceeded ${maxHistoryPages} pages`)
+      pages += 1
       const query = new URLSearchParams({ channel, oldest, limit: '200', cursor })
+      const requestSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs)
       const response = await fetcher(`https://slack.com/api/conversations.history?${query.toString()}`, {
-        headers: { authorization: `Bearer ${token}` }
+        headers: { authorization: `Bearer ${token}` },
+        signal: requestSignal
       })
+      if (!response.ok) {
+        const message = `Slack conversations.history failed: ${response.status}`
+        if (fatalHttpStatuses.has(response.status)) throw new FatalWatchError(message)
+        throw Error(message)
+      }
       const page = parseJson(await response.text(), 'Slack response')
-      if (!isRecord(page) || page.ok !== true || !Array.isArray(page.messages))
-        throw Error(`Slack conversations.history failed: ${isRecord(page) ? String(page.error) : response.status}`)
-      messages.push(...page.messages.filter(isMessage))
+      if (!isRecord(page) || page.ok !== true || !Array.isArray(page.messages)) {
+        const reason = isRecord(page) ? String(page.error) : String(response.status)
+        const message = `Slack conversations.history failed: ${reason}`
+        if (fatalSlackErrors.has(reason)) throw new FatalWatchError(message)
+        throw Error(message)
+      }
+      if (messages.length + page.messages.length > maxHistoryMessages)
+        throw Error(`Slack conversations.history exceeded ${maxHistoryMessages} messages`)
+      for (const entry of page.messages) {
+        if (!isMessage(entry)) throw Error('Slack conversations.history returned a malformed message')
+        messages.push(entry)
+      }
       const meta = page.response_metadata
       cursor = isRecord(meta) && typeof meta.next_cursor === 'string' ? meta.next_cursor : ''
+      if (cursor) {
+        if (seenCursors.has(cursor)) throw Error('Slack conversations.history returned a repeated cursor')
+        seenCursors.add(cursor)
+      }
     } while (cursor)
     return messages
   }
@@ -67,21 +122,24 @@ export function slackHistory(token: string, fetcher: typeof fetch = fetch): Watc
 const slackTimestamp = (milliseconds: number) => (milliseconds / millisecondsPerSecond).toFixed(slackTimestampPrecision)
 
 type State = Record<string, string>
-const isCursors = (value: unknown): value is State =>
-  isRecord(value) && Object.values(value).every((ts) => typeof ts === 'string' && /^\d+\.\d+$/.test(ts))
+const isCursors = (value: unknown): value is State => isRecord(value) && Object.values(value).every(isSlackTs)
 async function readState(path: string): Promise<State> {
   try {
     const saved = parseJson(await readFile(path, 'utf8'), path)
     const channels = isRecord(saved) ? saved.channels : undefined
-    if (!isCursors(channels)) throw Error(`Invalid watcher state in ${path}; fix or delete it`)
+    if (!isCursors(channels)) throw new FatalWatchError(`Invalid watcher state in ${path}; fix or delete it`)
     return channels
   } catch (error) {
     if (hasErrorCode(error, 'ENOENT')) return {}
+    if (error instanceof FatalWatchError) throw error
+    if (error instanceof Error && error.message.startsWith('Invalid JSON in '))
+      throw new FatalWatchError(error.message, { cause: error })
     throw error
   }
 }
 
-export async function pollOnce(jobs: readonly Watched[], statePath: string, io: WatchIo) {
+export async function pollOnce(jobs: readonly Watched[], statePath: string, io: WatchIo, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   const state = await readState(statePath)
   const save = () => atomicWrite(statePath, `${JSON.stringify({ channels: state }, null, 2)}\n`)
   const channels = [...new Set(jobs.map((j) => j.channel))]
@@ -90,11 +148,14 @@ export async function pollOnce(jobs: readonly Watched[], statePath: string, io: 
   await save()
   const started: { job: string; ts: string }[] = []
   for (const channel of known) {
+    signal?.throwIfAborted()
     const oldest = state[channel] ?? ''
-    const history = await io.history(channel, oldest)
+    const history = await io.history(channel, oldest, signal)
+    signal?.throwIfAborted()
     const sorted = history.filter((m) => oldestFirst({ ts: oldest }, m) < 0).toSorted(oldestFirst)
     const watched = jobs.filter((job) => job.channel === channel)
     for (const message of sorted) {
+      signal?.throwIfAborted()
       if (!isReport(message)) continue
       const trigger = slackTrigger(channel, message.ts)
       for (const job of watched) {
@@ -116,6 +177,7 @@ export async function pollOnce(jobs: readonly Watched[], statePath: string, io: 
 const runner = fileURLToPath(new URL('run-job.mjs', import.meta.url))
 
 export async function writeTriggerEvent(secret: string, job: string, trigger: SlackTrigger) {
+  if (!isSlackTs(trigger.message_ts)) throw new FatalWatchError('Invalid Slack message timestamp')
   const payload = JSON.stringify(trigger)
   const signature = createHmac('sha256', secret).update(payload).digest('hex')
   const events = join(dirname(job), 'events')
@@ -185,27 +247,80 @@ export async function watchedJobs(paths: readonly string[]): Promise<Watched[]> 
   )
 }
 
-export async function claimState(statePath: string) {
-  const canonical = join(await realpath(dirname(statePath)), basename(statePath))
-  const hash = createHash('sha256').update(canonical).digest()
-  // Windows can reserve TCP port ranges. A named pipe also releases its claim on process exit.
-  const address =
-    process.platform === 'win32'
-      ? { path: String.raw`\\.\pipe\pstack-slack-${hash.toString('hex')}` }
-      : { port: claimPortBase + (hash.readUInt16BE(0) % claimPortRange), host: '127.0.0.1' }
+function listenOnPath(path: string): Promise<Server> {
   const server = createServer((socket) => socket.end())
-  try {
-    await new Promise<void>((done, reject) => {
-      server.once('error', reject)
-      server.listen(address, done)
+  return new Promise<Server>((done, reject) => {
+    const onError = (error: Error) => reject(error)
+    server.once('error', onError)
+    server.listen({ path }, () => {
+      server.off('error', onError)
+      done(server)
     })
+  })
+}
+
+function probeUnixSocket(sockPath: string): Promise<'live' | 'stale' | 'missing'> {
+  return new Promise((resolve, reject) => {
+    const client = createConnection(sockPath)
+    client.once('connect', () => {
+      client.destroy()
+      resolve('live')
+    })
+    client.once('error', (error) => {
+      client.destroy()
+      if (hasErrorCode(error, 'ECONNREFUSED')) resolve('stale')
+      else if (hasErrorCode(error, 'ENOENT')) resolve('missing')
+      else reject(error)
+    })
+  })
+}
+
+async function unixClaimDir() {
+  const uid = process.getuid?.()
+  const dir = join(tmpdir(), `pstack-w-${uid ?? 'u'}`)
+  await mkdir(dir, { recursive: true, mode: privateDirectoryMode })
+  const info = await lstat(dir)
+  if (!info.isDirectory() || (uid !== undefined && info.uid !== uid) || (info.mode & 0o077) !== 0)
+    throw Error(`Unsafe watcher claim directory: ${dir}`)
+  return dir
+}
+
+const alreadyClaimed = (statePath: string, resource: string, cause: unknown) =>
+  Error(`Another watcher uses ${statePath} (${resource} is taken); run one watcher for its jobs`, { cause })
+
+async function claimUnixSocket(statePath: string, sockPath: string): Promise<Server> {
+  try {
+    return await listenOnPath(sockPath)
   } catch (error) {
     if (!hasErrorCode(error, 'EADDRINUSE')) throw error
-    const resource = address.path ? 'named pipe' : `port ${address.port}`
-    throw Error(`Another watcher uses ${statePath} (${resource} is taken); run one watcher for its jobs`, {
-      cause: error
-    })
+    const state = await probeUnixSocket(sockPath)
+    if (state === 'live') throw alreadyClaimed(statePath, 'socket', error)
+    if (state === 'stale') {
+      await unlink(sockPath).catch((unlinkError) => {
+        if (!hasErrorCode(unlinkError, 'ENOENT')) throw unlinkError
+      })
+    }
+    try {
+      return await listenOnPath(sockPath)
+    } catch (retryError) {
+      if (hasErrorCode(retryError, 'EADDRINUSE')) throw alreadyClaimed(statePath, 'socket', retryError)
+      throw retryError
+    }
   }
+}
+
+export async function claimState(statePath: string) {
+  const canonical = join(await realpath(dirname(statePath)), basename(statePath))
+  const hash = createHash('sha256').update(canonical).digest('hex')
+  const server =
+    process.platform === 'win32'
+      ? await listenOnPath(String.raw`\\.\pipe\pstack-slack-${hash}`).catch((error) => {
+          if (!hasErrorCode(error, 'EADDRINUSE')) throw error
+          throw alreadyClaimed(statePath, 'named pipe', error)
+        })
+      : await claimUnixSocket(statePath, join(await unixClaimDir(), `${hash.slice(0, unixClaimHashHexLength)}.sock`))
   server.unref()
-  return () => new Promise<void>((done) => server.close(() => done()))
+  return async () => {
+    await new Promise<void>((done) => server.close(() => done()))
+  }
 }

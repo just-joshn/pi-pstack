@@ -29,7 +29,10 @@ export async function main(request) {
   /** @type {Announce | undefined} */
   const announce =
     process.send && process.connected
-      ? (message) => new Promise((done) => process.send?.(message, () => done()))
+      ? (message) =>
+          new Promise((done, reject) => {
+            process.send?.(message, (error) => (error ? reject(error) : done()))
+          })
       : undefined
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)

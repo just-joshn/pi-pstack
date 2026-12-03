@@ -126,12 +126,12 @@ function readRequestLine(stdin, signal) {
     const onData = (chunk) => {
       buffer += String(chunk)
       const newline = buffer.indexOf('\n')
-      if (newline !== -1) {
-        stop()
-        resolve(buffer.slice(0, newline))
-      } else if (buffer.length > MAX_REQUEST_CHARS) {
+      if (newline > MAX_REQUEST_CHARS || (newline === -1 && buffer.length > MAX_REQUEST_CHARS)) {
         stop()
         reject(new Error('request is too large'))
+      } else if (newline !== -1) {
+        stop()
+        resolve(buffer.slice(0, newline))
       }
     }
     const onEnd = () => {

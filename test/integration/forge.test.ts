@@ -578,3 +578,37 @@ test('a PR merged into a non-trunk base is not recognized as landed on retry', a
   await expect(() => h.ship()).rejects.toThrow(/No verified merge-ready prefix/)
   expect(h.attempts).toStrictEqual([])
 })
+
+test('preview bounds concurrent PR lookups', async () => {
+  let inFlight = 0
+  let peak = 0
+  const many = Array.from({ length: 10 }, (_, i) => ({
+    number: i + 1,
+    head,
+    evidence: 'checked',
+    independent: true
+  }))
+  const h = host({
+    confirm: () => false,
+    execute: async (_bin, args) => {
+      if (args[0] === 'repo') return repoView('main')
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise((done) => setTimeout(done, 10))
+      inFlight -= 1
+      const number = Number(args[2])
+      return {
+        code: 0,
+        stderr: '',
+        stdout: JSON.stringify({
+          ...readyPr(number),
+          url: `${baseUrl}${number}`,
+          headRefOid: head
+        })
+      }
+    }
+  })
+  await startShipping(h, 'Merge bounded stack')
+  await expect(() => h.call('pstack_ship', { proofs: many })).rejects.toThrow(/Merge not authorized/)
+  expect(peak).toBeLessThanOrEqual(PR_CALLS)
+})

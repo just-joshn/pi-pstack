@@ -24,6 +24,7 @@ const REPEATS = 500
 const EXCERPT_HEAD = 2048
 const EXCERPT_TAIL = 6144
 const EXCERPT_OMITTED = 5000
+const EXCERPT_DROPPED = 37
 const PR_NUMBER = 12
 const PASSING_LINES = 5
 const HEAD = 'a'.repeat(SHA_LENGTH)
@@ -217,6 +218,9 @@ test('a long text keeps its start and end around one marker, and a short one is 
   const cut = excerpt(long)
   expect(cut.startsWith('h'.repeat(EXCERPT_HEAD))).toBe(true)
   expect(cut.endsWith('t'.repeat(EXCERPT_TAIL))).toBe(true)
-  expect(cut).toContain(`[... ${EXCERPT_OMITTED} characters omitted; the full text is in the evidence file ...]`)
+  expect(cut).toContain(`[... ${EXCERPT_OMITTED} characters omitted; they are in the evidence file ...]`)
   expect(cut).not.toContain('mmm')
+  expect(excerpt(long, EXCERPT_DROPPED)).toContain(
+    `[... ${EXCERPT_OMITTED} characters omitted; they are in the evidence file, which itself omits ${EXCERPT_DROPPED} lines of the CLI output ...]`
+  )
 })

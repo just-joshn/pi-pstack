@@ -1,21 +1,26 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
-import { link, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { Server } from 'node:net'
-import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 
 import { expect, test, vi } from 'vitest'
 import type { SlackTrigger } from '../../src/jobs/job-input.ts'
 import { readEvent, readJob } from '../../src/jobs/job-input.ts'
 import {
   claimState,
+  FatalWatchError,
   pollOnce,
   type SlackMessage,
   slackHistory,
   startRun,
   type WatchIo,
-  watchedJobs
+  watchedJobs,
+  writeTriggerEvent
 } from '../../src/jobs/slack-watch.ts'
+import { watchSlack } from '../../src/jobs/watch-slack.ts'
 import * as fsLib from '../../src/lib/fs.ts'
 import { sandbox } from './host.ts'
 
@@ -135,18 +140,19 @@ test('history reads every page of conversations.history with the token', async (
   const pages = [
     {
       ok: true,
-      messages: [{ ts: '2' }, 'noise', { ts: 3 }],
+      messages: [{ ts: '2.000000' }],
       [responseMetadataKey]: { [nextCursorKey]: 'n' }
     },
-    { ok: true, messages: [{ ts: '1', subtype: 'file_share' }] }
+    { ok: true, messages: [{ ts: '1.000000', subtype: 'file_share' }] }
   ]
   const fetcher: typeof fetch = async (url, init) => {
     urls.push(new URL(url instanceof Request ? url.url : url))
     expect(init?.headers).toStrictEqual({ authorization: 'Bearer xoxb-t' })
+    expect(init?.signal).toBeInstanceOf(AbortSignal)
     return new Response(JSON.stringify(pages[urls.length - 1]))
   }
   const messages = await slackHistory('xoxb-t', fetcher)('C1', '0.5')
-  expect(messages).toStrictEqual([{ ts: '2' }, { ts: '1', subtype: 'file_share' }])
+  expect(messages).toStrictEqual([{ ts: '2.000000' }, { ts: '1.000000', subtype: 'file_share' }])
   expect(urls[0]?.pathname).toBe('/api/conversations.history')
   expect(urls[0]?.searchParams.get('oldest')).toBe('0.5')
   expect(urls[1]?.searchParams.get('cursor')).toBe('n')
@@ -154,8 +160,24 @@ test('history reads every page of conversations.history with the token', async (
 
 const reply = (body: string, status = 200) => slackHistory('t', async () => new Response(body, { status }))
 test("a Slack error names Slack's reason or the HTTP status", async () => {
-  await expect(reply('{"ok":false,"error":"not_in_channel"}')('C1', '0')).rejects.toThrow(/not_in_channel/)
-  await expect(reply('[]', badGateway)('C1', '0')).rejects.toThrow(/failed: 502/)
+  await expect(reply('{"ok":false,"error":"not_in_channel"}')('C1', '0.0')).rejects.toThrow(/not_in_channel/)
+  await expect(reply('<html>502</html>', badGateway)('C1', '0.0')).rejects.toThrow(/failed: 502/)
+})
+
+test('history rejects malformed messages, non-timestamp ts, repeated cursors, and path-traversal triggers', async () => {
+  for (const messages of [['noise'], [{ ts: 3 }], [{ ts: '../escape' }], [{ ts: '1.0', [threadTsKey]: '../x' }]]) {
+    await expect(reply(JSON.stringify({ ok: true, messages }))('C1', '0.0')).rejects.toThrow(/malformed message/)
+  }
+  const looping = slackHistory(
+    't',
+    async () =>
+      new Response(JSON.stringify({ ok: true, messages: [], [responseMetadataKey]: { [nextCursorKey]: 'same' } }))
+  )
+  await expect(looping('C1', '0.0')).rejects.toThrow(/repeated cursor/)
+  const dir = await folder()
+  await expect(writeTriggerEvent('secret', join(dir, 'job.json'), slackTrigger('C1', '../../escape'))).rejects.toThrow(
+    /Invalid Slack message timestamp/
+  )
 })
 
 test('a real runner rejected before admission leaves the report cursor unchanged', async () => {
@@ -424,4 +446,146 @@ test('an empty or malformed saved cursor stops the watcher instead of replaying 
     await expect(pollOnce([{ path: 'a.json', channel: 'C1' }], state, io)).rejects.toThrow(/Invalid watcher state/)
     expect(started.length).toBe(0)
   }
+})
+
+test('watch-slack exits on fatal errors, backs off on transient errors, and releases on abort', async () => {
+  const dir = await folder()
+  const jobFile = join(dir, 'benny.json')
+  const statePath = join(dir, 'watch-state.json')
+  await writeFile(jobFile, JSON.stringify(benny('C1')))
+  await writeFile(statePath, JSON.stringify(cursors(['C1', '100.000000'])))
+  const intervalSeconds = 5
+  const baseDelayMs = 5000
+  const firstBackoffMs = 10_000
+  const secondBackoffMs = 20_000
+  const stopAfterWaits = 3
+  let released = 0
+  const fatalCode = await watchSlack(
+    { once: false, intervalSeconds, paths: [jobFile] },
+    {
+      claim: async () => async () => {
+        released += 1
+      },
+      io: {
+        history: async () => {
+          throw new FatalWatchError('Slack conversations.history failed: invalid_auth')
+        },
+        dispatch: async () => undefined,
+        now: () => nowMs
+      },
+      log: () => undefined
+    }
+  )
+  expect(fatalCode).toBe(1)
+  expect(released).toBe(1)
+
+  const delays: number[] = []
+  const controller = new AbortController()
+  let polls = 0
+  const stoppedCode = await watchSlack(
+    { once: false, intervalSeconds, paths: [jobFile] },
+    {
+      claim: async () => async () => {
+        released += 1
+      },
+      signal: controller.signal,
+      io: {
+        history: async () => {
+          polls += 1
+          if (polls <= 2) throw Error('transient outage')
+          return []
+        },
+        dispatch: async () => undefined,
+        now: () => nowMs
+      },
+      log: () => undefined,
+      wait: async (ms, signal) => {
+        delays.push(ms)
+        if (delays.length >= stopAfterWaits) {
+          controller.abort()
+          signal?.throwIfAborted()
+        }
+      }
+    }
+  )
+  expect(stoppedCode).toBe(0)
+  expect(released).toBe(2)
+  expect(delays).toEqual([firstBackoffMs, secondBackoffMs, baseDelayMs])
+})
+
+test('watchSlack uses default stdout logging and real abortable sleep when deps omit them', async () => {
+  const dir = await folder()
+  const jobPath = join(dir, 'job.json')
+  const statePath = join(dir, 'watch-state.json')
+  await writeFile(jobPath, JSON.stringify(benny('C1')))
+  await writeFile(statePath, JSON.stringify(cursors(['C1', '100.000000'])))
+  const controller = new AbortController()
+  const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+  const pollIntervalSeconds = 0.01
+  let polls = 0
+  const io = {
+    history: vi.fn(async () => {
+      polls += 1
+      if (polls === 1) return [{ ts: '1700000001.000000' }]
+      controller.abort()
+      return []
+    }),
+    dispatch: vi.fn(async () => undefined),
+    now: () => nowMs
+  }
+  try {
+    const code = await watchSlack(
+      { once: false, intervalSeconds: pollIntervalSeconds, paths: [jobPath] },
+      { io, signal: controller.signal }
+    )
+    expect(code).toBe(0)
+    expect(polls).toBe(2)
+    expect(stdoutSpy).toHaveBeenCalled()
+  } finally {
+    stdoutSpy.mockRestore()
+  }
+})
+
+test('slackHistory rejects malformed thread_ts, HTTP errors, and claimState recovers a stale Unix socket', async () => {
+  const okStatus = 200
+  const unauthorizedStatus = 401
+  const serverErrorStatus = 500
+  const history = slackHistory(
+    'xoxb-test',
+    async () =>
+      new Response(JSON.stringify({ ok: true, messages: [{ ts: '1700000001.000000', ['thread_ts']: '../bad' }] }), {
+        status: okStatus
+      })
+  )
+  await expect(history('C123', '0.0')).rejects.toThrow(/malformed message/)
+  const unauthorized = slackHistory('xoxb-test', async () => new Response('denied', { status: unauthorizedStatus }))
+  await expect(unauthorized('C123', '0.0')).rejects.toBeInstanceOf(FatalWatchError)
+  const serverError = slackHistory('xoxb-test', async () => new Response('down', { status: serverErrorStatus }))
+  await expect(serverError('C123', '0.0')).rejects.toThrow(/failed: 500/)
+
+  const dir = await folder()
+  const statePath = join(dir, 'watch-state.json')
+  const canonical = join(await realpath(dirname(statePath)), 'watch-state.json')
+  const hashHexLength = 24
+  const hash = createHash('sha256').update(canonical).digest('hex').slice(0, hashHexLength)
+  const uid = process.getuid?.()
+  const claimDir = join(tmpdir(), `pstack-w-${uid ?? 'u'}`)
+  const privateDirMode = 0o700
+  await mkdir(claimDir, { recursive: true, mode: privateDirMode })
+  const sockPath = join(claimDir, `${hash}.sock`)
+  await new Promise<void>((resolve) => {
+    const child = spawn(
+      process.execPath,
+      [
+        '-e',
+        'const net = require("node:net"); net.createServer().listen(process.argv[1], () => process.kill(process.pid, "SIGKILL"))',
+        sockPath
+      ],
+      { stdio: 'ignore' }
+    )
+    child.once('exit', () => resolve())
+  })
+  const release = await claimState(statePath)
+  await expect(claimState(statePath)).rejects.toThrow(/Another watcher uses/)
+  await release()
 })

@@ -46,12 +46,12 @@ const receipt = (saved: string) => parseFixture(receiptShape, JSON.parse(saved))
 
 const fakePi = `if (process.argv.includes("rpc")) {
   if (process.env.PSTACK_EVENT_SECRET || process.env.PSTACK_SLACK_TRIGGER_TOKEN) {
-    console.log(JSON.stringify({ id: "check", data: { commands: [] } }));
+    console.log(JSON.stringify({ id: "check", success: true, data: { commands: [] } }));
     return;
   }
   const scope = process.env.PSTACK_TEST_SCOPE ?? "project";
   const commands = ${JSON.stringify(sharedSkills)}.map((s) => ({ name: "skill:" + s, sourceInfo: { scope, path: "/pstack/" + s + "/SKILL.md" } }));
-  console.log(JSON.stringify({ id: "check", data: { commands } }));
+  console.log(JSON.stringify({ id: "check", success: true, data: { commands } }));
   return;
 }
 const prompt = require("node:fs").readFileSync(0, "utf8");
@@ -273,7 +273,8 @@ test('a branch that cannot be checked out is a run that never started', jobTimeo
   expect(failed.status).not.toBe(0)
   const result = receipt(await readFile(join(outcome(failed.stdout).runDir, 'result.json'), 'utf8'))
   expect(result.status).toBe('not-started')
-  expect(result.error ?? '').toMatch(/Could not check out origin\/gone/)
+  expect(result.error ?? '').toMatch(/Could not check out origin\/gone.*: /)
+  expect(result.error ?? '').not.toMatch(/unknown error/)
 })
 
 test('a child startup failure does not print the event or the child argument list', jobTimeout, async () => {

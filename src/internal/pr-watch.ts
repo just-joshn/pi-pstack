@@ -168,12 +168,13 @@ function planOrigin(p: WatchParams, timeoutSeconds: number): PlannedWatch {
         payload: outcome.output !== undefined ? { output: outcome.output } : undefined
       }
     },
-    continuationNote: (report) => originContinuationNote(report.pr, report.evidence)
+    continuationNote: (report) => originContinuationNote(target, report.evidence)
   }
 }
 
 function planGithub(p: WatchParams, timeoutSeconds: number, graceMs: number): PlannedWatch {
-  const { mode, argv } = githubWatchArgv(p)
+  // The watcher gets the effective cap so it can end with its own TIMEOUT verdict before the grace-extended kill.
+  const { mode, argv } = githubWatchArgv({ ...p, timeoutSeconds })
   const hardTimeoutMs = timeoutSeconds * MILLISECONDS_PER_SECOND + graceMs
   return {
     forge: 'github',
