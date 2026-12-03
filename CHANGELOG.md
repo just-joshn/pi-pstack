@@ -1,6 +1,23 @@
 # Changelog
 
-## 0.6.0 (Unreleased)
+## 0.6.1 (Unreleased)
+
+FIXED:
+
+- SDK workers keep project resources untrusted and shut down extensions before releasing the writer claim. Background settlement and late cleanup failures are reported. Remote report truncation no longer points to a missing transcript.
+- Setup preserves explicit choices in the canonical model config. The previous `/poteto-mode on` and `/poteto-mode off` spellings still toggle mode. A paused run with an incomplete checkpoint cannot resume until the hold is resolved.
+- Origin watches preserve the selected repository in recheck instructions, report cancellation during the final snapshot, and identify omitted evidence. GitHub watches produce a terminal verdict on the default timeout.
+- Lean facts generated in a separate output directory can be replayed against their original source.
+- Guarded workers, `signalGroup`, and Statechart `killGroup` validate process group IDs before signalling, propagate guard receipt write failures, clear timers on error, and treat corrupted receipts as unreadable.
+- `checkpoints()` preserves `wake` when clearing a plan; `reopen()` releases the SQLite root lock when a restored wake cannot run; headless RPC supervision only suppresses `SQLITE_BUSY` contention and rethrows unexpected errors.
+- Terminal renderers in `src/ui.ts` sanitize and bound untrusted tool arguments, errors, and verification text. Model probe, worker store, and PR forge subprocess fan-out is bounded with `pool`.
+- `loadResumableWorker` enforces canonical `realpath` containment; `readPlaybook` validates route names; `parseTarget` stores trimmed repository URLs; `filteredEnv` gives `forced` entries precedence over inherited variables.
+- Slack watcher and Benny job runners validate Slack timestamps, bound history pagination and RPC stdout/stderr, enforce HTTP and git timeouts, recover stale Unix domain socket claims, handle `SIGINT`/`SIGTERM`, and fail fast on fatal errors and unknown CLI flags.
+- `remote-runner.mjs` enforces `MAX_REQUEST_CHARS` even when a chunk contains a newline; `git.probe`, `untrackedPatches`, and `probeRemote` propagate `AbortSignal` cancellations; `resolveExecutable` ignores directories on `PATH`.
+- `watch-pr` guards `orderStack()` against base-branch cycles, bounds subprocess output and timeouts, caps GraphQL pagination, validates `--owner`/`--repo` and rollup node statuses, and makes `clock.sleep` abort-aware. `worktree-audit.sh` fails fast on PR lookup failures and uses fixed-string NUL-delimited `rg` matching.
+- Statechart closes `joined` and `runToFiles` file descriptors deterministically, streams bounded `tail()` and `sanyErrors()` output, bounds interval expansion in views, checks post-install `mise` status, prevents `nearestExisting()` infinite loops, and hardens Lean toolchain resolution and `Extract.lean` failure handling.
+
+## 0.6.0 (2026-12-01)
 
 BREAKING CHANGES:
 

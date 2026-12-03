@@ -1,6 +1,6 @@
 {
   "name": "pi-pstack-workflow-kit",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Native pstack and Team Kit workflows for Pi",
   "homepage": "https://github.com/just-joshn/pi-pstack#readme",
   "bugs": {
