@@ -5,8 +5,8 @@ set -euo pipefail
 : "${GH_REPO:?GH_REPO must be set}"
 : "${GH_TOKEN:?GH_TOKEN must be set}"
 
-if [[ $GH_REPO != just-joshn/pi-pstack ]]; then
-  echo 'Release sync can only write to just-joshn/pi-pstack' >&2
+if [[ $GH_REPO != just-joshn/pstack-pi-adaptor ]]; then
+  echo 'Release sync can only write to just-joshn/pstack-pi-adaptor' >&2
   exit 1
 fi
 

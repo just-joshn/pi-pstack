@@ -4,7 +4,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
-export MOCK_DIR="$tmp" GH_REPO=just-joshn/pi-pstack GH_TOKEN=test PATH="$tmp/bin:$PATH"
+export MOCK_DIR="$tmp" GH_REPO=just-joshn/pstack-pi-adaptor GH_TOKEN=test PATH="$tmp/bin:$PATH"
 sha=0123456789012345678901234567890123456789
 other=1111111111111111111111111111111111111111
 notes=$(printf 'note\n%s(touch %s/injected)\nX' '$' "$tmp")
@@ -36,7 +36,7 @@ if [[ $1 == api && $2 == --paginate ]]; then
   fi
 elif [[ $1 == api && $2 == --method ]]; then
   [[ ! -f $MOCK_DIR/ref-fail ]] || exit 1
-  [[ ! -f $MOCK_DIR/tag && $3 == POST && $4 == repos/just-joshn/pi-pstack/git/refs && $6 == ref=refs/tags/v0.5.0 ]] || exit 1
+  [[ ! -f $MOCK_DIR/tag && $3 == POST && $4 == repos/just-joshn/pstack-pi-adaptor/git/refs && $6 == ref=refs/tags/v0.5.0 ]] || exit 1
   printf '%s' "${8#sha=}" > "$MOCK_DIR/tag"
 elif [[ $1 == release && $2 == create ]]; then
   [[ -f $MOCK_DIR/tag && ! -f $MOCK_DIR/release ]] || exit 1

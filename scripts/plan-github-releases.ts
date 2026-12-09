@@ -7,7 +7,7 @@ import { isRecord, parseJson } from '../src/lib/validation.ts'
 import { ensure, ensureEqual } from './guards.ts'
 
 const name = '@justjoshn/pstack-pi-adaptor'
-const repository = 'https://github.com/just-joshn/pi-pstack'
+const repository = 'https://github.com/just-joshn/pstack-pi-adaptor'
 const source = `git+${repository}@refs/heads/main`
 const signer = `URI:${repository}/.github/workflows/stage-npm.yml@refs/heads/main`
 const provenance = 'https://slsa.dev/provenance/v1'

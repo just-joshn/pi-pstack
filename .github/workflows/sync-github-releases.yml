@@ -39,7 +39,7 @@ jobs:
       - run: bash tests/create-github-releases.test.sh
 
   verify:
-    if: github.event_name != 'pull_request' && github.repository == 'just-joshn/pi-pstack' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.repository == 'just-joshn/pstack-pi-adaptor' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
