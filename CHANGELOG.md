@@ -5,7 +5,7 @@
 BREAKING CHANGES:
 
 - Replace the custom `pi-pstack-workflow-kit` skill-rewrite architecture (`extensions/pstack.ts`, custom `pstack_delegate`, `pstack_plan`, `pstack_watch_pr`, `pstack_ship`, and Benny) with `pi-pstack`, a native Pi extension (`extensions/pi-pstack.ts`) and harness adapter mirroring `cursor/plugins/harness/pstack/claude-code`.
-- Rename package to `pi-pstack` and move the extension entry point to `extensions/pi-pstack.ts`.
+- Move the extension entry point from `extensions/pstack.ts` to `extensions/pi-pstack.ts` (npm package name remains `pi-pstack-workflow-kit`).
 
 ADDED:
 
