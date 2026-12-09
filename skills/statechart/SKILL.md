@@ -10,13 +10,7 @@ Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the 
 
 ## Run
 
-`scripts/statechart` uses Node 22.18 to 22.x, Node 24.2 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, run the entry point with its bundled Node loader:
-
-```sh
-node --disable-warning=ExperimentalWarning --require "<absolute skill dir>/scripts/node-loader.mjs" "<absolute skill dir>/scripts/statechart.ts" FILE ...
-```
-
-The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
+`scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, run `node --disable-warning=ExperimentalWarning <skill dir>/scripts/statechart.ts` with Node 22.18 to 22.x, or Node 23.6 or later. The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
 
 ### TLA+ models
 
@@ -40,7 +34,6 @@ Run against a `.lean` file pinned to Lean `v4.34.1`, or a standalone `.lean` fil
 - Point `--out` at a scratch folder outside the repo so charts stay out of your checkout. Without `--out`, output goes to `<short-theorem>-proof` beside `FILE.lean`.
 - `--view FILE` applies a plain-English view module to `lemmas.mmd` and `proof.mmd`.
 - `--tactics` shows raw Lean tactic lines inside `proof.mmd` boxes.
-- `STATECHART_LEAN_REPLAY` uses recorded facts instead of running Lean. Relative file names in the facts resolve against the facts file directory. A qualified theorem name must match exactly.
 - `--config` applies only to TLA+ specs and exits 2 on `.lean` inputs.
 - Toolchain lookup checks `LEAN_SYSROOT`, then `lean` and `lake` on `PATH` from the package root, then a pinned `mise` `http:lean` install for `v4.34.1`. Every resolved binary must report `v4.34.1`. Any other pin or version exits 2.
 - Runs on a Lake package call `lake setup-file` in place. `lake setup-file` writes the gitignored `.lake/` folder and may create `lake-manifest.json` when the package has none. Copy the Lake package into a temporary folder first so `.lake/` stays out of your checkout.

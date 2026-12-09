@@ -2,8 +2,8 @@
 
 **You own the skill's voice.**
 
-1. Follow Pi's skills guide (`docs/skills.md` in the `@earendil-works/pi-coding-agent` package), Pi's reference for authoring SKILL.md files. A skill is a directory holding `SKILL.md`, in `.pi/skills/` for a project or `~/.pi/agent/skills/` for the user.
-2. Validate the skill: frontmatter has `name` and `description`, referenced files exist, cross-skill links resolve. Then confirm Pi loads it: `echo '{"type":"get_commands"}' | pi --mode rpc --offline --no-session --no-extensions --no-skills --no-prompt-templates --no-mcp --skill <skill-dir>` lists `skill:<name>` only when Pi accepted the file. The operator runs `/reload` to pick up the edit in an open session.
+1. Use the **create-skill** skill (Cursor's built-in for authoring SKILL.md files).
+2. Validate the skill: frontmatter has `name` and `description`, referenced files exist, cross-skill links resolve.
 3. Test cases if structural. Skip if subjective.
 4. Run **Opening a PR**.
 
