@@ -12,7 +12,14 @@ const FORBIDDEN_PATTERNS = [/\.env($|\.)/, /\.DS_Store$/, /(^|\/)\.git(\/|$)/, /
 const EXPECTED_SKILL_COUNT = 63;
 
 function run(cmd, args, cwd) {
-  return execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const isWin = process.platform === "win32";
+  const bin = isWin && cmd === "npm" ? "npm.cmd" : cmd;
+  return execFileSync(bin, args, {
+    cwd,
+    encoding: "utf8",
+    shell: isWin && cmd === "npm",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
 }
 
 const workDir = mkdtempSync(join(tmpdir(), "pi-pstack-pack-"));
