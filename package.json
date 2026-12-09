@@ -2,14 +2,14 @@
   "name": "@justjoshn/pstack-pi-adaptor",
   "version": "1.0.0",
   "description": "Native Pi extension and harness adapter for Cursor's pstack plugin and cursor-team-kit dependencies",
-  "homepage": "https://github.com/just-joshn/pi-pstack#readme",
+  "homepage": "https://github.com/just-joshn/pstack-pi-adaptor#readme",
   "bugs": {
-    "url": "https://github.com/just-joshn/pi-pstack/issues"
+    "url": "https://github.com/just-joshn/pstack-pi-adaptor/issues"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/just-joshn/pi-pstack.git"
+    "url": "git+https://github.com/just-joshn/pstack-pi-adaptor.git"
   },
   "type": "module",
   "keywords": [

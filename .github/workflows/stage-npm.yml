@@ -23,7 +23,7 @@ defaults:
 jobs:
   eligible:
     name: Check release version
-    if: github.repository == 'just-joshn/pi-pstack' && github.ref == 'refs/heads/main'
+    if: github.repository == 'just-joshn/pstack-pi-adaptor' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -92,7 +92,7 @@ jobs:
       - name: Validate registry identity
         run: |
           jq -e '.name == "@justjoshn/pstack-pi-adaptor" and
-            .repository.url == "git+https://github.com/just-joshn/pi-pstack.git" and
+            .repository.url == "git+https://github.com/just-joshn/pstack-pi-adaptor.git" and
             .packageManager == "npm@12.2.3"' package.json
       - name: Pin npm and install dependencies
         run: |
