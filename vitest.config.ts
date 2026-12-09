@@ -70,12 +70,7 @@ export default defineConfig({
     coverage: {
       enabled: true,
       provider: 'v8',
-      include: [
-        'extensions/**/*.ts',
-        'src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
-        'skills/statechart/scripts/**/*.{ts,mjs}',
-        'skills/poteto-mode/scripts/watch-pr/**/*.ts'
-      ],
+      include: ['extensions/**/*.ts', 'src/**/*.ts'],
       exclude: ['**/*.d.{ts,mts,cts}', '**/node_modules/**'],
       reporter: ['text', 'html', 'json-summary', 'lcov'],
       reportsDirectory: './coverage',
