@@ -6,7 +6,7 @@ const REPO_ROOT = resolve(import.meta.dirname, '..', '..')
 const EXPECTED_SKILL_COUNT = 63
 
 describe('real Pi DefaultResourceLoader e2e', () => {
-  it('loads pi-pstack extension and discovers all 63 skills with zero errors in a clean Pi runtime', () => {
+  it('loads pstack-pi-adaptor extension and discovers all 63 skills with zero errors in a clean Pi runtime', () => {
     const stdout = execFileSync(process.execPath, [resolve(REPO_ROOT, 'scripts', 'verify-parity.mjs')], {
       cwd: REPO_ROOT,
       encoding: 'utf8'

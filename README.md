@@ -1,8 +1,8 @@
-# pi-pstack
+# @justjoshn/pstack-pi-adaptor
 
 Native [Pi](https://pi.dev/) extension and harness adapter for Cursor's [pstack](https://github.com/cursor/plugins/tree/main/pstack) plugin and its [cursor-team-kit](https://github.com/cursor/plugins/tree/main/cursor-team-kit) dependencies (`deslop`, `control-cli`, `control-ui`).
 
-`pi-pstack` mirrors the architecture of [`cursor/plugins/harness/pstack/claude-code`](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/docs/harness/claude-code.md): upstream pstack skills, agents, and guides are generated verbatim with a deterministic Pi adapter header pointing to [`docs/harness/pi.md`](docs/harness/pi.md), paired with a minimal native Pi extension (`extensions/pi-pstack.ts`) that supplies the capabilities Cursor and Claude Code have built in (`Task`, `AskQuestion`, todolist, always-loaded `pstack-models.md`, `/poteto-mode`, and `/loop`).
+`pstack-pi-adaptor` mirrors the architecture of [`cursor/plugins/harness/pstack/claude-code`](https://github.com/cursor/plugins/blob/main/harness/pstack/claude-code/docs/harness/claude-code.md): upstream pstack skills, agents, and guides are generated verbatim with a deterministic Pi adapter header pointing to [`docs/harness/pi.md`](docs/harness/pi.md), paired with a minimal native Pi extension (`extensions/pstack-pi-adaptor.ts`) that supplies the capabilities Cursor and Claude Code have built in (`Task`, `AskQuestion`, todolist, always-loaded `pstack-models.md`, `/poteto-mode`, and `/loop`).
 
 ## Requirements
 
@@ -13,21 +13,21 @@ Native [Pi](https://pi.dev/) extension and harness adapter for Cursor's [pstack]
 ## Install
 
 ```sh
-pi install npm:pi-pstack
+pi install npm:@justjoshn/pstack-pi-adaptor
 ```
 
 Or try it for a single session without installing:
 
 ```sh
-pi -e ./extensions/pi-pstack.ts
+pi -e ./extensions/pstack-pi-adaptor.ts
 ```
 
-## What `pi-pstack` provides
+## What `pstack-pi-adaptor` provides
 
 - **63 skills** discovered natively by Pi (`/skill:<name>`): all 60 upstream `pstack` skills (`0.15.51`) plus the 3 `cursor-team-kit` dependencies (`deslop`, `control-cli`, `control-ui`).
 - **2 bundled agents**: `agents/poteto-agent.md` and `agents/comment-sicko.md` (with Cursor `model:` frontmatter slugs stripped automatically before spawning Pi).
 - **Pi harness adapter**: [`docs/harness/pi.md`](docs/harness/pi.md), mapping every Cursor tool, subagent field, model slug, path, and Cursor-only feature to Pi.
-- **Native Pi tools** registered by `extensions/pi-pstack.ts`:
+- **Native Pi tools** registered by `extensions/pstack-pi-adaptor.ts`:
   - `pstack_task` and `pstack_task_status`: isolated `pi --mode json` subagents with streaming progress, `readonly: true` tool restriction, `isolation: "worktree"`, `baseBranch`, `background: true`, `resume`, `fileAttachments`, abort propagation, and bounded output.
   - `pstack_ask`: structured single-select and multi-select user questions via `ctx.ui.select` / `ctx.ui.input`, with non-interactive fallback in print/JSON mode.
   - `pstack_todo`: branch-persisted todolist (`pi.appendEntry`) restored on `session_start` and `session_tree`, rendered in the footer and widget.

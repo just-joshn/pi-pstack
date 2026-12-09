@@ -33,7 +33,7 @@ function run(cmd, args, cwd) {
   }).trim();
 }
 
-const workDir = mkdtempSync(join(tmpdir(), "pi-pstack-pack-"));
+const workDir = mkdtempSync(join(tmpdir(), "pstack-pi-adaptor-pack-"));
 try {
   const packOut = run("npm", ["pack", "--ignore-scripts", "--pack-destination", workDir], ROOT);
   const tarballName = packOut.split(/\r?\n/).at(-1)?.trim();
@@ -53,7 +53,7 @@ try {
   }
 
   const requiredFiles = [
-    "package/extensions/pi-pstack.ts",
+    "package/extensions/pstack-pi-adaptor.ts",
     "package/docs/harness/pi.md",
     "package/agents/poteto-agent.md",
     "package/agents/comment-sicko.md",

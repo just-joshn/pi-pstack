@@ -91,7 +91,7 @@ jobs:
           no-cache: true
       - name: Validate registry identity
         run: |
-          jq -e '.name == "pi-pstack" and
+          jq -e '.name == "@justjoshn/pstack-pi-adaptor" and
             .repository.url == "git+https://github.com/just-joshn/pi-pstack.git" and
             .packageManager == "npm@12.2.3"' package.json
       - name: Pin npm and install dependencies

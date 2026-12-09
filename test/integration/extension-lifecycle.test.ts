@@ -49,7 +49,7 @@ describe('pstack_todo lifecycle', () => {
       undefined,
       ctx
     )
-    expect(h.statuses.get('pi-pstack:todos')).toBe('todos 1/1')
+    expect(h.statuses.get('pstack-pi-adaptor:todos')).toBe('todos 1/1')
 
     await h.commands.get('pstack-todos')?.handler('', h.makeCmdCtx(true))
     expect(h.notifications.at(-1)).toBe('[x] 1: Done')
@@ -75,7 +75,7 @@ describe('pstack_todo lifecycle', () => {
     )
 
     await todo?.execute('c7', { action: 'clear' }, undefined, undefined, ctx)
-    expect(h.statuses.get('pi-pstack:todos')).toBeUndefined()
+    expect(h.statuses.get('pstack-pi-adaptor:todos')).toBeUndefined()
   })
 })
 
@@ -139,7 +139,7 @@ describe('pstack_ask and pstack_models', () => {
 
 describe('poteto-mode and rules hook', () => {
   it('injects pstack-models.md and restores /poteto-mode across branches', async () => {
-    const tmpDir = await mkdtemp(join(tmpdir(), 'pi-pstack-rules-'))
+    const tmpDir = await mkdtemp(join(tmpdir(), 'pstack-pi-adaptor-rules-'))
     try {
       await mkdir(join(tmpDir, 'rules'), { recursive: true })
       await writeFile(join(tmpDir, 'rules', 'pstack-models.md'), 'bug-fix: anthropic/claude-opus-4-6 high\n')
@@ -165,7 +165,7 @@ describe('poteto-mode and rules hook', () => {
       expect(h.sentMessages.at(-1)).toContain('Task: fix bug')
 
       await modeCmd?.handler('--off', h.makeCmdCtx(true))
-      expect(h.statuses.get('pi-pstack:mode')).toBeUndefined()
+      expect(h.statuses.get('pstack-pi-adaptor:mode')).toBeUndefined()
     } finally {
       await rm(tmpDir, { recursive: true, force: true })
     }
@@ -196,6 +196,6 @@ describe('/loop command lifecycle', () => {
 
     await loopCmd?.handler('5 5 keep going', h.makeCmdCtx(true))
     await h.emit('session_shutdown', {}, h.makeCtx(true))
-    expect(h.statuses.get('pi-pstack:loop')).toBeUndefined()
+    expect(h.statuses.get('pstack-pi-adaptor:loop')).toBeUndefined()
   })
 })

@@ -133,7 +133,7 @@ describe('loop args and git ref validation', () => {
 
   it('validates safe git refs and rejects option injection', () => {
     expect(validateGitRef('main')).toBe('main')
-    expect(validateGitRef('feat/pi-pstack')).toBe('feat/pi-pstack')
+    expect(validateGitRef('feat/pstack-pi-adaptor')).toBe('feat/pstack-pi-adaptor')
     expect(() => validateGitRef('--upload-pack=evil')).toThrow(/Invalid git ref/)
     expect(() => validateGitRef('a..b')).toThrow(/Invalid git ref/)
     expect(() => validateGitRef('main;rm')).toThrow(/Invalid git ref/)
@@ -142,7 +142,7 @@ describe('loop args and git ref validation', () => {
 
 describe('rules, todos, and task runner helpers', () => {
   it('reads empty, bounded, and oversized model rule files', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'pi-pstack-rule-unit-'))
+    const dir = await mkdtemp(join(tmpdir(), 'pstack-pi-adaptor-rule-unit-'))
     try {
       expect(await readModelsRuleFile(join(dir, 'missing.md'))).toBeUndefined()
       const emptyFile = join(dir, 'empty.md')

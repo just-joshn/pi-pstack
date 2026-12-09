@@ -13,8 +13,8 @@ interface TodoEntryData {
   readonly todos: readonly TodoItem[]
 }
 
-const TODO_ENTRY_TYPE = 'pi-pstack:todos'
-const STATUS_KEY = 'pi-pstack:todos'
+const TODO_ENTRY_TYPE = 'pstack-pi-adaptor:todos'
+const STATUS_KEY = 'pstack-pi-adaptor:todos'
 const MAX_TODOS = 100
 
 const TodoStatusSchema = Type.Union([

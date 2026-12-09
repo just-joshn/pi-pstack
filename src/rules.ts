@@ -25,7 +25,7 @@ export function buildSystemPromptAppendix(
 ): string {
   const sections: string[] = [
     [
-      '## pi-pstack Adapter Context',
+      '## pstack-pi-adaptor Adapter Context',
       `- <pstack> package root: ${packageRoot}`,
       `- Pi harness adapter: ${adapterPath}`,
       '- When following any pstack skill, read the Pi harness adapter once per session to map Cursor tool, subagent, model, and path names to Pi.'

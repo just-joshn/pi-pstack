@@ -37,7 +37,7 @@ if (args.includes("SLEEP_ME")) {
 }
 
 async function initTempGitRepo(): Promise<string> {
-  const workDir = await mkdtemp(join(tmpdir(), 'pi-pstack-e2e-repo-'))
+  const workDir = await mkdtemp(join(tmpdir(), 'pstack-pi-adaptor-e2e-repo-'))
   execFileSync('git', ['init', '-b', 'main'], { cwd: workDir })
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: workDir })
   execFileSync('git', ['config', 'user.name', 'Test'], { cwd: workDir })

@@ -6,7 +6,7 @@ import type {
   RegisteredCommand,
   ToolDefinition
 } from '@earendil-works/pi-coding-agent'
-import piPstack from '../../extensions/pi-pstack.ts'
+import pstackPiAdaptor from '../../extensions/pstack-pi-adaptor.ts'
 
 export interface BranchEntry {
   readonly type: string
@@ -99,7 +99,7 @@ export function createExtensionHarness(cwd: string): ExtensionHarness {
   const selectQueue: (string | undefined)[] = []
   const inputQueue: (string | undefined)[] = []
 
-  piPstack(buildApi(tools, commands, handlers, entries, sentMessages))
+  pstackPiAdaptor(buildApi(tools, commands, handlers, entries, sentMessages))
 
   const makeCtx = (hasUi = true, models: readonly MockModel[] = DEFAULT_MODELS): ExtensionToolContext =>
     asStub<ExtensionToolContext>({
