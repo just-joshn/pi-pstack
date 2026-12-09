@@ -106,7 +106,7 @@ async function resolveSessionFile(tasks: ReadonlyMap<string, ManagedTask>, resum
     if (existing.status === 'running') throw new Error(`Task ${resumeId} is still running; stop or wait first.`)
     return existing.sessionFile
   }
-  const dir = join(tmpdir(), 'pstack-pi-adaptor-sessions')
+  const dir = join(tmpdir(), 'pstack-sessions')
   await mkdir(dir, { recursive: true })
   return join(dir, `task-${randomUUID().slice(0, ID_LENGTH)}.jsonl`)
 }

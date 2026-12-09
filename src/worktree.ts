@@ -40,7 +40,7 @@ async function runGit(cwd: string, args: readonly string[]): Promise<string> {
 export async function createIsolatedWorktree(cwd: string, baseBranch?: string): Promise<WorktreeHandle> {
   const repoRoot = await runGit(cwd, ['rev-parse', '--show-toplevel'])
   const baseRef = baseBranch ? validateGitRef(baseBranch) : 'HEAD'
-  const parentDir = await mkdtemp(join(tmpdir(), 'pstack-pi-adaptor-wt-'))
+  const parentDir = await mkdtemp(join(tmpdir(), 'pstack-wt-'))
   const worktreePath = join(parentDir, 'checkout')
   try {
     await runGit(repoRoot, ['worktree', 'add', '--detach', worktreePath, baseRef])

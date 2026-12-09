@@ -12,7 +12,7 @@ const MAX_INTERVAL_SECONDS = 86_400
 const DEFAULT_MAX_RUNS = 20
 const MAX_RUNS_LIMIT = 1_000
 const MS_PER_SECOND = 1_000
-const STATUS_KEY = 'pstack-pi-adaptor:loop'
+const STATUS_KEY = 'pstack:loop'
 const MIN_TOKENS_WITH_MAX_RUNS = 3
 const POSITIVE_INT = /^\d+$/
 
