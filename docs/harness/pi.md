@@ -76,7 +76,7 @@ Pi has no Cursor Automations, Bugbot, Cursor cloud agents, or built-in PR tool. 
 | --- | --- |
 | `/loop` | `/loop <intervalSeconds> [maxRuns] <prompt>` and `/loop stop`, registered natively by `pi-pstack`. |
 | Custom Mode | `/poteto-mode --on`, `/poteto-mode --off`, and `/poteto-mode <task>`, registered natively by `pi-pstack`. Keeps poteto-mode instructions active in the system prompt on every turn for the active session branch. |
-| `/add-plugin` | `pi install npm:pi-pstack-workflow-kit` (or `pi -e ./extensions/pi-pstack.ts` for one run). |
+| `/add-plugin` | `pi install npm:pi-pstack` (or `pi -e ./extensions/pi-pstack.ts` for one run). |
 | Project worker | `pstack_task` with `agent: "poteto-agent"`. Its kickoff opens with the `worker.md` line from poteto-mode. |
 | `/visualize` | A Mermaid diagram in your reply. |
 | `/create-skill` | Write `.agents/skills/<name>/SKILL.md` or `.pi/skills/<name>/SKILL.md`. |

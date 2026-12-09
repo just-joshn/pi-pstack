@@ -13,7 +13,7 @@ Native [Pi](https://pi.dev/) extension and harness adapter for Cursor's [pstack]
 ## Install
 
 ```sh
-pi install npm:pi-pstack-workflow-kit
+pi install npm:pi-pstack
 ```
 
 Or try it for a single session without installing:

@@ -1,5 +1,5 @@
 {
-  "name": "pi-pstack-workflow-kit",
+  "name": "pi-pstack",
   "version": "1.0.0",
   "description": "Native Pi extension and harness adapter for Cursor's pstack plugin and cursor-team-kit dependencies",
   "homepage": "https://github.com/just-joshn/pi-pstack#readme",
