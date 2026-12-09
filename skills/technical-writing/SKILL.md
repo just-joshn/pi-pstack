@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 # Technical writing
 
+In Pi, read [the Pi adapter](../../docs/harness/pi.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Pi.
+
 Write so a tired engineer understands on the first read.
 
 - Cut every word that does no work.

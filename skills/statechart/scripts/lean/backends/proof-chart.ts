@@ -1,8 +1,9 @@
 import {
   BLOCK_HYPS,
+  BLOCK_LINES,
   branchStatusOf,
   type BudgetedBlocks,
-  type BranchViewAnswer,
+  byText,
   type CheckedLeanView,
   clipLine,
   type DoubtKind,
@@ -17,394 +18,494 @@ import {
   hasSubtreeMark,
   humanCaseTag,
   type Hyp,
+  isSyntheticNativeAx,
   type LemmaGraph,
   LINE_WIDTH,
-  type Mark,
   type Script,
   shortName,
   type Step,
   type StepId,
   stripCasePrefix,
-  dependsOnLabel
-} from '../ir.ts'
-import {
-  hypLine,
-  invokedLemmas,
-  midBoxAssumptions,
-  newAssumptions,
-  orderHypsForDisplay,
-  tacticLines,
-  trustBadgeOf
-} from './proof-text.ts'
+} from "../ir.ts";
 
-type RootWhere = 'body' | 'term' | 'termination'
+const hypSig = (h: Hyp): string => (h.value !== undefined ? `${h.type} := ${h.value}` : h.type);
 
-const STATUS_MARKS: readonly Mark[] = ['error', 'sorry', 'open', 'restsOn']
-const SEPARATOR = '────────'
-const LABEL_WIDTH = 120
-const MAX_LEMMAS_SHOWN = 3
-const CASE_LABEL_WIDTH = 36
-const CASE_LABEL_WIDTH_CUSTOM = 64
+const isTypeBinder = (h: Hyp): boolean =>
+  h.type === "Type" ||
+  h.type.startsWith("Type ") ||
+  h.type === "Sort" ||
+  h.type.startsWith("Sort ");
 
-type Chart = {
-  script: Script
-  goalById: ReadonlyMap<GoalId, Goal>
-  stepById: ReadonlyMap<StepId, Step>
-  graph: LemmaGraph
-  targetClean: boolean
-  allowProven: boolean
-  tactics: boolean
-  view: CheckedLeanView | undefined
-  isPartial: boolean
-}
+const hypLine = (prefix: string, h: Hyp): string => {
+  const raw =
+    h.value !== undefined
+      ? `${prefix}${h.name} : ${h.type} := ${h.value}`
+      : `${prefix}${h.name} : ${h.type}`;
+  return clipLine(raw, LINE_WIDTH);
+};
 
-type Frame = {
-  block: Drawn
-  stableId: string
-  parentId: string | undefined
-  parentLastGoal: Goal | undefined
-  ancestorRawTags: readonly string[]
-  ancestorTainted: boolean
-  depth: number
-  isRoot: boolean
-  rootWhere: RootWhere
-}
+function newAssumptions(input: {
+  entryGoal: Goal;
+  parentLastGoal: Goal | undefined;
+  hyps: readonly Hyp[];
+}): Hyp[] {
+  const { entryGoal, parentLastGoal, hyps } = input;
+  if (!parentLastGoal) return [];
 
-type Box = {
-  frame: Frame
-  entryGoal: Goal | undefined
-  entryAdded: Hyp[]
-  midAdded: Hyp[]
-  usedLemmas: string[]
-  badge: string | undefined
-  isLeaf: boolean
-  allowProven: boolean
-}
-
-type Emitted = { nodes: FlowNode[]; edges: FlowEdge[]; next: number }
-
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
-
-const foldedLine = (box: Box): string => {
-  const { block, ancestorRawTags } = box.frame
-  const tags = block.tags
-    .map((t) => humanCaseTag(stripCasePrefix({ rawTag: t, ancestorTags: ancestorRawTags })))
-    .join(', ')
-  return clipLine(`×${block.times}${tags ? ` (${tags})` : ''}`, LINE_WIDTH)
-}
-
-const shownAssumptions = (box: Box) => {
-  const shownEntry = box.entryAdded.slice(0, BLOCK_HYPS).map((h) => hypLine('+ ', h))
-  const room = Math.max(0, BLOCK_HYPS - shownEntry.length)
-  const shownMid = box.midAdded.slice(0, room).map((h) => hypLine('+ ', h))
-  const omitted = box.entryAdded.length + box.midAdded.length - shownEntry.length - shownMid.length
-  const omittedLine = omitted > 0 ? `+${omitted} more ${omitted === 1 ? 'assumption' : 'assumptions'}` : undefined
-  return { shownEntry, shownMid, omittedLine }
-}
-
-const hiddenBoxLines = (frame: Frame, chart: Chart): string[] => {
-  const { block, ancestorTainted } = frame
-  const hidden = block.hidden ?? { steps: 0, cases: 0 }
-  const suffix = chart.targetClean && chart.allowProven && !ancestorTainted ? ', all proven' : ''
-  return [
-    ...(block.times > 1 ? [`×${block.times}`] : []),
-    `${plural(hidden.steps, 'step', 'steps')}, ${plural(hidden.cases, 'case', 'cases')}${suffix}`
-  ]
-}
-
-const viewBoxLines = (box: Box, branchView: BranchViewAnswer): string[] => [
-  ...(box.frame.block.times > 1 ? [`×${box.frame.block.times}`] : []),
-  clipLine(branchView.label, LABEL_WIDTH),
-  ...(branchView.detail === undefined ? [] : [SEPARATOR, clipLine(branchView.detail, LABEL_WIDTH)]),
-  ...(box.badge === undefined ? [] : [box.badge])
-]
-
-const tacticsBoxLines = (box: Box, chart: Chart): string[] => {
-  const { block, parentLastGoal } = box.frame
-  const { entryGoal } = box
-  const { shownEntry, shownMid, omittedLine } = shownAssumptions(box)
-  const goalLines = block.differentGoals
-    ? []
-    : [
-        ...shownEntry,
-        ...(entryGoal && (!parentLastGoal || entryGoal.target !== parentLastGoal.target)
-          ? [clipLine(`⊢ ${entryGoal.target}`, LINE_WIDTH)]
-          : []),
-        ...shownMid,
-        ...(omittedLine === undefined ? [] : [omittedLine])
-      ]
-  const steps = tacticLines(block, chart.stepById)
-  const lines = [
-    ...(block.times > 1 ? [foldedLine(box)] : []),
-    ...goalLines,
-    ...(goalLines.length > 0 && steps.length > 0 ? [SEPARATOR] : []),
-    ...steps,
-    ...(box.badge === undefined ? [] : [box.badge])
-  ]
-  return lines.length === 0 ? ['Goal'] : lines
-}
-
-const summaryBoxLines = (box: Box): string[] => {
-  const { block, parentLastGoal, isRoot } = box.frame
-  const { entryGoal, usedLemmas } = box
-  const extra = usedLemmas.length > MAX_LEMMAS_SHOWN ? ` (+${usedLemmas.length - MAX_LEMMAS_SHOWN})` : ''
-  const summary = [
-    ...(usedLemmas.length > 0
-      ? [clipLine(`uses ${usedLemmas.slice(0, MAX_LEMMAS_SHOWN).join(', ')}${extra}`, LINE_WIDTH)]
-      : []),
-    ...(box.badge === undefined ? (box.isLeaf && box.allowProven ? ['Proven'] : []) : [box.badge])
-  ]
-  const { shownEntry, shownMid, omittedLine } = shownAssumptions(box)
-  const showsGoal =
-    entryGoal &&
-    (isRoot ||
-      !parentLastGoal ||
-      entryGoal.target !== parentLastGoal.target ||
-      (shownEntry.length === 0 && shownMid.length === 0 && summary.length === 0))
-  const claim = block.differentGoals
-    ? []
-    : [
-        ...shownEntry,
-        ...(showsGoal ? [clipLine(entryGoal.target, LINE_WIDTH)] : []),
-        ...shownMid,
-        ...(omittedLine === undefined ? [] : [omittedLine])
-      ]
-  const lines = [
-    ...(block.times > 1 ? [foldedLine(box)] : []),
-    ...claim,
-    ...((claim.length > 0 || block.times > 1) && summary.length > 0 ? [SEPARATOR] : []),
-    ...summary
-  ]
-  if (lines.length > 0) return lines
-  return [box.isLeaf ? (box.allowProven ? 'Proven' : 'Unverified') : 'Subcase']
-}
-
-const boxClasses = (box: Box, chart: Chart): string[] => {
-  const { block, isRoot, rootWhere } = box.frame
-  const root = isRoot
-    ? [rootWhere === 'termination' ? 'termRoot' : chart.isPartial || rootWhere === 'term' ? 'subRoot' : 'goalRoot']
-    : []
-  const status = STATUS_MARKS.find((mark) => block.marks.has(mark))
-  if (status !== undefined) return [...root, status]
-  if (block.times > 1) return [...root, 'folded']
-  return box.isLeaf && !isRoot && box.allowProven ? [...root, 'closed'] : root
-}
-
-const boxShape = (box: Box): FlowShape => {
-  const { block, isRoot } = box.frame
-  if (block.marks.has('error') || block.marks.has('sorry') || block.marks.has('open')) return 'hexagon'
-  return isRoot || (box.isLeaf && block.marks.size === 0) ? 'round' : 'box'
-}
-
-const makeBox = (chart: Chart, frame: Frame): Box => {
-  const { block, parentLastGoal } = frame
-  const entryGoal = chart.goalById.get(block.entry)
-  const hyps = chart.script.hyps
-  const entryAdded =
-    entryGoal && !block.differentGoals ? orderHypsForDisplay(newAssumptions({ entryGoal, parentLastGoal, hyps })) : []
-  const midAdded =
-    entryGoal && !block.differentGoals
-      ? midBoxAssumptions({ entryGoal, lastGoal: chart.goalById.get(block.last), entryAdded, hyps })
-      : []
-  return {
-    frame,
-    entryGoal,
-    entryAdded,
-    midAdded,
-    usedLemmas: invokedLemmas({ block, stepById: chart.stepById, graph: chart.graph }),
-    badge: trustBadgeOf(block),
-    isLeaf: block.into.length === 0,
-    allowProven: chart.allowProven && !frame.ancestorTainted
+  const parentMap = new Map<string, string>();
+  for (const hid of parentLastGoal.hyps) {
+    const h = hyps[hid];
+    if (h) parentMap.set(h.name, hypSig(h));
   }
-}
 
-const askView = (chart: Chart, box: Box): BranchViewAnswer | undefined => {
-  const { block, stableId, ancestorRawTags, depth, isRoot } = box.frame
-  const rawStepTexts = block.steps.flatMap((sid) => {
-    const text = chart.stepById.get(sid)?.text
-    return text === undefined ? [] : [text]
-  })
-  const [rawPrimaryTag] = block.tags
-  const humanPrimaryTag =
-    rawPrimaryTag === undefined
-      ? undefined
-      : humanCaseTag(stripCasePrefix({ rawTag: rawPrimaryTag, ancestorTags: ancestorRawTags }))
-  return chart.view?.branch?.({
-    id: stableId,
-    goal: block.differentGoals ? '' : (box.entryGoal?.target ?? ''),
-    newHyps: [...box.entryAdded, ...box.midAdded].map((h) => ({ ...h })),
-    tactics: rawStepTexts,
-    lemmas: [...box.usedLemmas],
-    status: branchStatusOf(block.marks),
-    caseTag: humanPrimaryTag,
-    rawCaseTag: rawPrimaryTag,
-    depth,
-    isRoot,
-    isLeaf: box.isLeaf,
-    times: block.times
-  })
-}
-
-const boxNode = (chart: Chart, frame: Frame, id: string): FlowNode => {
-  if (frame.block.hidden) return { id, lines: hiddenBoxLines(frame, chart), shape: 'stub', classes: ['stub'] }
-  const box = makeBox(chart, frame)
-  const branchView = askView(chart, box)
-  let lines: string[]
-  if (branchView !== undefined) lines = viewBoxLines(box, branchView)
-  else lines = chart.tactics ? tacticsBoxLines(box, chart) : summaryBoxLines(box)
-  return { id, lines, shape: boxShape(box), classes: boxClasses(box, chart) }
-}
-
-const edgeLabelOf = (chart: Chart, frame: Frame): string | undefined => {
-  const { block, stableId, ancestorRawTags } = frame
-  if (block.tags.length === 0) return undefined
-  const entryGoal = chart.goalById.get(block.entry)
-  const rendered = block.tags.map((rawTag) => {
-    const stripped = stripCasePrefix({ rawTag, ancestorTags: ancestorRawTags })
-    const custom = chart.view?.caseLabel?.(stripped, {
-      id: stableId,
-      rawTag,
-      parentTag: ancestorRawTags.at(-1),
-      goal: entryGoal?.target ?? '',
-      status: branchStatusOf(block.marks),
-      isLeaf: block.into.length === 0
-    })
-    return custom ?? humanCaseTag(stripped)
-  })
-  const width = chart.view?.caseLabel === undefined ? CASE_LABEL_WIDTH : CASE_LABEL_WIDTH_CUSTOM
-  return clipLine(rendered.join(', '), width)
-}
-
-/** Draw a block and everything under it. Ids count up from `start` in pre-order. */
-const emitBlock = (chart: Chart, frame: Frame, start: number): Emitted => {
-  const { block, stableId, ancestorRawTags, ancestorTainted } = frame
-  const id = `b${start}`
-  const nodes: FlowNode[] = [boxNode(chart, frame, id)]
-  const edges: FlowEdge[] =
-    frame.parentId === undefined
-      ? []
-      : [
-          {
-            from: frame.parentId,
-            to: id,
-            label: edgeLabelOf(chart, frame),
-            dotted: false,
-            thick: hasSubtreeMark(block) || block.errorLabel !== undefined
-          }
-        ]
-
-  const [primaryTag] = block.tags
-  const childFrame = {
-    parentId: id,
-    parentLastGoal: chart.goalById.get(block.last) ?? chart.goalById.get(block.entry),
-    ancestorRawTags: primaryTag === undefined ? ancestorRawTags : [...ancestorRawTags, primaryTag],
-    ancestorTainted: ancestorTainted || block.marks.size > 0 || block.errorLabel !== undefined,
-    depth: frame.depth + 1,
-    isRoot: false,
-    rootWhere: frame.rootWhere
+  const added: Hyp[] = [];
+  for (const hid of entryGoal.hyps) {
+    const h = hyps[hid];
+    if (!h || isTypeBinder(h)) continue;
+    const prev = parentMap.get(h.name);
+    if (prev === undefined || prev !== hypSig(h)) added.push(h);
   }
-  let next = start + 1
-  for (const [ci, child] of block.into.entries()) {
-    const sub = emitBlock(chart, { ...childFrame, block: child, stableId: `${stableId}.${ci}` }, next)
-    for (const node of sub.nodes) nodes.push(node)
-    for (const edge of sub.edges) edges.push(edge)
-    next = sub.next
+  return added;
+}
+
+function orderHypsForDisplay(hyps: readonly Hyp[]): Hyp[] {
+  const named: Hyp[] = [];
+  const inaccessible: Hyp[] = [];
+  for (const h of hyps) {
+    if (h.name.includes("✝")) inaccessible.push(h);
+    else named.push(h);
   }
-  return { nodes, edges, next }
+  return [...named, ...inaccessible];
 }
 
-const forEachBlock = (block: Drawn, visit: (block: Drawn) => void): void => {
-  visit(block)
-  for (const child of block.into) forEachBlock(child, visit)
+function midBoxAssumptions(input: {
+  entryGoal: Goal;
+  lastGoal: Goal | undefined;
+  entryAdded: readonly Hyp[];
+  hyps: readonly Hyp[];
+}): Hyp[] {
+  const { entryGoal, lastGoal, entryAdded, hyps } = input;
+  if (!lastGoal || lastGoal.id === entryGoal.id) return [];
+  const entryAddedNames = new Set(entryAdded.map((h) => h.name));
+  const raw = newAssumptions({ entryGoal: lastGoal, parentLastGoal: entryGoal, hyps });
+  return orderHypsForDisplay(raw.filter((h) => !entryAddedNames.has(h.name)));
 }
 
-const rootTitle = (where: RootWhere, index: number): string => {
-  if (where === 'termination') return 'Termination proof'
-  return where === 'term' ? `Sub-proof ${index + 1}` : `Case ${index + 1}`
+function tacticLines(block: Drawn, stepById: ReadonlyMap<StepId, Step>): string[] {
+  const raw: string[] = [];
+  for (const sid of block.steps) {
+    const step = stepById.get(sid);
+    if (!step) continue;
+    const inl = block.inlined.get(sid)?.filter((t) => !step.text.includes(t));
+    const full = inl && inl.length > 0 ? `${step.text} [${inl.join("; ")}]` : step.text;
+    raw.push(clipLine(full, LINE_WIDTH));
+  }
+  if (raw.length > BLOCK_LINES) {
+    const kept = raw.slice(0, BLOCK_LINES - 1);
+    kept.push(`… +${raw.length - (BLOCK_LINES - 1)} steps`);
+    raw.length = 0;
+    raw.push(...kept);
+  }
+  if (block.errorLabel !== undefined) {
+    raw.push(clipLine(`error: ${block.errorLabel}`, LINE_WIDTH));
+  }
+  return raw;
 }
 
-const buildLegend = (input: {
-  usedClasses: ReadonlySet<string>
-  usedRestsOnKinds: ReadonlySet<DoubtKind>
-  anyDifferentGoalFold: boolean
-  isPartial: boolean
-}): { text: string; cls: string }[] => {
-  const specs: [string, string][] = [
-    ['Theorem', 'goalRoot'],
-    ['Sub-proof root', 'subRoot'],
-    ['Termination goal', 'termRoot'],
-    ['Proven', 'closed'],
-    ['Unproven gap (sorry)', 'sorry'],
-    ['Failing step', 'error'],
-    ['Open goal', 'open'],
-    [dependsOnLabel(input.usedRestsOnKinds), 'restsOn'],
-    [input.anyDifferentGoalFold ? 'Folded branches (same steps)' : 'Repeated identical branches', 'folded'],
-    ['Hidden details', 'stub']
-  ]
-  const legend = specs.filter(([, cls]) => input.usedClasses.has(cls)).map(([text, cls]) => ({ text, cls }))
-  if (input.isPartial) legend.push({ text: 'Partial proof: term-mode parts omitted', cls: 'note' })
-  return legend
+function invokedLemmas(input: {
+  block: Drawn;
+  stepById: ReadonlyMap<StepId, Step>;
+  graph: LemmaGraph;
+}): string[] {
+  const targetUser =
+    input.graph.lemmas.get(input.graph.target)?.decl.userName ?? input.graph.target;
+  const dot = targetUser.indexOf(".");
+  const prefix = dot === -1 ? "" : targetUser.slice(0, dot + 1);
+  const collectFromSteps = (steps: readonly StepId[]): Set<string> => {
+    const found = new Set<string>();
+    for (const sid of steps) {
+      const step = input.stepById.get(sid);
+      if (!step) continue;
+      for (const name of step.names) {
+        if (name === input.graph.target) continue;
+        if (isSyntheticNativeAx(name)) continue;
+        const lemma = input.graph.lemmas.get(name);
+        if (!lemma) continue;
+        const u = lemma.decl.userName;
+        const display = prefix && u.startsWith(prefix) ? u.slice(prefix.length) : u;
+        found.add(display);
+      }
+    }
+    return found;
+  };
+  if (input.block.differentGoals && input.block.foldedEntries.length > 1) {
+    const sets = input.block.foldedEntries.map((e) => collectFromSteps(e.steps));
+    const common = [...sets[0]].filter((name) => sets.every((s) => s.has(name)));
+    return common.sort(byText);
+  }
+  return [...collectFromSteps(input.block.steps)].sort(byText);
+}
+
+function restsOnBadge(kinds: ReadonlySet<DoubtKind> | undefined): string {
+  if (!kinds || kinds.size === 0) return "Depends on unproven gap";
+  const parts: string[] = [];
+  if (kinds.has("sorry")) parts.push("unproven gap");
+  if (kinds.has("error")) parts.push("failing step");
+  if (kinds.has("axiom")) parts.push("custom axiom");
+  if (kinds.has("native")) parts.push("native_decide");
+  if (parts.length === 0) return "Depends on unproven gap";
+  return `Depends on ${parts.join(" / ")}`;
+}
+
+function trustBadgeOf(block: Drawn): string | undefined {
+  if (block.marks.has("error")) {
+    return block.errorLabel
+      ? clipLine(`Failing step: ${block.errorLabel}`, LINE_WIDTH)
+      : "Failing step";
+  }
+  if (block.marks.has("sorry")) return "Unproven gap (sorry)";
+  if (block.marks.has("open")) return "Open goal";
+  if (block.marks.has("restsOn")) return restsOnBadge(block.restsOnKinds);
+  return undefined;
 }
 
 export function buildProofChart(input: {
-  budgeted: BudgetedBlocks
-  script: Script
-  facts: Facts
-  graph: LemmaGraph
-  targetClean?: boolean | undefined
-  allowProven?: boolean | undefined
-  tactics?: boolean | undefined
-  view?: CheckedLeanView | undefined
+  budgeted: BudgetedBlocks;
+  script: Script;
+  facts: Facts;
+  graph: LemmaGraph;
+  targetClean?: boolean;
+  allowProven?: boolean;
+  tactics?: boolean;
+  view?: CheckedLeanView;
 }): Flow {
-  const { budgeted, script, facts, graph, view } = input
-  const chart: Chart = {
+  const {
+    budgeted,
     script,
-    goalById: new Map(script.goals.map((g) => [g.id, g])),
-    stepById: new Map(script.steps.map((s) => [s.id, s])),
+    facts,
     graph,
-    targetClean: input.targetClean ?? true,
-    allowProven: input.allowProven ?? true,
-    tactics: input.tactics ?? false,
+    targetClean = true,
+    allowProven = true,
+    tactics = false,
     view,
-    isPartial: script.partial === true || budgeted.roots.some((r) => r.root.where === 'term')
-  }
+  } = input;
+  const goalById = new Map<GoalId, Goal>();
+  for (const g of script.goals) goalById.set(g.id, g);
+  const stepById = new Map<StepId, Step>();
+  for (const s of script.steps) stepById.set(s.id, s);
 
-  const nodes: FlowNode[] = []
-  const edges: FlowEdge[] = []
-  const groups: { title: string; nodes: string[] }[] = []
-  const usedRestsOnKinds = new Set<DoubtKind>()
-  let anyDifferentGoalFold = false
-  let next = 0
+  const isPartial = script.partial === true || budgeted.roots.some((r) => r.root.where === "term");
+
+  const nodes: FlowNode[] = [];
+  const edges: FlowEdge[] = [];
+  const groups: { title: string; nodes: string[] }[] = [];
+  const usedClasses = new Set<string>();
+  const usedRestsOnKinds = new Set<DoubtKind>();
+  let anyDifferentGoalFold = false;
+  let nextId = 0;
+
+  const emitBlock = (ctx: {
+    block: Drawn;
+    stableId: string;
+    parentId: string | undefined;
+    parentLastGoal: Goal | undefined;
+    ancestorRawTags: readonly string[];
+    ancestorTainted: boolean;
+    depth: number;
+    isRoot: boolean;
+    rootWhere: "body" | "term" | "termination";
+    groupNodes: string[];
+  }): void => {
+    const {
+      block,
+      stableId,
+      parentId,
+      parentLastGoal,
+      ancestorRawTags,
+      ancestorTainted,
+      depth,
+      isRoot,
+      rootWhere,
+      groupNodes,
+    } = ctx;
+    const id = `b${nextId++}`;
+    groupNodes.push(id);
+
+    const entryGoal = goalById.get(block.entry);
+    const lastGoal = goalById.get(block.last);
+    const status = branchStatusOf(block.marks);
+    const isLeaf = block.into.length === 0;
+    const blockAllowProven = allowProven && !ancestorTainted;
+    const rawPrimaryTag = block.tags[0];
+    const strippedPrimaryTag =
+      rawPrimaryTag !== undefined
+        ? stripCasePrefix({ rawTag: rawPrimaryTag, ancestorTags: ancestorRawTags })
+        : undefined;
+    const humanPrimaryTag =
+      strippedPrimaryTag !== undefined ? humanCaseTag(strippedPrimaryTag) : undefined;
+
+    if (block.times > 1 && block.differentGoals) anyDifferentGoalFold = true;
+    if (block.marks.has("restsOn") && block.restsOnKinds) {
+      for (const k of block.restsOnKinds) usedRestsOnKinds.add(k);
+    }
+
+    const lines: string[] = [];
+
+    if (block.hidden) {
+      if (block.times > 1) lines.push(`×${block.times}`);
+      const suffix = targetClean && blockAllowProven ? ", all proven" : "";
+      lines.push(
+        `${block.hidden.steps} ${block.hidden.steps === 1 ? "step" : "steps"}, ${block.hidden.cases} ${block.hidden.cases === 1 ? "case" : "cases"}${suffix}`,
+      );
+      usedClasses.add("stub");
+      nodes.push({ id, lines, shape: "stub", classes: ["stub"] });
+    } else {
+      const entryAdded =
+        entryGoal && !block.differentGoals
+          ? orderHypsForDisplay(newAssumptions({ entryGoal, parentLastGoal, hyps: script.hyps }))
+          : [];
+      const midAdded =
+        entryGoal && !block.differentGoals
+          ? midBoxAssumptions({ entryGoal, lastGoal, entryAdded, hyps: script.hyps })
+          : [];
+      const allAdded = [...entryAdded, ...midAdded];
+      const usedLemmas = invokedLemmas({ block, stepById, graph });
+      const rawStepTexts = block.steps
+        .map((sid) => stepById.get(sid)?.text)
+        .filter((t): t is string => t !== undefined);
+
+      const branchView = view?.branch?.({
+        id: stableId,
+        goal: block.differentGoals ? "" : (entryGoal?.target ?? ""),
+        newHyps: allAdded.map((h) => ({ ...h })),
+        tactics: [...rawStepTexts],
+        lemmas: [...usedLemmas],
+        status,
+        caseTag: humanPrimaryTag,
+        rawCaseTag: rawPrimaryTag,
+        depth,
+        isRoot,
+        isLeaf,
+        times: block.times,
+      });
+
+      const badge = trustBadgeOf(block);
+
+      if (branchView !== undefined) {
+        if (block.times > 1) lines.push(`×${block.times}`);
+        lines.push(clipLine(branchView.label, 120));
+        if (branchView.detail !== undefined) {
+          lines.push("────────");
+          lines.push(clipLine(branchView.detail, 120));
+        }
+        if (badge !== undefined) lines.push(badge);
+      } else if (tactics) {
+        if (block.times > 1) {
+          const foldedTags = block.tags
+            .map((t) => humanCaseTag(stripCasePrefix({ rawTag: t, ancestorTags: ancestorRawTags })))
+            .join(", ");
+          lines.push(
+            clipLine(`×${block.times}${foldedTags ? ` (${foldedTags})` : ""}`, LINE_WIDTH),
+          );
+        }
+        const goalLines: string[] = [];
+        if (!block.differentGoals) {
+          const shownEntry = entryAdded.slice(0, BLOCK_HYPS).map((h) => hypLine("+ ", h));
+          const remainingBudget = Math.max(0, BLOCK_HYPS - shownEntry.length);
+          const shownMid = midAdded.slice(0, remainingBudget).map((h) => hypLine("+ ", h));
+          const omittedHyps = allAdded.length - shownEntry.length - shownMid.length;
+          for (const hl of shownEntry) goalLines.push(hl);
+          if (entryGoal && (!parentLastGoal || entryGoal.target !== parentLastGoal.target)) {
+            goalLines.push(clipLine(`⊢ ${entryGoal.target}`, LINE_WIDTH));
+          }
+          for (const hl of shownMid) goalLines.push(hl);
+          if (omittedHyps > 0) {
+            goalLines.push(
+              `+${omittedHyps} more ${omittedHyps === 1 ? "assumption" : "assumptions"}`,
+            );
+          }
+        }
+        for (const gl of goalLines) lines.push(gl);
+        const tLines = tacticLines(block, stepById);
+        if (goalLines.length > 0 && tLines.length > 0) lines.push("────────");
+        for (const tl of tLines) lines.push(tl);
+        if (badge !== undefined) lines.push(badge);
+        if (lines.length === 0) lines.push("Goal");
+      } else {
+        if (block.times > 1) {
+          const foldedTags = block.tags
+            .map((t) => humanCaseTag(stripCasePrefix({ rawTag: t, ancestorTags: ancestorRawTags })))
+            .join(", ");
+          lines.push(
+            clipLine(`×${block.times}${foldedTags ? ` (${foldedTags})` : ""}`, LINE_WIDTH),
+          );
+        }
+        const summaryLines: string[] = [];
+        if (usedLemmas.length > 0) {
+          const shown = usedLemmas.slice(0, 3).join(", ");
+          const extra = usedLemmas.length > 3 ? ` (+${usedLemmas.length - 3})` : "";
+          summaryLines.push(clipLine(`uses ${shown}${extra}`, LINE_WIDTH));
+        }
+        if (badge !== undefined) {
+          summaryLines.push(badge);
+        } else if (isLeaf && blockAllowProven) {
+          summaryLines.push("Proven");
+        }
+
+        const claimLines: string[] = [];
+        if (!block.differentGoals) {
+          const shownEntry = entryAdded.slice(0, BLOCK_HYPS).map((h) => hypLine("+ ", h));
+          const remainingBudget = Math.max(0, BLOCK_HYPS - shownEntry.length);
+          const shownMid = midAdded.slice(0, remainingBudget).map((h) => hypLine("+ ", h));
+          const omittedHyps = allAdded.length - shownEntry.length - shownMid.length;
+          for (const hl of shownEntry) claimLines.push(hl);
+          if (
+            entryGoal &&
+            (isRoot ||
+              !parentLastGoal ||
+              entryGoal.target !== parentLastGoal.target ||
+              (shownEntry.length === 0 && shownMid.length === 0 && summaryLines.length === 0))
+          ) {
+            claimLines.push(clipLine(entryGoal.target, LINE_WIDTH));
+          }
+          for (const hl of shownMid) claimLines.push(hl);
+          if (omittedHyps > 0) {
+            claimLines.push(
+              `+${omittedHyps} more ${omittedHyps === 1 ? "assumption" : "assumptions"}`,
+            );
+          }
+        }
+        for (const cl of claimLines) lines.push(cl);
+        if ((claimLines.length > 0 || block.times > 1) && summaryLines.length > 0) {
+          lines.push("────────");
+        }
+        for (const sl of summaryLines) lines.push(sl);
+        if (lines.length === 0)
+          lines.push(isLeaf ? (blockAllowProven ? "Proven" : "Unverified") : "Subcase");
+      }
+
+      const classes: string[] = [];
+      if (isRoot) {
+        if (rootWhere === "termination") classes.push("termRoot");
+        else classes.push(isPartial || rootWhere === "term" ? "subRoot" : "goalRoot");
+      }
+      if (block.marks.has("error")) classes.push("error");
+      else if (block.marks.has("sorry")) classes.push("sorry");
+      else if (block.marks.has("open")) classes.push("open");
+      else if (block.marks.has("restsOn")) classes.push("restsOn");
+      else if (block.times > 1) classes.push("folded");
+      else if (isLeaf && !isRoot && blockAllowProven) classes.push("closed");
+
+      for (const cls of classes) usedClasses.add(cls);
+
+      const shape: FlowShape =
+        block.marks.has("error") || block.marks.has("sorry") || block.marks.has("open")
+          ? "hexagon"
+          : isRoot || (isLeaf && block.marks.size === 0)
+            ? "round"
+            : "box";
+
+      nodes.push({ id, lines, shape, classes });
+    }
+
+    if (parentId !== undefined) {
+      let edgeLabel: string | undefined;
+      if (block.tags.length > 0) {
+        const rendered = block.tags.map((rawTag) => {
+          const stripped = stripCasePrefix({ rawTag, ancestorTags: ancestorRawTags });
+          const custom = view?.caseLabel?.(stripped, {
+            id: stableId,
+            rawTag,
+            parentTag: ancestorRawTags[ancestorRawTags.length - 1],
+            goal: entryGoal?.target ?? "",
+            status,
+            isLeaf,
+          });
+          return custom ?? humanCaseTag(stripped);
+        });
+        const hasCustom = view?.caseLabel !== undefined;
+        edgeLabel = clipLine(rendered.join(", "), hasCustom ? 64 : 36);
+      }
+      const thick = hasSubtreeMark(block) || block.errorLabel !== undefined;
+      edges.push({ from: parentId, to: id, label: edgeLabel, dotted: false, thick });
+    }
+
+    const nextAncestors =
+      rawPrimaryTag !== undefined ? [...ancestorRawTags, rawPrimaryTag] : ancestorRawTags;
+    const nextAncestorTainted =
+      ancestorTainted || block.marks.size > 0 || block.errorLabel !== undefined;
+    for (const [ci, child] of block.into.entries()) {
+      emitBlock({
+        block: child,
+        stableId: `${stableId}.${ci}`,
+        parentId: id,
+        parentLastGoal: lastGoal ?? entryGoal,
+        ancestorRawTags: nextAncestors,
+        ancestorTainted: nextAncestorTainted,
+        depth: depth + 1,
+        isRoot: false,
+        rootWhere,
+        groupNodes,
+      });
+    }
+  };
 
   for (const [i, entry] of budgeted.roots.entries()) {
-    const emitted = emitBlock(
-      chart,
-      {
-        block: entry.block,
-        stableId: budgeted.roots.length === 1 ? 'root' : `root${i}`,
-        parentId: undefined,
-        parentLastGoal: undefined,
-        ancestorRawTags: [],
-        ancestorTainted: false,
-        depth: 0,
-        isRoot: true,
-        rootWhere: entry.root.where
-      },
-      next
-    )
-    next = emitted.next
-    for (const node of emitted.nodes) nodes.push(node)
-    for (const edge of emitted.edges) edges.push(edge)
+    const groupNodes: string[] = [];
+    const rootStableId = budgeted.roots.length === 1 ? "root" : `root${i}`;
+    emitBlock({
+      block: entry.block,
+      stableId: rootStableId,
+      parentId: undefined,
+      parentLastGoal: undefined,
+      ancestorRawTags: [],
+      ancestorTainted: false,
+      depth: 0,
+      isRoot: true,
+      rootWhere: entry.root.where,
+      groupNodes,
+    });
     if (budgeted.roots.length > 1) {
-      groups.push({ title: rootTitle(entry.root.where, i), nodes: emitted.nodes.map((n) => n.id) })
+      const title =
+        entry.root.where === "termination"
+          ? "Termination proof"
+          : entry.root.where === "term"
+            ? `Sub-proof ${i + 1}`
+            : `Case ${i + 1}`;
+      groups.push({ title, nodes: groupNodes });
     }
-    forEachBlock(entry.block, (block) => {
-      if (block.times > 1 && block.differentGoals) anyDifferentGoalFold = true
-      if (block.marks.has('restsOn')) for (const k of block.restsOnKinds ?? []) usedRestsOnKinds.add(k)
-    })
   }
 
-  const usedClasses = new Set(nodes.flatMap((node) => node.classes))
-  const legend = buildLegend({ usedClasses, usedRestsOnKinds, anyDifferentGoalFold, isPartial: chart.isPartial })
-  return { title: view?.title?.proof ?? `${shortName(facts.target)} - proof`, nodes, edges, groups, legend }
+  const restsOnLegend = restsOnBadge(usedRestsOnKinds);
+  const foldedLegend = anyDifferentGoalFold
+    ? "Folded branches (same steps)"
+    : "Repeated identical branches";
+
+  const legendSpecs: [string, string][] = [
+    ["Theorem", "goalRoot"],
+    ["Sub-proof root", "subRoot"],
+    ["Termination goal", "termRoot"],
+    ["Proven", "closed"],
+    ["Unproven gap (sorry)", "sorry"],
+    ["Failing step", "error"],
+    ["Open goal", "open"],
+    [restsOnLegend, "restsOn"],
+    [foldedLegend, "folded"],
+    ["Hidden details", "stub"],
+  ];
+  const legend = legendSpecs
+    .filter(([, cls]) => usedClasses.has(cls))
+    .map(([text, cls]) => ({ text, cls }));
+  if (isPartial) {
+    legend.push({ text: "Partial proof: term-mode parts omitted", cls: "note" });
+  }
+
+  const defaultTitle = `${shortName(facts.target)} - proof`;
+  return {
+    title: view?.title?.proof ?? defaultTitle,
+    nodes,
+    edges,
+    groups,
+    legend,
+  };
 }

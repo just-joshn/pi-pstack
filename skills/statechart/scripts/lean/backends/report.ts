@@ -22,21 +22,21 @@ import {
   type StepId,
   stripCasePrefix,
   type Trust,
-  type Verdict
-} from '../ir.ts'
+  type Verdict,
+} from "../ir.ts";
 
 type BlockReportEntry = {
-  id: string
-  block: Drawn
-  entry: FoldedEntry
-  caseTag: string | undefined
-}
+  id: string;
+  block: Drawn;
+  entry: FoldedEntry;
+  caseTag: string | undefined;
+};
 
 function collectAllEntries(
   block: Drawn,
   stableId: string,
   ancestorTags: readonly string[],
-  out: BlockReportEntry[]
+  out: BlockReportEntry[],
 ): void {
   const entries =
     block.foldedEntries.length > 0
@@ -48,199 +48,219 @@ function collectAllEntries(
             tag: block.tags[0],
             steps: block.steps,
             inlined: block.inlined,
-            errorLabel: block.errorLabel
-          }
-        ]
+            errorLabel: block.errorLabel,
+          },
+        ];
 
   for (const [idx, entry] of entries.entries()) {
-    const id = entries.length > 1 ? `${stableId}[${idx + 1}]` : stableId
+    const id = entries.length > 1 ? `${stableId}[${idx + 1}]` : stableId;
     const caseTag =
-      entry.tag !== undefined ? humanCaseTag(stripCasePrefix({ rawTag: entry.tag, ancestorTags })) : undefined
-    out.push({ id, block, entry, caseTag })
+      entry.tag !== undefined
+        ? humanCaseTag(stripCasePrefix({ rawTag: entry.tag, ancestorTags }))
+        : undefined;
+    out.push({ id, block, entry, caseTag });
   }
 
-  const primaryTag = block.tags[0]
-  const nextAncestors = primaryTag !== undefined ? [...ancestorTags, primaryTag] : ancestorTags
+  const primaryTag = block.tags[0];
+  const nextAncestors = primaryTag !== undefined ? [...ancestorTags, primaryTag] : ancestorTags;
   for (const [i, child] of block.into.entries()) {
-    collectAllEntries(child, `${stableId}.${i}`, nextAncestors, out)
+    collectAllEntries(child, `${stableId}.${i}`, nextAncestors, out);
   }
-}
-
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
-
-const headerLines = (facts: Facts, verdict: Verdict): string[] => {
-  const standardAxioms = facts.axioms.filter(isStandardAxiom).sort(byText)
-  const axNote = standardAxioms.length > 0 ? `standard axioms at most (${standardAxioms.join(', ')})` : 'no axioms'
-  return [
-    `# ${facts.target}`,
-    '',
-    verdict.clean ? `Clean. Closed proof resting on ${axNote}.` : `Audit findings: ${verdict.reasons.join(', ')}.`
-  ]
-}
-
-const summaryLines = (input: {
-  facts: Facts
-  graph: LemmaGraph
-  budgetedLemmas: BudgetedLemmas
-  hiddenByView: number
-  script: Script | undefined
-  budgetedBlocks: BudgetedBlocks | undefined
-}): string[] => {
-  const { facts, graph, budgetedLemmas, hiddenByView, script, budgetedBlocks } = input
-  const meta = [
-    `File: \`${facts.file}\``,
-    `Module: \`${facts.module}\``,
-    ...(facts.package ? [`Package: \`${facts.package}\``] : []),
-    `Lean: \`${facts.lean}\``
-  ]
-  const summary = [
-    `Lemmas: ${budgetedLemmas.kept.size} drawn of ${budgetedLemmas.total}`,
-    ...(hiddenByView > 0 ? [`view hides ${hiddenByView} supporting ${hiddenByView === 1 ? 'lemma' : 'lemmas'}`] : []),
-    ...(budgetedLemmas.cut > 0 ? [`${budgetedLemmas.cut} cut by budget`] : []),
-    ...(graph.reducedEdges > 0 ? [`${plural(graph.reducedEdges, 'transitive edge', 'transitive edges')} reduced`] : []),
-    ...(budgetedBlocks
-      ? [
-          `Proof blocks: ${budgetedBlocks.shownBlocks} drawn of ${budgetedBlocks.totalBlocks}`,
-          ...(budgetedBlocks.hiddenBlocks > 0 ? [`${budgetedBlocks.hiddenBlocks} summarized by budget`] : [])
-        ]
-      : [])
-  ]
-  const isPartial =
-    script !== undefined &&
-    (script.partial === true || (budgetedBlocks?.roots.some((r) => r.root.where === 'term') ?? false))
-  return [
-    '',
-    meta.join(' · '),
-    `${summary.join(' · ')}.`,
-    ...(isPartial
-      ? [
-          'Note: proof.mmd covers only the tactic sub-proofs; term-mode parts of the theorem are omitted from the proof tree.'
-        ]
-      : [])
-  ]
-}
-
-const doubtPathLines = (graph: LemmaGraph, trust: Trust): string[] => {
-  if (trust.paths.length === 0) return []
-  return [
-    '',
-    '## Doubt paths',
-    ...trust.paths.map((entry, i) => {
-      const chain = entry.path.map((n) => graph.lemmas.get(n)?.decl.userName ?? n).join(' -> ')
-      return `${i + 1}. ${formatDoubt(entry.doubt)}: ${chain}`
-    })
-  ]
-}
-
-const axiomTag = (ax: string): string => {
-  if (ax === 'sorryAx') return 'unproven gap (sorry)'
-  if (isStandardAxiom(ax)) return 'standard'
-  return isNativeAxiom(ax) ? 'unchecked native code' : 'custom axiom'
-}
-
-const axiomLines = (facts: Facts): string[] => [
-  '',
-  '## Axioms',
-  ...(facts.axioms.length === 0
-    ? ['None.']
-    : [...facts.axioms].sort(byText).map((ax) => `- \`${ax}\` (${axiomTag(ax)})`))
-]
-
-const tacticsLine = (item: BlockReportEntry, stepById: ReadonlyMap<StepId, Step>): string[] => {
-  const stepTexts = item.entry.steps.flatMap((sid) => {
-    const s = stepById.get(sid)
-    if (!s) return []
-    const inl = item.entry.inlined.get(sid)?.filter((t) => !s.text.includes(t))
-    return [inl && inl.length > 0 ? `${s.text} [${inl.join('; ')}]` : s.text]
-  })
-  return stepTexts.length > 0 ? [`  Tactics: ${stepTexts.map((t) => `\`${t}\``).join('; ')}`] : []
-}
-
-const goalEntryLines = (item: BlockReportEntry, goal: Goal, script: Script, stepById: ReadonlyMap<StepId, Step>) => {
-  const tagPart = item.caseTag ? ` (${item.caseTag})` : ''
-  const status = branchStatusOf(item.block.marks)
-  const hyps = goal.hyps.flatMap((hid) => {
-    const h = script.hyps[hid]
-    return h ? [`  \`${h.name} : ${h.type}${h.value !== undefined ? ` := ${h.value}` : ''}\``] : []
-  })
-  return [
-    `- **${item.id}${tagPart}** (${status}, ${goal.final}${goal.closedBy ? `, ${goal.closedBy}` : ''})`,
-    ...hyps,
-    `  \`⊢ ${goal.target}\``,
-    ...tacticsLine(item, stepById),
-    ...(item.entry.errorLabel !== undefined ? [`  Failing step: \`${item.entry.errorLabel}\``] : [])
-  ]
-}
-
-const goalLines = (script: Script | undefined, reportRoots: readonly RootDrawn[] | undefined): string[] => {
-  if (!script || !reportRoots || reportRoots.length === 0) return []
-  const goalById = new Map<GoalId, Goal>(script.goals.map((g) => [g.id, g]))
-  const stepById = new Map<StepId, Step>(script.steps.map((s) => [s.id, s]))
-  const entries: BlockReportEntry[] = []
-  for (const [i, r] of reportRoots.entries()) {
-    collectAllEntries(r.block, reportRoots.length === 1 ? 'root' : `root${i}`, [], entries)
-  }
-  if (entries.length === 0) return []
-  return [
-    '',
-    '## Goals',
-    ...entries.flatMap((item) => {
-      const goal = goalById.get(item.entry.entry)
-      return goal ? goalEntryLines(item, goal, script, stepById) : []
-    })
-  ]
-}
-
-const lemmaLines = (graph: LemmaGraph): string[] => {
-  const lemmaNames = [graph.target, ...[...graph.lemmas.keys()].filter((n) => n !== graph.target).sort(byText)]
-  return [
-    '',
-    '## Lemmas',
-    ...lemmaNames.flatMap((name) => {
-      const lemma = graph.lemmas.get(name)
-      if (!lemma) return []
-      const loc = lemma.decl.line ? `:${lemma.decl.line}` : ''
-      const docPart = lemma.decl.doc ? ` — ${firstSentence(lemma.decl.doc)}` : ''
-      return [
-        `- \`${lemma.decl.userName}\` (${lemma.decl.kind}, ${lemma.decl.module}${loc})${docPart}`,
-        ...(lemma.decl.statement ? [`  \`${lemma.decl.statement.replace(/\s+/g, ' ').trim()}\``] : []),
-        ...(lemma.library.length > 0 ? [`  Library: ${lemma.library.join(', ')}`] : [])
-      ]
-    })
-  ]
 }
 
 export function buildReport(input: {
-  facts: Facts
-  graph: LemmaGraph
-  budgetedLemmas: BudgetedLemmas
-  trust: Trust
-  verdict: Verdict
-  hiddenByView?: number | undefined
-  script?: Script | undefined
-  tree?: ProofTree | undefined
-  allBlocks?: RootDrawn[] | undefined
-  budgetedBlocks?: BudgetedBlocks | undefined
+  facts: Facts;
+  graph: LemmaGraph;
+  budgetedLemmas: BudgetedLemmas;
+  trust: Trust;
+  verdict: Verdict;
+  hiddenByView?: number;
+  script?: Script;
+  tree?: ProofTree;
+  allBlocks?: RootDrawn[];
+  budgetedBlocks?: BudgetedBlocks;
 }): string {
-  const { facts, graph, trust, script, tree, budgetedBlocks } = input
-  const targetMessages = facts.messages.filter((m) => spanContainsPlace(facts.targetSpan, m.at))
-  return [
-    ...headerLines(facts, input.verdict),
-    ...summaryLines({
-      facts,
-      graph,
-      budgetedLemmas: input.budgetedLemmas,
-      hiddenByView: input.hiddenByView ?? 0,
-      script,
-      budgetedBlocks
-    }),
-    ...doubtPathLines(graph, trust),
-    ...axiomLines(facts),
-    ...goalLines(script, input.allBlocks ?? budgetedBlocks?.roots),
-    ...lemmaLines(graph),
-    ...(tree && tree.notes.length > 0 ? ['', '## Notes', ...tree.notes.map((note) => `- ${note}`)] : []),
-    ...(targetMessages.length > 0
-      ? ['', '## Messages', ...targetMessages.map((m) => `- ${m.severity} at ${m.at.line}:${m.at.column}: ${m.text}`)]
-      : [])
-  ].join('\n')
+  const {
+    facts,
+    graph,
+    budgetedLemmas,
+    trust,
+    verdict,
+    hiddenByView = 0,
+    script,
+    tree,
+    allBlocks,
+    budgetedBlocks,
+  } = input;
+  const lines: string[] = [];
+
+  lines.push(`# ${facts.target}`);
+  lines.push("");
+
+  const standardAxioms = facts.axioms.filter(isStandardAxiom).sort(byText);
+  const targetMessages = facts.messages.filter((m) => spanContainsPlace(facts.targetSpan, m.at));
+
+  if (verdict.clean) {
+    const axNote =
+      standardAxioms.length > 0
+        ? `standard axioms at most (${standardAxioms.join(", ")})`
+        : "no axioms";
+    lines.push(`Clean. Closed proof resting on ${axNote}.`);
+  } else {
+    lines.push(`Audit findings: ${verdict.reasons.join(", ")}.`);
+  }
+
+  lines.push("");
+  const metaParts: string[] = [
+    `File: \`${facts.file}\``,
+    `Module: \`${facts.module}\``,
+    `Lean: \`${facts.lean}\``,
+  ];
+  if (facts.package) metaParts.splice(2, 0, `Package: \`${facts.package}\``);
+  lines.push(metaParts.join(" · "));
+
+  const lemmaSummary: string[] = [
+    `Lemmas: ${budgetedLemmas.kept.size} drawn of ${budgetedLemmas.total}`,
+  ];
+  if (hiddenByView > 0) {
+    lemmaSummary.push(
+      `view hides ${hiddenByView} supporting ${hiddenByView === 1 ? "lemma" : "lemmas"}`,
+    );
+  }
+  if (budgetedLemmas.cut > 0) lemmaSummary.push(`${budgetedLemmas.cut} cut by budget`);
+  if (graph.reducedEdges > 0)
+    lemmaSummary.push(
+      `${graph.reducedEdges} transitive ${graph.reducedEdges === 1 ? "edge" : "edges"} reduced`,
+    );
+  if (budgetedBlocks) {
+    lemmaSummary.push(
+      `Proof blocks: ${budgetedBlocks.shownBlocks} drawn of ${budgetedBlocks.totalBlocks}`,
+    );
+    if (budgetedBlocks.hiddenBlocks > 0)
+      lemmaSummary.push(`${budgetedBlocks.hiddenBlocks} summarized by budget`);
+  }
+  lines.push(`${lemmaSummary.join(" · ")}.`);
+
+  const isPartial =
+    script !== undefined &&
+    (script.partial === true ||
+      (budgetedBlocks !== undefined && budgetedBlocks.roots.some((r) => r.root.where === "term")));
+  if (isPartial) {
+    lines.push(
+      "Note: proof.mmd covers only the tactic sub-proofs; term-mode parts of the theorem are omitted from the proof tree.",
+    );
+  }
+
+  if (trust.paths.length > 0) {
+    lines.push("");
+    lines.push("## Doubt paths");
+    for (const [i, entry] of trust.paths.entries()) {
+      const chain = entry.path.map((n) => graph.lemmas.get(n)?.decl.userName ?? n).join(" -> ");
+      lines.push(`${i + 1}. ${formatDoubt(entry.doubt)}: ${chain}`);
+    }
+  }
+
+  lines.push("");
+  lines.push("## Axioms");
+  if (facts.axioms.length === 0) {
+    lines.push("None.");
+  } else {
+    for (const ax of [...facts.axioms].sort(byText)) {
+      const tag =
+        ax === "sorryAx"
+          ? "unproven gap (sorry)"
+          : isStandardAxiom(ax)
+            ? "standard"
+            : isNativeAxiom(ax)
+              ? "unchecked native code"
+              : "custom axiom";
+      lines.push(`- \`${ax}\` (${tag})`);
+    }
+  }
+
+  const reportRoots = allBlocks ?? budgetedBlocks?.roots;
+  if (script && reportRoots && reportRoots.length > 0) {
+    const goalById = new Map<GoalId, Goal>();
+    for (const g of script.goals) goalById.set(g.id, g);
+    const stepById = new Map<StepId, Step>();
+    for (const s of script.steps) stepById.set(s.id, s);
+
+    const entries: BlockReportEntry[] = [];
+    for (const [i, r] of reportRoots.entries()) {
+      const rootId = reportRoots.length === 1 ? "root" : `root${i}`;
+      collectAllEntries(r.block, rootId, [], entries);
+    }
+
+    if (entries.length > 0) {
+      lines.push("");
+      lines.push("## Goals");
+      for (const item of entries) {
+        const g = goalById.get(item.entry.entry);
+        if (!g) continue;
+        const status = branchStatusOf(item.block.marks);
+        const tagPart = item.caseTag ? ` (${item.caseTag})` : "";
+        lines.push(
+          `- **${item.id}${tagPart}** (${status}, ${g.final}${g.closedBy ? `, ${g.closedBy}` : ""})`,
+        );
+        for (const hid of g.hyps) {
+          const h = script.hyps[hid];
+          if (!h) continue;
+          const val = h.value !== undefined ? ` := ${h.value}` : "";
+          lines.push(`  \`${h.name} : ${h.type}${val}\``);
+        }
+        lines.push(`  \`⊢ ${g.target}\``);
+        if (item.entry.steps.length > 0) {
+          const stepTexts = item.entry.steps
+            .map((sid) => {
+              const s = stepById.get(sid);
+              if (!s) return undefined;
+              const inl = item.entry.inlined.get(sid)?.filter((t) => !s.text.includes(t));
+              return inl && inl.length > 0 ? `${s.text} [${inl.join("; ")}]` : s.text;
+            })
+            .filter((t): t is string => t !== undefined);
+          if (stepTexts.length > 0) {
+            lines.push(`  Tactics: ${stepTexts.map((t) => `\`${t}\``).join("; ")}`);
+          }
+        }
+        if (item.entry.errorLabel !== undefined) {
+          lines.push(`  Failing step: \`${item.entry.errorLabel}\``);
+        }
+      }
+    }
+  }
+
+  lines.push("");
+  lines.push("## Lemmas");
+  const lemmaNames = [
+    graph.target,
+    ...[...graph.lemmas.keys()].filter((n) => n !== graph.target).sort(byText),
+  ];
+  for (const name of lemmaNames) {
+    const lemma = graph.lemmas.get(name);
+    if (!lemma) continue;
+    const loc = lemma.decl.line ? `:${lemma.decl.line}` : "";
+    const docPart = lemma.decl.doc ? ` — ${firstSentence(lemma.decl.doc)}` : "";
+    lines.push(
+      `- \`${lemma.decl.userName}\` (${lemma.decl.kind}, ${lemma.decl.module}${loc})${docPart}`,
+    );
+    if (lemma.decl.statement)
+      lines.push(`  \`${lemma.decl.statement.replace(/\s+/g, " ").trim()}\``);
+    if (lemma.library.length > 0) lines.push(`  Library: ${lemma.library.join(", ")}`);
+  }
+
+  if (tree && tree.notes.length > 0) {
+    lines.push("");
+    lines.push("## Notes");
+    for (const note of tree.notes) lines.push(`- ${note}`);
+  }
+
+  if (targetMessages.length > 0) {
+    lines.push("");
+    lines.push("## Messages");
+    for (const msg of targetMessages) {
+      lines.push(`- ${msg.severity} at ${msg.at.line}:${msg.at.column}: ${msg.text}`);
+    }
+  }
+
+  return lines.join("\n");
 }

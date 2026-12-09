@@ -1,68 +1,64 @@
-import { Buffer } from 'node:buffer'
-import fs from 'node:fs'
-import path from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { inspect } from 'node:util'
-import { checkView } from './frontends/view.ts'
-import { checkLeanView } from './lean/frontends/view.ts'
-import { compileLean } from './lean/pipeline.ts'
-import { extractFacts } from './lean/run.ts'
-import { compile } from './pipeline.ts'
-import { check, messageOf } from './run.ts'
+import { Buffer } from "node:buffer";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { inspect } from "node:util";
+import { checkView } from "./frontends/view.ts";
+import { checkLeanView } from "./lean/frontends/view.ts";
+import { compileLean } from "./lean/pipeline.ts";
+import { extractFacts } from "./lean/run.ts";
+import { compile } from "./pipeline.ts";
+import { check, messageOf } from "./run.ts";
 
-const EXIT_ERROR = 2
+const [mode, stage, ...rest] = process.argv.slice(2);
 
-const writeDraft = (stage: string, files: ReadonlyMap<string, Iterable<string | Uint8Array>>) => {
-  const draft = path.join(stage, 'draft')
-  fs.mkdirSync(draft)
-  for (const [name, parts] of files) {
-    const fd = fs.openSync(path.join(draft, name), 'wx')
-    try {
-      for (const part of parts) fs.writeSync(fd, typeof part === 'string' ? Buffer.from(part) : part)
-      fs.writeSync(fd, '\n')
-    } finally {
-      fs.closeSync(fd)
+try {
+  const draft = path.join(stage, "draft");
+  let exit: number;
+
+  if (mode === "lean") {
+    const [leanFile, theorem, tacticsFlag, viewFile] = rest;
+    const view = checkLeanView(
+      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
+      inspect,
+    );
+    const facts = await extractFacts({ file: leanFile, theorem });
+    const compiled = compileLean(facts, { view, tactics: tacticsFlag === "1" });
+    exit = compiled.exit;
+    fs.mkdirSync(draft);
+    for (const [name, content] of compiled.files) {
+      const fd = fs.openSync(path.join(draft, name), "wx");
+      try {
+        fs.writeSync(fd, Buffer.from(content));
+        fs.writeSync(fd, "\n");
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+  } else {
+    const [specFile, configFile, viewFile] = rest;
+    const view = checkView(
+      viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {},
+      inspect,
+    );
+    const compiled = compile(await check(specFile, configFile), view);
+    exit = compiled.exit;
+    fs.mkdirSync(draft);
+    for (const [name, parts] of compiled.files) {
+      const fd = fs.openSync(path.join(draft, name), "wx");
+      try {
+        for (const part of parts)
+          fs.writeSync(fd, typeof part === "string" ? Buffer.from(part) : part);
+        fs.writeSync(fd, "\n");
+      } finally {
+        fs.closeSync(fd);
+      }
     }
   }
-  fs.renameSync(draft, path.join(stage, 'done'))
+
+  fs.renameSync(draft, path.join(stage, "done"));
+  process.exit(exit);
+} catch (error) {
+  console.error(messageOf(error));
+  process.exit(2);
 }
-
-const loadView = async (viewFile: string | undefined): Promise<{ readonly [name: string]: unknown }> =>
-  // The caller selects the executable view module at runtime.
-  viewFile ? await import(pathToFileURL(path.resolve(viewFile)).href) : {}
-
-const runTla = async (stage: string, [specFile, configFile, viewFile]: readonly (string | undefined)[]) => {
-  if (specFile === undefined || configFile === undefined) throw new Error('Expected staging, spec, and config paths.')
-  const view = checkView(await loadView(viewFile), inspect)
-  const { files, exit } = compile(await check(specFile, configFile), view)
-  writeDraft(stage, files)
-  return exit
-}
-
-const runLean = async (stage: string, [leanFile, theorem, tactics, viewFile]: readonly (string | undefined)[]) => {
-  if (leanFile === undefined || theorem === undefined || tactics === undefined)
-    throw new Error('Expected staging, Lean file, theorem, and tactics arguments.')
-  const view = checkLeanView(await loadView(viewFile), inspect)
-  const facts = await extractFacts({ file: leanFile, theorem })
-  const { files, exit } = compileLean(facts, { view, tactics: tactics === '1' })
-  writeDraft(stage, new Map([...files].map(([name, content]) => [name, [content]])))
-  return exit
-}
-
-/** Run one staged check and write its output into `stage/done`. Argument one picks `tla` or `lean`. */
-export const workerMain = async (argv: readonly string[]) => {
-  try {
-    const [mode, stage, ...rest] = argv
-    if (mode !== 'tla' && mode !== 'lean') throw new Error(`Unknown worker mode ${mode ?? '(none)'}.`)
-    if (stage === undefined)
-      throw new Error(
-        mode === 'tla' ? 'Expected staging, spec, and config paths.' : 'Expected staging, Lean file, and theorem.'
-      )
-    return mode === 'tla' ? await runTla(stage, rest) : await runLean(stage, rest)
-  } catch (error) {
-    process.stderr.write(`${messageOf(error)}\n`)
-    return EXIT_ERROR
-  }
-}
-
-if (import.meta.main) process.exit(await workerMain(process.argv.slice(2)))

@@ -19,6 +19,8 @@
       "!!**/dist",
       "!!**/coverage",
       "!!**/.git",
+      "!!**/skills",
+      "!!**/scripts",
       "!**/package-lock.json"
     ]
   },

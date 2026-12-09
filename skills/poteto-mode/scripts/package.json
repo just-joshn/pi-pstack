@@ -3,14 +3,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test ../../../test/unit/watch-pr-bundled",
+    "test": "bun test watch-pr",
     "typecheck": "tsc --project watch-pr/tsconfig.json --noEmit --strict"
   },
   "dependencies": {
-    "commander": "15.1.0"
+    "commander": "14.0.0"
   },
   "devDependencies": {
-    "bun-types": "1.4.5",
-    "typescript": "7.0.2"
+    "bun-types": "latest",
+    "typescript": "latest"
   }
 }

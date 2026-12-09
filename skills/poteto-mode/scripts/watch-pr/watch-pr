@@ -1,4 +1,6 @@
-#!/usr/bin/env -S bun --no-install
-import { main } from './cli.ts'
+#!/usr/bin/env bun
+import { ensureDependenciesInstalled } from "../bootstrap.ts";
 
-process.exitCode = await main(process.argv.slice(2))
+ensureDependenciesInstalled();
+const { main } = await import("./cli.ts");
+process.exitCode = await main(process.argv.slice(2));

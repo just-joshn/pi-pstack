@@ -53,10 +53,9 @@ jobs:
       - name: Lint, format, and typecheck
         if: matrix.primary == true
         run: npm run check
-      - name: Test the bundled Statechart CLI
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.primary == true }}
-        working-directory: skills/statechart/scripts
-        run: npm run test:coverage
+      - name: Check upstream harness tree and Pi parity
+        if: matrix.primary == true
+        run: npm run generate:check && npm run parity:verify
       - name: Test with coverage
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.primary == true }}
         run: npm run test:coverage
