@@ -25,11 +25,14 @@ function run(cmd, args, cwd) {
 const workDir = mkdtempSync(join(tmpdir(), "pi-pstack-pack-"));
 try {
   const packOut = run("npm", ["pack", "--ignore-scripts", "--pack-destination", workDir], ROOT);
-  const tarballName = packOut.split("\n").at(-1)?.trim();
+  const tarballName = packOut.split(/\r?\n/).at(-1)?.trim();
   if (!tarballName) throw new Error("npm pack did not report a tarball filename");
   const tarballPath = join(workDir, tarballName);
 
-  const tarList = run("tar", ["-tzf", tarballPath], workDir).split("\n").filter(Boolean);
+  const tarList = run("tar", ["-tzf", tarballPath], workDir)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
   for (const entry of tarList) {
     for (const pattern of FORBIDDEN_PATTERNS) {
       if (pattern.test(entry)) {

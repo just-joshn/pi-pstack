@@ -93,9 +93,19 @@ function attachAbort(signal: AbortSignal | undefined, onAbort: () => void): () =
   return () => signal.removeEventListener('abort', onAbort)
 }
 
+const NODE_SCRIPT_EXT = /\.(?:mjs|cjs|js)$/i
+
+function resolveSpawnCommand(piBin: string, args: readonly string[]): { command: string; spawnArgs: string[] } {
+  if (NODE_SCRIPT_EXT.test(piBin)) {
+    return { command: process.execPath, spawnArgs: [piBin, ...args] }
+  }
+  return { command: piBin, spawnArgs: [...args] }
+}
+
 export function runPiChildProcess(options: ChildRunOptions): Promise<ChildRunResult> {
   const piBin = process.env.PI_PSTACK_PI_BIN?.trim() || 'pi'
-  const child = spawn(piBin, buildChildArgs(options), {
+  const { command, spawnArgs } = resolveSpawnCommand(piBin, buildChildArgs(options))
+  const child = spawn(command, spawnArgs, {
     cwd: options.cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: false

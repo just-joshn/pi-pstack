@@ -34,9 +34,9 @@ const MAX_RULE_LEN = 16_384
 describe('paths', () => {
   it('resolves package and agent paths safely', () => {
     expect(getPackageRoot().length).toBeGreaterThan(0)
-    expect(getAdapterDocPath()).toMatch(/docs\/harness\/pi\.md$/)
-    expect(getPotetoSkillPath()).toMatch(/skills\/poteto-mode\/SKILL\.md$/)
-    expect(getModelsRulePath()).toMatch(/rules\/pstack-models\.md$/)
+    expect(getAdapterDocPath()).toMatch(/docs[\\/]harness[\\/]pi\.md$/)
+    expect(getPotetoSkillPath()).toMatch(/skills[\\/]poteto-mode[\\/]SKILL\.md$/)
+    expect(getModelsRulePath()).toMatch(/rules[\\/]pstack-models\.md$/)
   })
 
   it('rejects attachment traversal and null bytes', () => {
