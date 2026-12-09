@@ -56,7 +56,7 @@ Call `pstack_models` to enumerate the authenticated Pi models from `ctx.modelReg
 | `.cursor/skills/`, `~/.cursor/skills/` | `.agents/skills/`, `.pi/skills/`, `~/.agents/skills/`, `~/.pi/agent/skills/` |
 | `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Pi packages installed via `pi install` (`package.json` with `"pi": { "extensions": [...], "skills": [...] }`). `<pstack>` is the installed `pi-pstack` package directory. |
 | `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md` or `CLAUDE.md` (loaded natively by Pi). Pi never reads `.mdc` files. The model rule `~/.pi/agent/rules/pstack-models.md` is the exception, loaded by `pi-pstack`. |
-| `https://github.com/cursor/plugins/blob/main/pstack/<path>` | `<pstack>/<path>` when that file exists. The package ships all skills, agents, `docs/guide/`, and `docs/harness/pi.md`. Read the local copy and never fetch it. Give the user the URL when they need a link. |
+| `https://github.com/cursor/plugins/blob/main/pstack/<path>` | `<pstack>/<path>` when that file exists (`<pstack>/PSTACK-README.md` for upstream `pstack/README.md`). The package ships all skills, agents, `docs/guide/`, `PSTACK-README.md`, and `docs/harness/pi.md`. Read the local copy and never fetch it. Give the user the URL when they need a link. |
 | Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | `~/.pi/agent/sessions/<slug>/<session>.jsonl` (native Pi JSONL session transcripts). Subagent transcripts live at the `sessionFile` path returned by `pstack_task`. Read only this workspace's session folder. |
 
 ## Cursor-only features

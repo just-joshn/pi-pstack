@@ -24,6 +24,7 @@
     "agents/",
     "docs/harness/",
     "docs/guide/",
+    "PSTACK-README.md",
     "upstream/",
     "licenses/",
     "!**/node_modules",

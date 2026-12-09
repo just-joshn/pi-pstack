@@ -221,6 +221,7 @@ function generateFromSource(sourceRoot) {
   for (const full of walk(join(pstackRoot, "docs", "guide"))) {
     files.set(relative(pstackRoot, full), readEntry(full));
   }
+  files.set("PSTACK-README.md", readEntry(join(pstackRoot, "README.md")));
 
   files.set("licenses/pstack-LICENSE", readEntry(join(pstackRoot, "LICENSE")));
   if (existsSync(join(teamKitRoot, "LICENSE"))) {
@@ -231,8 +232,13 @@ function generateFromSource(sourceRoot) {
 
   for (const [rel, entry] of files) {
     if (!rel.endsWith(".md")) continue;
+    const fromUpstream = rel === "PSTACK-README.md" ? "README.md" : rel;
     const text = entry.bytes.toString("utf8").replace(LINK, (link, href) => {
-      const target = resolveUpstreamLink(pstackRoot, rel, href);
+      const target = resolveUpstreamLink(pstackRoot, fromUpstream, href);
+      if (target === "README.md") {
+        const suffix = href.slice(href.search(/[#?]|$/));
+        return `](${posix.relative(posix.dirname(rel), "PSTACK-README.md")}${suffix})`;
+      }
       if (!target || target.split("/")[0] === ".." || hasPath(files, target) || target === ADAPTER) {
         return link;
       }
@@ -306,6 +312,10 @@ function collectOnDiskTree() {
       if (rel === "licenses/README.md") continue;
       map.set(rel, readEntry(full));
     }
+  }
+  const upstreamReadme = join(ROOT, "PSTACK-README.md");
+  if (existsSync(upstreamReadme)) {
+    map.set("PSTACK-README.md", readEntry(upstreamReadme));
   }
   return map;
 }
