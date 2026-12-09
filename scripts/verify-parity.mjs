@@ -9,7 +9,7 @@ import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST_PATH = join(ROOT, "upstream", "manifest.json");
 const ADAPTER_PATH = join(ROOT, "docs", "harness", "pi.md");
-const EXTENSION_PATH = join(ROOT, "extensions", "pi-pstack.ts");
+const EXTENSION_PATH = join(ROOT, "extensions", "pstack-pi-adaptor.ts");
 const SKILLS_DIR = join(ROOT, "skills");
 
 const REQUIRED_TOOLS = ["pstack_task", "pstack_task_status", "pstack_ask", "pstack_todo", "pstack_models"];
@@ -39,7 +39,7 @@ async function main() {
     }
   }
 
-  const tmpAgentDir = mkdtempSync(join(tmpdir(), "pi-pstack-parity-"));
+  const tmpAgentDir = mkdtempSync(join(tmpdir(), "pstack-pi-adaptor-parity-"));
   let extResult;
   let skillsResult;
   try {

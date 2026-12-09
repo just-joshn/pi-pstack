@@ -4,13 +4,13 @@
 
 BREAKING CHANGES:
 
-- Replace the custom `pi-pstack-workflow-kit` skill-rewrite architecture (`extensions/pstack.ts`, custom `pstack_delegate`, `pstack_plan`, `pstack_watch_pr`, `pstack_ship`, and Benny) with `pi-pstack`, a native Pi extension (`extensions/pi-pstack.ts`) and harness adapter mirroring `cursor/plugins/harness/pstack/claude-code`.
-- Rename package to `pi-pstack` and move the extension entry point to `extensions/pi-pstack.ts`.
+- Replace the custom `pi-pstack-workflow-kit` skill-rewrite architecture (`extensions/pstack.ts`, custom `pstack_delegate`, `pstack_plan`, `pstack_watch_pr`, `pstack_ship`, and Benny) with `@justjoshn/pstack-pi-adaptor`, a native Pi extension (`extensions/pstack-pi-adaptor.ts`) and harness adapter mirroring `cursor/plugins/harness/pstack/claude-code`.
+- Rename the npm package to `@justjoshn/pstack-pi-adaptor` and move the extension entry point from `extensions/pstack.ts` to `extensions/pstack-pi-adaptor.ts`.
 
 ADDED:
 
 - Add Pi harness adapter [`docs/harness/pi.md`](docs/harness/pi.md) mapping every Cursor tool, subagent field, model slug, path, Cursor-only feature, and `cursor-team-kit` dependency to Pi.
-- Add deterministic upstream generator `scripts/generate-pi-pstack.mjs` bundling all 60 `pstack` (`0.15.51`) skills, 3 `cursor-team-kit` (`1.2.0`) dependency skills (`deslop`, `control-cli`, `control-ui`), 2 agents (`poteto-agent`, `comment-sicko`), `PSTACK-README.md`, and `docs/guide/` from `cursor/plugins@1d1b72adc74c5cfef7a5fbcf8efffb6987f925ce`.
+- Add deterministic upstream generator `scripts/generate-pstack-pi-adaptor.mjs` bundling all 60 `pstack` (`0.15.51`) skills, 3 `cursor-team-kit` (`1.2.0`) dependency skills (`deslop`, `control-cli`, `control-ui`), 2 agents (`poteto-agent`, `comment-sicko`), `PSTACK-README.md`, and `docs/guide/` from `cursor/plugins@1d1b72adc74c5cfef7a5fbcf8efffb6987f925ce`.
 - Register native Pi tools (`pstack_task`, `pstack_task_status`, `pstack_ask`, `pstack_todo`, `pstack_models`), commands (`/poteto-mode`, `/loop`, `/pstack-todos`), and `before_agent_start` rules injection (`~/.pi/agent/rules/pstack-models.md`).
 - Add automated parity verifier (`scripts/verify-parity.mjs`), manifest-driven tarball smoke test (`scripts/smoke-package.mjs`), and unit, integration, and e2e Vitest suites.
 

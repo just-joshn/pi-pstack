@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,17 @@ import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FORBIDDEN_PATTERNS = [/\.env($|\.)/, /\.DS_Store$/, /(^|\/)\.git(\/|$)/, /(^|\/)node_modules(\/|$)/];
 const EXPECTED_SKILL_COUNT = 63;
+
+function parseTarballOut(argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--tarball-out" && argv[i + 1]) {
+      return resolve(argv[i + 1]);
+    }
+  }
+  return undefined;
+}
+
+const tarballOut = parseTarballOut(process.argv.slice(2));
 
 function run(cmd, args, cwd) {
   const isWin = process.platform === "win32";
@@ -22,7 +33,7 @@ function run(cmd, args, cwd) {
   }).trim();
 }
 
-const workDir = mkdtempSync(join(tmpdir(), "pi-pstack-pack-"));
+const workDir = mkdtempSync(join(tmpdir(), "pstack-pi-adaptor-pack-"));
 try {
   const packOut = run("npm", ["pack", "--ignore-scripts", "--pack-destination", workDir], ROOT);
   const tarballName = packOut.split(/\r?\n/).at(-1)?.trim();
@@ -42,7 +53,7 @@ try {
   }
 
   const requiredFiles = [
-    "package/extensions/pi-pstack.ts",
+    "package/extensions/pstack-pi-adaptor.ts",
     "package/docs/harness/pi.md",
     "package/agents/poteto-agent.md",
     "package/agents/comment-sicko.md",
@@ -91,6 +102,11 @@ try {
   const skills = loader.getSkills().skills;
   if (skills.length !== EXPECTED_SKILL_COUNT) {
     throw new Error(`Expected ${EXPECTED_SKILL_COUNT} skills in tarball, found ${skills.length}`);
+  }
+
+  if (tarballOut) {
+    mkdirSync(dirname(tarballOut), { recursive: true });
+    copyFileSync(tarballPath, tarballOut);
   }
 
   console.log(

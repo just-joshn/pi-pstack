@@ -323,7 +323,7 @@ function collectOnDiskTree() {
 function checkCommittedTree() {
   const manifestPath = join(ROOT, "upstream", "manifest.json");
   if (!existsSync(manifestPath)) {
-    console.error("FAIL upstream/manifest.json is missing. Run generate-pi-pstack.mjs --source <cursor-plugins>.");
+    console.error("FAIL upstream/manifest.json is missing. Run generate-pstack-pi-adaptor.mjs --source <cursor-plugins>.");
     process.exit(1);
   }
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -367,7 +367,7 @@ function checkCommittedTree() {
     process.exit(1);
   }
   console.log(
-    `OK pi-pstack tree verified (${manifest.pstack.skillCount} pstack + ${manifest.teamKit.skillCount} team-kit skills, ${manifest.wrappedSkillCount} wrapped, digest ${actualDigest.slice(0, 12)})`,
+    `OK pstack-pi-adaptor tree verified (${manifest.pstack.skillCount} pstack + ${manifest.teamKit.skillCount} team-kit skills, ${manifest.wrappedSkillCount} wrapped, digest ${actualDigest.slice(0, 12)})`,
   );
 }
 
@@ -379,7 +379,7 @@ if (check && !source) {
 }
 
 if (!source) {
-  console.error("Usage: node scripts/generate-pi-pstack.mjs --source <cursor-plugins-dir> [--check]");
+  console.error("Usage: node scripts/generate-pstack-pi-adaptor.mjs --source <cursor-plugins-dir> [--check]");
   process.exit(1);
 }
 
@@ -396,7 +396,7 @@ if (check) {
     for (const p of drifted.slice(0, 20)) console.error(`DRIFT ${p}`);
     process.exit(1);
   }
-  console.log("OK pi-pstack matches upstream source.");
+  console.log("OK pstack-pi-adaptor matches upstream source.");
   process.exit(0);
 }
 
@@ -413,5 +413,5 @@ mkdirSync(join(ROOT, "upstream"), { recursive: true });
 writeFileSync(join(ROOT, "upstream", "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
 console.log(
-  `Generated pi-pstack tree: ${manifest.pstack.skillCount} pstack skills + ${manifest.teamKit.skillCount} team-kit skills (${manifest.wrappedSkillCount} wrapped), ${manifest.agents.length} agents, digest ${manifest.treeDigestSha256.slice(0, 12)}`,
+  `Generated pstack-pi-adaptor tree: ${manifest.pstack.skillCount} pstack skills + ${manifest.teamKit.skillCount} team-kit skills (${manifest.wrappedSkillCount} wrapped), ${manifest.agents.length} agents, digest ${manifest.treeDigestSha256.slice(0, 12)}`,
 );

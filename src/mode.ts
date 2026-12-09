@@ -9,8 +9,8 @@ export interface ModeController {
   readonly isEnabled: () => boolean
 }
 
-const MODE_ENTRY_TYPE = 'pi-pstack:mode'
-const STATUS_KEY = 'pi-pstack:mode'
+const MODE_ENTRY_TYPE = 'pstack:mode'
+const STATUS_KEY = 'pstack:mode'
 
 function isModeEntryData(value: unknown): value is ModeEntryData {
   return typeof value === 'object' && value !== null && 'enabled' in value && typeof value.enabled === 'boolean'

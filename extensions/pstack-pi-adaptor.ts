@@ -7,7 +7,7 @@ import { registerRulesHook } from '../src/rules.ts'
 import { registerTaskTools } from '../src/task.ts'
 import { registerTodoFeature } from '../src/todo.ts'
 
-export default function piPstack(pi: ExtensionAPI): void {
+export default function pstackPiAdaptor(pi: ExtensionAPI): void {
   const mode = registerModeFeature(pi)
   registerRulesHook(pi, mode)
   registerTodoFeature(pi)

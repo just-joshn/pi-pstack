@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { isRecord, parseJson } from '../src/lib/validation.ts'
 import { ensure, ensureEqual } from './guards.ts'
 
-const name = 'pi-pstack-workflow-kit'
+const name = '@justjoshn/pstack-pi-adaptor'
 const repository = 'https://github.com/just-joshn/pi-pstack'
 const source = `git+${repository}@refs/heads/main`
 const signer = `URI:${repository}/.github/workflows/stage-npm.yml@refs/heads/main`

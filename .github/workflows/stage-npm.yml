@@ -91,7 +91,7 @@ jobs:
           no-cache: true
       - name: Validate registry identity
         run: |
-          jq -e '.name == "pi-pstack-workflow-kit" and
+          jq -e '.name == "@justjoshn/pstack-pi-adaptor" and
             .repository.url == "git+https://github.com/just-joshn/pi-pstack.git" and
             .packageManager == "npm@12.2.3"' package.json
       - name: Pin npm and install dependencies
@@ -102,7 +102,8 @@ jobs:
       - name: Check, test, audit, and inspect the package
         run: |
           npm run check
-          npm --prefix skills/statechart/scripts run test:coverage
+          npm run generate:check
+          npm run parity:verify
           npm run test:coverage
           npm run audit
           npm run pack:check
