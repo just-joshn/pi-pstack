@@ -1,6 +1,6 @@
 {
   "name": "@justjoshn/pstack-pi-adaptor",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Native Pi extension and harness adapter for Cursor's pstack plugin and cursor-team-kit dependencies",
   "homepage": "https://github.com/just-joshn/pstack-pi-adaptor#readme",
   "bugs": {
