@@ -1,5 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
+import { StringEnum } from '@earendil-works/pi-ai'
 import { type Static, Type } from 'typebox'
+import { boundedText, OUTPUT_LIMIT_NOTE } from './output.ts'
 
 export type TodoStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled'
 
@@ -17,12 +19,7 @@ const TODO_ENTRY_TYPE = 'pstack:todos'
 const STATUS_KEY = 'pstack:todos'
 const MAX_TODOS = 100
 
-const TodoStatusSchema = Type.Union([
-  Type.Literal('pending'),
-  Type.Literal('in_progress'),
-  Type.Literal('completed'),
-  Type.Literal('cancelled')
-])
+const TodoStatusSchema = StringEnum(['pending', 'in_progress', 'completed', 'cancelled'] as const)
 
 const TodoItemSchema = Type.Object({
   id: Type.String({ description: 'Unique identifier for this todo item' }),
@@ -31,7 +28,7 @@ const TodoItemSchema = Type.Object({
 })
 
 const TodoParams = Type.Object({
-  action: Type.Union([Type.Literal('set'), Type.Literal('update'), Type.Literal('list'), Type.Literal('clear')], {
+  action: StringEnum(['set', 'update', 'list', 'clear'] as const, {
     description: 'Operation: set replaces the full list, update updates one item, list reads items, clear empties it.'
   }),
   todos: Type.Optional(Type.Array(TodoItemSchema, { description: 'Full list of todos for action="set"' })),
@@ -76,6 +73,12 @@ function isTodoItem(value: unknown): value is TodoItem {
   )
 }
 
+/** Pi validated the StringEnum already; this only narrows its `unknown` static type. */
+function toStatus(value: unknown): TodoStatus {
+  if (!isTodoStatus(value)) throw new Error(`Invalid todo status: ${String(value)}`)
+  return value
+}
+
 function readBranchTodos(ctx: ExtensionContext): TodoItem[] {
   let latest: TodoItem[] = []
   for (const entry of ctx.sessionManager.getBranch()) {
@@ -114,7 +117,7 @@ function applyTodoUpdate(todos: readonly TodoItem[], params: TodoInput): TodoIte
     if (next.length > MAX_TODOS) {
       throw new Error(`Todo list exceeds maximum of ${MAX_TODOS} items.`)
     }
-    return next.map((item) => ({ id: item.id, content: item.content, status: item.status }))
+    return next.map((item) => ({ id: item.id, content: item.content, status: toStatus(item.status) }))
   }
   const targetId = params.id
   if (!targetId) throw new Error('id is required for action="update".')
@@ -124,7 +127,7 @@ function applyTodoUpdate(todos: readonly TodoItem[], params: TodoInput): TodoIte
   const updated: TodoItem = {
     id: existing.id,
     content: params.content ?? existing.content,
-    status: params.status ?? existing.status
+    status: params.status === undefined ? existing.status : toStatus(params.status)
   }
   return [...todos.slice(0, index), updated, ...todos.slice(index + 1)]
 }
@@ -143,18 +146,18 @@ export function registerTodoFeature(pi: ExtensionAPI): void {
   pi.registerTool({
     name: 'pstack_todo',
     label: 'pstack Todo',
-    description: 'Manage the branch-scoped pstack todolist (set, update, list, clear).',
+    description: `Manage the branch-scoped pstack todolist (set, update, list, clear). ${OUTPUT_LIMIT_NOTE}`,
     executionMode: 'sequential',
     parameters: TodoParams,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       if (params.action === 'list') {
-        return { content: [{ type: 'text', text: formatTodoList(todos) }], details: { todos } }
+        return { content: [{ type: 'text', text: boundedText(formatTodoList(todos)) }], details: { todos } }
       }
       todos = applyTodoUpdate(todos, params)
       pi.appendEntry<TodoEntryData>(TODO_ENTRY_TYPE, { todos })
       syncTodoUi(ctx, todos)
       const text = params.action === 'clear' ? 'Cleared todos.' : formatTodoList(todos)
-      return { content: [{ type: 'text', text }], details: { todos } }
+      return { content: [{ type: 'text', text: boundedText(text) }], details: { todos } }
     }
   })
 

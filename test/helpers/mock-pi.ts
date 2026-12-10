@@ -12,30 +12,49 @@ export interface BranchEntry {
   readonly type: string
   readonly customType?: string
   readonly data?: unknown
+  readonly message?: unknown
 }
 
 export type EventHandler = (event: unknown, ctx: ExtensionContext) => Promise<unknown> | unknown
 export type MockModel = { readonly provider: string; readonly id: string; readonly reasoning: boolean }
+export interface SentMessage {
+  readonly message: { customType: string; content: unknown; details?: unknown }
+  readonly options: unknown
+}
+
+export interface CtxOptions {
+  readonly hasUi?: boolean
+  readonly mode?: ExtensionContext['mode']
+  readonly models?: readonly MockModel[]
+  readonly sessionFile?: string
+  readonly idle?: boolean
+  readonly scoped?: readonly MockModel[]
+  readonly trusted?: boolean
+}
 
 export interface ExtensionHarness {
   readonly tools: Map<string, ToolDefinition>
   readonly commands: Map<string, Omit<RegisteredCommand, 'name' | 'sourceInfo'>>
   readonly entries: BranchEntry[]
   readonly sentMessages: string[]
+  readonly customMessages: SentMessage[]
+  readonly usages: unknown[]
   readonly notifications: string[]
   readonly statuses: Map<string, string | undefined>
   readonly widgets: Map<string, string[] | undefined>
   readonly selectQueue: (string | undefined)[]
   readonly inputQueue: (string | undefined)[]
-  makeCtx: (hasUi?: boolean, models?: readonly MockModel[]) => ExtensionToolContext
-  makeCmdCtx: (hasUi?: boolean) => ExtensionCommandContext
+  makeCtx: (options?: CtxOptions) => ExtensionToolContext
+  makeCmdCtx: (options?: CtxOptions) => ExtensionCommandContext
   emit: (eventName: string, event: unknown, ctx: ExtensionContext) => Promise<unknown[]>
 }
 
-const DEFAULT_MODELS: readonly MockModel[] = [
-  { provider: 'anthropic', id: 'claude-opus-4-6', reasoning: true },
-  { provider: 'google', id: 'gemini-3-pro', reasoning: false }
+export const DEFAULT_MODELS: readonly MockModel[] = [
+  { provider: 'anthropic', id: 'claude-opus-5-5', reasoning: true },
+  { provider: 'google', id: 'gemini-4-neon', reasoning: true }
 ]
+
+const HAS_UI_KEY = 'hasUI'
 
 function asStub<T>(obj: Record<string, unknown>): T {
   const result: T = Object.assign(Object.create(null), obj)
@@ -58,54 +77,74 @@ export function extractTaskId(result: { details?: unknown } | undefined): string
   return ''
 }
 
-function buildApi(
-  tools: Map<string, ToolDefinition>,
-  commands: Map<string, Omit<RegisteredCommand, 'name' | 'sourceInfo'>>,
-  handlers: Map<string, EventHandler[]>,
-  entries: BranchEntry[],
-  sentMessages: string[]
-): ExtensionAPI {
+interface Sinks {
+  readonly tools: Map<string, ToolDefinition>
+  readonly commands: Map<string, Omit<RegisteredCommand, 'name' | 'sourceInfo'>>
+  readonly handlers: Map<string, EventHandler[]>
+  readonly entries: BranchEntry[]
+  readonly sentMessages: string[]
+  readonly customMessages: SentMessage[]
+  readonly usages: unknown[]
+}
+
+function buildApi(s: Sinks): ExtensionAPI {
   return asStub<ExtensionAPI>({
     on(event: string, handler: EventHandler) {
-      const list = handlers.get(event) ?? []
-      list.push(handler)
-      handlers.set(event, list)
+      s.handlers.set(event, [...(s.handlers.get(event) ?? []), handler])
       return () => undefined
     },
-    registerTool(tool: ToolDefinition) {
-      tools.set(tool.name, tool)
-    },
-    registerCommand(name: string, options: Omit<RegisteredCommand, 'name' | 'sourceInfo'>) {
-      commands.set(name, options)
-    },
-    appendEntry(customType: string, data?: unknown) {
-      entries.push({ type: 'custom', customType, data })
-    },
-    sendUserMessage(content: string) {
-      sentMessages.push(content)
-    }
+    registerTool: (tool: ToolDefinition) => s.tools.set(tool.name, tool),
+    registerCommand: (name: string, options: Omit<RegisteredCommand, 'name' | 'sourceInfo'>) =>
+      s.commands.set(name, options),
+    appendEntry: (customType: string, data?: unknown) => s.entries.push({ type: 'custom', customType, data }),
+    appendUsage: (record: unknown) => s.usages.push(record),
+    sendUserMessage: (content: string) => s.sentMessages.push(content),
+    sendMessage: (message: SentMessage['message'], options: unknown) => s.customMessages.push({ message, options })
   })
 }
 
+function createSinks(): Sinks {
+  return {
+    tools: new Map(),
+    commands: new Map(),
+    handlers: new Map(),
+    entries: [],
+    sentMessages: [],
+    customMessages: [],
+    usages: []
+  }
+}
+
+function makeEmit(sinks: Sinks): ExtensionHarness['emit'] {
+  return async (eventName, event, ctx) => {
+    const results: unknown[] = []
+    for (const fn of sinks.handlers.get(eventName) ?? []) results.push(await fn(event, ctx))
+    return results
+  }
+}
+
 export function createExtensionHarness(cwd: string): ExtensionHarness {
-  const tools = new Map<string, ToolDefinition>()
-  const commands = new Map<string, Omit<RegisteredCommand, 'name' | 'sourceInfo'>>()
-  const handlers = new Map<string, EventHandler[]>()
-  const entries: BranchEntry[] = []
-  const sentMessages: string[] = []
+  const sinks = createSinks()
   const notifications: string[] = []
   const statuses = new Map<string, string | undefined>()
   const widgets = new Map<string, string[] | undefined>()
   const selectQueue: (string | undefined)[] = []
   const inputQueue: (string | undefined)[] = []
 
-  pstackPiAdaptor(buildApi(tools, commands, handlers, entries, sentMessages))
+  pstackPiAdaptor(buildApi(sinks))
 
-  const makeCtx = (hasUi = true, models: readonly MockModel[] = DEFAULT_MODELS): ExtensionToolContext =>
-    asStub<ExtensionToolContext>({
+  const makeCtx = (options: CtxOptions = {}): ExtensionToolContext => {
+    const models = options.models ?? DEFAULT_MODELS
+    return asStub<ExtensionToolContext>({
       cwd,
-      ...Object.fromEntries([['hasUI', hasUi]]),
-      sessionManager: { getBranch: () => [...entries] },
+      [HAS_UI_KEY]: options.hasUi ?? true,
+      mode: options.mode ?? 'tui',
+      model: models[0],
+      thinkingLevel: 'medium',
+      isIdle: () => options.idle ?? true,
+      isProjectTrusted: () => options.trusted ?? true,
+      scopedModels: (options.scoped ?? []).map((model) => ({ model })),
+      sessionManager: { getBranch: () => [...sinks.entries], getSessionFile: () => options.sessionFile },
       modelRegistry: { getAvailable: () => [...models] },
       ui: {
         notify: (msg: string) => notifications.push(msg),
@@ -115,22 +154,18 @@ export function createExtensionHarness(cwd: string): ExtensionHarness {
         input: async () => inputQueue.shift()
       }
     })
-
-  const makeCmdCtx = (hasUi = true): ExtensionCommandContext => asStub<ExtensionCommandContext>({ ...makeCtx(hasUi) })
-
-  const emit = async (eventName: string, event: unknown, ctx: ExtensionContext): Promise<unknown[]> => {
-    const results: unknown[] = []
-    for (const fn of handlers.get(eventName) ?? []) {
-      results.push(await fn(event, ctx))
-    }
-    return results
   }
 
+  const makeCmdCtx = (options: CtxOptions = {}): ExtensionCommandContext =>
+    asStub<ExtensionCommandContext>({ ...makeCtx(options) })
+
   return {
-    tools,
-    commands,
-    entries,
-    sentMessages,
+    tools: sinks.tools,
+    commands: sinks.commands,
+    entries: sinks.entries,
+    sentMessages: sinks.sentMessages,
+    customMessages: sinks.customMessages,
+    usages: sinks.usages,
     notifications,
     statuses,
     widgets,
@@ -138,6 +173,6 @@ export function createExtensionHarness(cwd: string): ExtensionHarness {
     inputQueue,
     makeCtx,
     makeCmdCtx,
-    emit
+    emit: makeEmit(sinks)
   }
 }

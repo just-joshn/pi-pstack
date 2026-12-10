@@ -1,327 +1,547 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  type ExtensionAPI,
-  type ExtensionContext,
-  truncateHead
-} from '@earendil-works/pi-coding-agent'
+import { basename, dirname, join } from 'node:path'
+import { StringEnum } from '@earendil-works/pi-ai'
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { type Static, Type } from 'typebox'
-import { type AgentKind, loadBundledAgent } from './agents.ts'
-import { type AvailablePiModel, isThinkingOption, resolvePiModel, type ThinkingOption } from './models.ts'
-import { getAdapterDocPath, getPackageRoot, resolveSafeAttachmentPath } from './paths.ts'
-import { type ChildRunResult, runPiChildProcess } from './task-runner.ts'
+import { AGENT_KINDS, type AgentKind, isAgentKind, loadBundledAgent } from './agents.ts'
+import { isThinkingLevel, type ModelSelection, resolveModel, sessionModels } from './models.ts'
+import { boundedText, OUTPUT_LIMIT_NOTE } from './output.ts'
+import { getAdapterDocPath, getPackageRoot, getPotetoSkillPath, getWorkerPath, resolveAttachmentPath } from './paths.ts'
+import { type ChildRunResult, type ChildSpec, runPiChild } from './task-runner.ts'
 import {
-  createIsolatedWorktree,
-  removeIsolatedWorktree,
-  summarizeWorktreeChanges,
-  type WorktreeHandle
+  createTaskWorktree,
+  finalizeWorktree,
+  parseWorktreeHandle,
+  type WorktreeHandle,
+  type WorktreeOutcome
 } from './worktree.ts'
 
-interface ManagedTask {
+export type TaskStatus = 'running' | 'completed' | 'failed' | 'aborted'
+
+/** What a finished task leaves on the session branch, so `resume` survives reload, resume, and /tree. */
+export interface TaskRecord {
   readonly id: string
   readonly agent: AgentKind
-  readonly sessionFile: string
+  readonly status: TaskStatus
+  readonly sessionDir: string
+  readonly sessionFile?: string
   readonly cwd: string
   readonly worktree?: WorktreeHandle
+}
+
+/** Runtime-only handle. `record` and `message` are replaced once, when the child settles. */
+interface LiveTask {
+  record: TaskRecord
+  message?: string
   readonly controller: AbortController
-  status: 'running' | 'completed' | 'failed' | 'aborted'
-  result?: ChildRunResult
-  worktreeSummary?: string
-  promise: Promise<void>
+  readonly done: Promise<TaskRecord>
 }
 
-interface TaskStatusDetails {
-  readonly count?: number
-  readonly taskId?: string
-  readonly status?: ManagedTask['status']
-}
-
-const DEFAULT_TIMEOUT_SECONDS = 600
-const MAX_TIMEOUT_SECONDS = 1_800
+const TASK_ENTRY = 'pstack:task'
+const TASK_MESSAGE = 'pstack:task-done'
+// Claude Code sets no subagent deadline; this one only bounds a hung child, so it is long enough for overnight work.
+const DEFAULT_TIMEOUT_SECONDS = 14_400
+const MAX_TIMEOUT_SECONDS = 86_400
+/** Finished results kept in memory for get/wait; older ones stay resumable through their branch record. */
+const MAX_RETAINED = 50
 const MS_PER_SECOND = 1_000
-const ID_LENGTH = 8
+const MAX_RUNNING = 8
+const ID_CHARS = 12
 
-const AgentSchema = Type.Union([Type.Literal('general'), Type.Literal('poteto-agent'), Type.Literal('comment-sicko')])
-const IsolationSchema = Type.Union([Type.Literal('local'), Type.Literal('worktree')])
-const ThinkingSchema = Type.Union([
-  Type.Literal('off'),
-  Type.Literal('minimal'),
-  Type.Literal('low'),
-  Type.Literal('medium'),
-  Type.Literal('high'),
-  Type.Literal('xhigh')
-])
+const ThinkingSchema = StringEnum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const)
 
 const TaskParams = Type.Object({
-  prompt: Type.String({ description: 'Task instructions for the isolated Pi subagent' }),
-  agent: Type.Optional(AgentSchema),
-  readonly: Type.Optional(Type.Boolean({ description: 'Restrict subagent to read-only tools' })),
-  isolation: Type.Optional(IsolationSchema),
-  baseBranch: Type.Optional(Type.String({ description: 'Git ref to check out when isolation="worktree"' })),
-  model: Type.Optional(Type.String({ description: 'Pi provider/id, Cursor slug, or inherit-parent/auto' })),
+  prompt: Type.String({ description: 'The brief. For poteto-agent, open with the worker.md line.' }),
+  agent: Type.Optional(
+    StringEnum(AGENT_KINDS, {
+      description: 'general (generalPurpose), poteto-agent, or comment-sicko'
+    })
+  ),
+  readonly: Type.Optional(Type.Boolean({ description: 'Read tools plus gated read-only bash, no MCP' })),
+  isolation: Type.Optional(StringEnum(['local', 'worktree'] as const)),
+  baseBranch: Type.Optional(Type.String({ description: 'Branch or commit the worktree starts from' })),
+  model: Type.Optional(
+    Type.String({ description: 'Pi provider/id, a Cursor slug, a role value, or inherit-parent/auto' })
+  ),
   thinking: Type.Optional(ThinkingSchema),
-  background: Type.Optional(Type.Boolean({ description: 'Return immediately with a taskId' })),
-  resume: Type.Optional(Type.String({ description: 'Existing taskId to resume in its saved Pi session' })),
-  fileAttachments: Type.Optional(Type.Array(Type.String({ description: 'Workspace-relative file paths to mention' }))),
-  timeoutSeconds: Type.Optional(Type.Number({ description: 'Timeout in seconds (default 600, max 1800)' }))
+  background: Type.Optional(Type.Boolean({ description: 'Return at once and notify when done (default: agent file)' })),
+  resume: Type.Optional(Type.String({ description: 'taskId whose conversation this task continues' })),
+  fileAttachments: Type.Optional(Type.Array(Type.String(), { description: 'Paths listed in the brief' })),
+  timeoutSeconds: Type.Optional(
+    Type.Number({ description: `Default ${DEFAULT_TIMEOUT_SECONDS}, max ${MAX_TIMEOUT_SECONDS}` })
+  )
 })
 
-const TaskStatusParams = Type.Object({
-  action: Type.Union([Type.Literal('list'), Type.Literal('get'), Type.Literal('wait'), Type.Literal('stop')]),
+const StatusParams = Type.Object({
+  action: StringEnum(['list', 'get', 'wait', 'stop'] as const),
   taskId: Type.Optional(Type.String({ description: 'Task ID for get, wait, or stop' }))
 })
 
 type TaskInput = Static<typeof TaskParams>
-type TaskStatusInput = Static<typeof TaskStatusParams>
-type ProgressCallback = ((update: { content: { type: 'text'; text: string }[]; details: unknown }) => void) | undefined
+type StatusInput = Static<typeof StatusParams>
+type TextResult<T> = { content: { type: 'text'; text: string }[]; details: T }
+interface StatusDetails {
+  readonly count?: number
+  readonly taskId?: string
+  readonly status?: TaskStatus
+}
 
-function buildPromptText(prompt: string, readonly: boolean, attachments: readonly string[]): string {
-  const parts = [prompt]
-  if (readonly) parts.push('Constraint: Do not edit, write, or delete any files.')
+function isTaskRecord(value: unknown): value is TaskRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'agent' in value &&
+    'status' in value &&
+    'sessionDir' in value &&
+    typeof value.sessionDir === 'string' &&
+    'cwd' in value
+  )
+}
+
+export function readBranchTasks(ctx: ExtensionContext): Map<string, TaskRecord> {
+  const records = new Map<string, TaskRecord>()
+  for (const entry of ctx.sessionManager.getBranch()) {
+    if (entry.type !== 'custom' || entry.customType !== TASK_ENTRY || !isTaskRecord(entry.data)) continue
+    // A record left `running` belongs to a runtime that has ended, which aborted its child.
+    const { worktree, ...rest } = entry.data
+    const handle = parseWorktreeHandle(worktree)
+    const status = rest.status === 'running' ? 'aborted' : rest.status
+    records.set(rest.id, { ...rest, status, ...(handle ? { worktree: handle } : {}) })
+  }
+  return records
+}
+
+export function buildBrief(
+  prompt: string,
+  agent: AgentKind,
+  readonly: boolean,
+  attachments: readonly string[]
+): string {
+  const parts: string[] = []
+  // poteto-mode requires this line first in every poteto-agent kickoff; add it when the parent left it out.
+  if (agent === 'poteto-agent' && !prompt.includes('worker.md')) {
+    parts.push(`Read ${getWorkerPath()} before anything else. Skill file: ${getPotetoSkillPath()}`)
+  }
+  parts.push(prompt)
+  if (readonly) parts.push('Constraint: this is a read-only task. Do not edit, write, or delete files.')
   if (attachments.length > 0) parts.push(`Attached files:\n${attachments.map((p) => `- ${p}`).join('\n')}`)
   return parts.join('\n\n')
 }
 
-function formatBoundedResult(task: ManagedTask, note?: string): string {
-  const lines = [`taskId: ${task.id}`, `status: ${task.status}`, `sessionFile: ${task.sessionFile}`]
-  if (task.worktree) lines.push(`worktree: ${task.worktree.path}`)
-  if (note) lines.push(`note: ${note}`)
-  if (task.worktreeSummary) lines.push(`changes:\n${task.worktreeSummary}`)
-  const body = task.result?.output || task.result?.stderr || '(no output)'
-  lines.push('', body)
-  const truncated = truncateHead(lines.join('\n'), { maxBytes: DEFAULT_MAX_BYTES, maxLines: DEFAULT_MAX_LINES })
-  return truncated.truncated
-    ? `${truncated.content}\n\n[Output truncated. Full session: ${task.sessionFile}]`
-    : truncated.content
-}
-
-async function resolveSessionFile(tasks: ReadonlyMap<string, ManagedTask>, resumeId?: string): Promise<string> {
-  if (resumeId) {
-    const existing = tasks.get(resumeId)
-    if (!existing) throw new Error(`Unknown taskId to resume: ${resumeId}`)
-    if (existing.status === 'running') throw new Error(`Task ${resumeId} is still running; stop or wait first.`)
-    return existing.sessionFile
-  }
-  const dir = join(tmpdir(), 'pstack-sessions')
-  await mkdir(dir, { recursive: true })
-  return join(dir, `task-${randomUUID().slice(0, ID_LENGTH)}.jsonl`)
-}
-
-function clampTimeoutMs(seconds?: number): number {
-  const chosen = seconds ?? DEFAULT_TIMEOUT_SECONDS
-  if (!Number.isFinite(chosen) || chosen <= 0) return DEFAULT_TIMEOUT_SECONDS * MS_PER_SECOND
-  return Math.min(chosen, MAX_TIMEOUT_SECONDS) * MS_PER_SECOND
-}
-
-function toAvailableModels(
-  models: ReadonlyArray<{ provider: string; id: string; reasoning: boolean }>
-): AvailablePiModel[] {
-  return models.map((m) => ({ provider: m.provider, id: m.id, reasoning: m.reasoning }))
-}
-
-function startChildPromise(
-  tasks: Map<string, ManagedTask>,
-  task: ManagedTask,
-  params: TaskInput,
-  attachments: readonly string[],
-  resolved: ReturnType<typeof resolvePiModel>,
-  systemPrompt: string | undefined,
-  signal: AbortSignal | undefined,
-  onUpdate: ProgressCallback
-): Promise<void> {
-  const forwardAbort = () => task.controller.abort()
-  if (!params.background) {
-    if (signal?.aborted) {
-      forwardAbort()
-    } else {
-      signal?.addEventListener('abort', forwardAbort, { once: true })
-    }
-  }
-  const readonly = params.readonly ?? false
-
-  return runPiChildProcess({
-    prompt: buildPromptText(params.prompt, readonly, attachments),
-    cwd: task.cwd,
-    sessionFile: task.sessionFile,
-    readonly,
-    ...(resolved.model ? { model: resolved.model } : {}),
-    ...(resolved.thinking ? { thinking: resolved.thinking } : {}),
-    ...(systemPrompt ? { systemPrompt } : {}),
-    timeoutMs: clampTimeoutMs(params.timeoutSeconds),
-    signal: task.controller.signal,
-    onProgress: (text) => {
-      if (!params.background) {
-        onUpdate?.({ content: [{ type: 'text', text }], details: { taskId: task.id, status: 'running' } })
-      }
-    }
-  })
-    .then(async (res) => {
-      const current = tasks.get(task.id) ?? task
-      const status = res.aborted ? 'aborted' : res.exitCode === 0 && !res.timedOut ? 'completed' : 'failed'
-      const worktreeSummary = current.worktree ? await summarizeWorktreeChanges(current.worktree) : undefined
-      tasks.set(task.id, {
-        ...current,
-        status,
-        result: res,
-        ...(worktreeSummary ? { worktreeSummary } : {})
-      })
-    })
-    .catch((err: unknown) => {
-      const current = tasks.get(task.id) ?? task
-      tasks.set(task.id, {
-        ...current,
-        status: 'failed',
-        result: {
-          exitCode: 1,
-          output: '',
-          stderr: err instanceof Error ? err.message : String(err),
-          aborted: false,
-          timedOut: false
-        }
-      })
-    })
-    .finally(() => {
-      signal?.removeEventListener('abort', forwardAbort)
-    })
-}
-
-function buildChildSystemPrompt(agentBody: string | undefined): string {
+function childSystemPrompt(agentBody: string | undefined): string {
   const context = `<pstack> root: ${getPackageRoot()}\nPi harness adapter: ${getAdapterDocPath()}`
   return agentBody ? `${agentBody}\n\n${context}` : context
 }
 
-async function cleanupTasks(tasks: Map<string, ManagedTask>): Promise<void> {
-  const list = [...tasks.values()]
-  for (const task of list) {
-    if (task.status === 'running') task.controller.abort()
+export function taskStatusOf(result: ChildRunResult): TaskStatus {
+  if (result.aborted) return 'aborted'
+  if (result.timedOut || result.exitCode !== 0 || result.errorMessage) return 'failed'
+  return 'completed'
+}
+
+function formatOutcome(outcome: WorktreeOutcome | undefined): string[] {
+  if (!outcome) return []
+  if (outcome.kind === 'removed') return ['worktree: removed (no changes)']
+  return [`worktree: ${outcome.path}`, `branch: ${outcome.branch}`, outcome.summary]
+}
+
+export function formatResult(record: TaskRecord, result: ChildRunResult, extras: readonly string[]): string {
+  const failure = result.timedOut ? 'Timed out.' : (result.errorMessage ?? (result.exitCode === 0 ? '' : result.stderr))
+  const lines = [
+    `taskId: ${record.id}`,
+    `agent: ${record.agent}`,
+    `status: ${record.status}`,
+    `session: ${record.sessionFile ?? '(not saved)'}`,
+    ...extras,
+    '',
+    result.finalText || failure || '(no output)'
+  ]
+  if (record.status === 'failed' && result.finalText && failure) lines.push('', `error: ${failure}`)
+  return boundedText(lines.join('\n'), `Read the full transcript at ${record.sessionFile ?? 'the task session'}.`)
+}
+
+async function findSessionFile(sessionDir: string, id: string): Promise<string | undefined> {
+  const names = await readdir(sessionDir).catch(() => [])
+  const name = names.find((n) => n.endsWith(`_${id}.jsonl`))
+  return name ? join(sessionDir, name) : undefined
+}
+
+function clampTimeoutMs(seconds: number | undefined): number {
+  const chosen = seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_TIMEOUT_SECONDS
+  return Math.min(chosen, MAX_TIMEOUT_SECONDS) * MS_PER_SECOND
+}
+
+function newTaskId(): string {
+  return randomUUID().replaceAll('-', '').slice(0, ID_CHARS)
+}
+
+/** Owns this session runtime's tasks. A new instance is created per runtime, as Pi rebinds extensions. */
+export class TaskManager {
+  private readonly pi: ExtensionAPI
+  private readonly live = new Map<string, LiveTask>()
+  private known = new Map<string, TaskRecord>()
+  private ephemeralDir: Promise<string> | undefined
+  /** Starts past admission but not yet tracked; counted against MAX_RUNNING so parallel calls cannot overshoot. */
+  private starting = 0
+  private disposed: boolean = false
+
+  constructor(pi: ExtensionAPI) {
+    this.pi = pi
   }
-  await Promise.allSettled(list.map((t) => t.promise))
-  tasks.clear()
-  const seenWorktrees = new Set<string>()
-  for (const task of list) {
-    if (task.worktree && !seenWorktrees.has(task.worktree.path)) {
-      seenWorktrees.add(task.worktree.path)
-      await removeIsolatedWorktree(task.worktree).catch(() => undefined)
+
+  /** A method, not a field read, because shutdown can happen during any await in start(). */
+  private shuttingDown(): boolean {
+    return this.disposed
+  }
+
+  restore(ctx: ExtensionContext): void {
+    this.known = readBranchTasks(ctx)
+  }
+
+  private sessionDirFor(ctx: ExtensionContext): Promise<string> {
+    const parent = ctx.sessionManager.getSessionFile()
+    if (parent) return Promise.resolve(join(dirname(parent), basename(parent, '.jsonl'), 'subagents'))
+    this.ephemeralDir ??= mkdtemp(join(tmpdir(), 'pstack-subagents-'))
+    return this.ephemeralDir
+  }
+
+  private resolveSelection(params: TaskInput, ctx: ExtensionContext): ModelSelection {
+    const parentModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined
+    const thinking =
+      typeof params.thinking === 'string' && isThinkingLevel(params.thinking) ? params.thinking : undefined
+    return resolveModel(params.model, thinking, sessionModels(ctx), {
+      ...(parentModel ? { model: parentModel } : {}),
+      ...(ctx.thinkingLevel ? { thinking: ctx.thinkingLevel } : {})
+    })
+  }
+
+  private running(): number {
+    return [...this.live.values()].filter((t) => t.record.status === 'running').length + this.starting
+  }
+
+  private ownerOf(path: string): LiveTask | undefined {
+    return [...this.live.values()].find((t) => t.record.status === 'running' && t.record.worktree?.path === path)
+  }
+
+  private async prepareCwd(
+    params: TaskInput,
+    prior: TaskRecord | undefined,
+    id: string,
+    ctx: ExtensionContext,
+    signal: AbortSignal | undefined
+  ) {
+    if (prior?.worktree && existsSync(prior.worktree.path)) {
+      const owner = this.ownerOf(prior.worktree.path)
+      if (owner) throw new Error(`Task ${owner.record.id} is already working in ${prior.worktree.path}.`)
+      return { cwd: prior.worktree.path, worktree: prior.worktree }
+    }
+    const isolate = params.isolation === 'worktree' || prior?.worktree !== undefined
+    if (!isolate) return { cwd: prior?.cwd && existsSync(prior.cwd) ? prior.cwd : ctx.cwd }
+    const base = params.baseBranch ?? prior?.worktree?.baseRef
+    const worktree = await createTaskWorktree(ctx.cwd, `pstack/${id}`, base, signal)
+    return { cwd: worktree.path, worktree }
+  }
+
+  private findPrior(resume: string | undefined): TaskRecord | undefined {
+    if (resume === undefined) return undefined
+    const prior = this.live.get(resume)?.record ?? this.known.get(resume)
+    if (!prior) throw new Error(`Unknown taskId to resume: ${resume}`)
+    if (prior.status === 'running') throw new Error(`Task ${prior.id} is still running; wait for it or stop it first.`)
+    return prior
+  }
+
+  private async prepare(params: TaskInput, ctx: ExtensionContext, signal: AbortSignal | undefined) {
+    const prior = this.findPrior(params.resume)
+    const agent: AgentKind = isAgentKind(params.agent) ? params.agent : (prior?.agent ?? 'general')
+    const attachments = (params.fileAttachments ?? []).map((p) => resolveAttachmentPath(ctx.cwd, p))
+    const forkFrom = prior ? (prior.sessionFile ?? (await findSessionFile(prior.sessionDir, prior.id))) : undefined
+    if (prior && !forkFrom) throw new Error(`Task ${prior.id} left no transcript to resume from.`)
+    const definition = await loadBundledAgent(agent)
+    const id = newTaskId()
+    const sessionDir = await this.sessionDirFor(ctx)
+    await mkdir(sessionDir, { recursive: true })
+    const { cwd, worktree } = await this.prepareCwd(params, prior, id, ctx, signal)
+    const readonly = params.readonly ?? false
+    const spec: ChildSpec = {
+      brief: buildBrief(params.prompt, agent, readonly, attachments),
+      cwd,
+      sessionDir,
+      sessionId: id,
+      ...(forkFrom ? { forkFrom } : {}),
+      readonly,
+      trusted: ctx.isProjectTrusted(),
+      systemPrompt: childSystemPrompt(definition?.body)
+    }
+    const record: TaskRecord = { id, agent, status: 'running', sessionDir, cwd, ...(worktree ? { worktree } : {}) }
+    return { record, spec, isBackground: definition?.isBackground ?? false }
+  }
+
+  async start(params: TaskInput, signal: AbortSignal | undefined, onUpdate: Progress, ctx: ExtensionContext) {
+    if (this.shuttingDown()) throw new Error('This session is shutting down; start the task in the new session.')
+    if (this.running() >= MAX_RUNNING) {
+      throw new Error(`${MAX_RUNNING} tasks are already running. Wait for one to finish.`)
+    }
+    this.starting += 1
+    let prepared: Awaited<ReturnType<TaskManager['prepare']>>
+    try {
+      prepared = await this.prepare(params, ctx, signal)
+    } finally {
+      this.starting -= 1
+    }
+    const { record, spec, isBackground } = prepared
+    if (this.shuttingDown()) {
+      if (record.worktree) await finishWorktree(record.worktree)
+      throw new Error('This session shut down while the task was starting; start it in the new session.')
+    }
+    const selection = this.resolveSelection(params, ctx)
+    const background = this.effectiveBackground(params.background ?? isBackground, ctx)
+    this.save(record)
+    const controller = new AbortController()
+    const run = runPiChild(
+      {
+        ...spec,
+        ...(selection.model ? { model: selection.model } : {}),
+        ...(selection.thinking ? { thinking: selection.thinking } : {})
+      },
+      {
+        timeoutMs: clampTimeoutMs(params.timeoutSeconds),
+        signal: controller.signal,
+        ...(background.run ? {} : { onText: (text: string) => onUpdate?.(progress(record.id, text)) })
+      }
+    )
+    const notes = [selection.note, background.note].filter((n): n is string => Boolean(n))
+    return this.track(record, controller, run, spec.sessionDir, notes, background.run, signal)
+  }
+
+  private effectiveBackground(requested: boolean, ctx: ExtensionContext): { run: boolean; note?: string } {
+    if (!requested) return { run: false }
+    // Print and JSON runs exit once the prompt settles, so a detached child would be killed unreported.
+    if (ctx.mode === 'print' || ctx.mode === 'json') {
+      return { run: false, note: `Ran in the foreground: ${ctx.mode} mode ends when the prompt does.` }
+    }
+    return { run: true }
+  }
+
+  private track(
+    record: TaskRecord,
+    controller: AbortController,
+    run: Promise<ChildRunResult>,
+    sessionDir: string,
+    notes: readonly string[],
+    background: boolean,
+    signal: AbortSignal | undefined
+  ) {
+    const forwardAbort = () => controller.abort()
+    if (!background) {
+      if (signal?.aborted) forwardAbort()
+      else signal?.addEventListener('abort', forwardAbort, { once: true })
+    }
+    const settled = this.settle(record, run, sessionDir, notes)
+      .catch((error: unknown) => this.finishFailure(record, error))
+      .finally(() => {
+        signal?.removeEventListener('abort', forwardAbort)
+      })
+    this.live.set(record.id, { record, controller, done: settled.then((s) => s.finished) })
+    if (background) {
+      void settled.then(({ finished, message }) => this.notifyDone(finished, message))
+      const text = `Started background task ${record.id} (${record.agent}). You will be notified when it finishes.`
+      return Promise.resolve(textResult(text, { taskId: record.id, status: record.status }))
+    }
+    return settled.then(({ finished, message }) => {
+      if (finished.status === 'failed') throw new Error(message)
+      return textResult(message, { taskId: finished.id, status: finished.status, sessionFile: finished.sessionFile })
+    })
+  }
+
+  private async settle(record: TaskRecord, run: Promise<ChildRunResult>, sessionDir: string, notes: readonly string[]) {
+    const result = await run.catch((error: unknown) => spawnFailure(error))
+    const outcome = record.worktree ? await finishWorktree(record.worktree) : undefined
+    const sessionFile = await findSessionFile(sessionDir, record.id)
+    const kept = outcome?.kind === 'kept' ? record.worktree : undefined
+    const finished: TaskRecord = {
+      id: record.id,
+      agent: record.agent,
+      status: taskStatusOf(result),
+      sessionDir,
+      cwd: record.cwd,
+      ...(sessionFile ? { sessionFile } : {}),
+      ...(kept ? { worktree: kept } : {})
+    }
+    const message = formatResult(finished, result, [...notes.map((n) => `note: ${n}`), ...formatOutcome(outcome)])
+    const live = this.live.get(record.id)
+    if (live) {
+      live.record = finished
+      live.message = message
+    }
+    this.persist(finished, result)
+    this.prune()
+    return { finished, message }
+  }
+
+  private prune(): void {
+    const finished = [...this.live.values()].filter((t) => t.record.status !== 'running')
+    for (const task of finished.slice(0, Math.max(0, finished.length - MAX_RETAINED))) this.live.delete(task.record.id)
+  }
+
+  private save(record: TaskRecord): void {
+    this.known.set(record.id, record)
+    this.pi.appendEntry<TaskRecord>(TASK_ENTRY, record)
+  }
+
+  /** Keeps a task's promise total: an error while finishing (git, persistence) still yields a reported failure. */
+  private finishFailure(record: TaskRecord, error: unknown): { finished: TaskRecord; message: string } {
+    const finished: TaskRecord = { ...record, status: 'failed' }
+    const reason = error instanceof Error ? error.message : String(error)
+    const message = `taskId: ${record.id}\nstatus: failed\n\nFailed while finishing the task: ${reason}`
+    const live = this.live.get(record.id)
+    if (live) {
+      live.record = finished
+      live.message = message
+    }
+    return { finished, message }
+  }
+
+  /** Skipped after shutdown: the replacement runtime owns the session, and its restore marks the task aborted. */
+  private persist(record: TaskRecord, result: ChildRunResult): void {
+    if (this.disposed) return
+    this.save(record)
+    for (const { provider, model, usage } of result.usages) {
+      this.pi.appendUsage({ kind: 'subagent', provider, model, usage, note: `${record.agent} ${record.id}` })
+    }
+  }
+
+  private notifyDone(record: TaskRecord, message: string): void {
+    if (this.disposed) return
+    this.pi.sendMessage(
+      {
+        customType: TASK_MESSAGE,
+        content: message,
+        display: true,
+        details: { taskId: record.id, status: record.status }
+      },
+      { triggerTurn: true, deliverAs: 'followUp' }
+    )
+  }
+
+  async status(params: StatusInput, signal: AbortSignal | undefined): Promise<TextResult<StatusDetails>> {
+    if (params.action === 'list') {
+      const rows = [...this.allRecords()].map((r) => `${r.id} [${r.status}] (${r.agent}) ${r.sessionFile ?? ''}`.trim())
+      return textResult(boundedText(rows.length > 0 ? rows.join('\n') : 'No tasks.'), { count: rows.length })
+    }
+    const id = params.taskId ?? ''
+    const live = this.live.get(id)
+    const record = live?.record ?? this.known.get(id)
+    if (!record) throw new Error(`Task not found: ${params.taskId ?? '(missing taskId)'}`)
+    if (live && params.action === 'stop') live.controller.abort()
+    if (live && params.action !== 'get') await waitFor(live.done, signal)
+    const current = live?.record ?? record
+    const header = [`taskId: ${current.id}`, `agent: ${current.agent}`, `status: ${current.status}`]
+    const text = live?.message ?? [...header, `session: ${current.sessionFile ?? '(running)'}`].join('\n')
+    return textResult(text, { taskId: current.id, status: current.status })
+  }
+
+  private *allRecords(): Iterable<TaskRecord> {
+    const seen = new Set<string>()
+    for (const task of this.live.values()) {
+      seen.add(task.record.id)
+      yield task.record
+    }
+    for (const record of this.known.values()) if (!seen.has(record.id)) yield record
+  }
+
+  /** Aborts running children and waits for them, so no process or pristine worktree outlives the runtime. */
+  async dispose(): Promise<void> {
+    this.disposed = true
+    const tasks = [...this.live.values()]
+    for (const task of tasks) task.controller.abort()
+    await Promise.allSettled(tasks.map((t) => t.done))
+    const ephemeral = await this.ephemeralDir?.catch(() => undefined)
+    if (ephemeral) await rm(ephemeral, { recursive: true, force: true })
+    this.ephemeralDir = undefined
+  }
+}
+
+type Progress = ((update: TextResult<{ taskId: string; status: TaskStatus }>) => void) | undefined
+
+function progress(taskId: string, text: string): TextResult<{ taskId: string; status: TaskStatus }> {
+  return textResult(text, { taskId, status: 'running' })
+}
+
+function textResult<T>(text: string, details: T): TextResult<T> {
+  return { content: [{ type: 'text', text }], details }
+}
+
+/** A failed cleanup check keeps the worktree and says so, rather than dropping the only handle to it. */
+async function finishWorktree(handle: WorktreeHandle): Promise<WorktreeOutcome> {
+  try {
+    return await finalizeWorktree(handle)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return {
+      kind: 'kept',
+      path: handle.path,
+      branch: handle.branch,
+      summary: `Kept: the cleanup check failed (${reason}).`
     }
   }
 }
 
-async function waitWithSignal(promise: Promise<void>, signal?: AbortSignal): Promise<void> {
-  if (!signal) {
-    await promise
-    return
+function spawnFailure(error: unknown): ChildRunResult {
+  const reason = error instanceof Error ? error.message : String(error)
+  return {
+    exitCode: null,
+    finalText: '',
+    errorMessage: `Failed to start the subagent: ${reason}`,
+    stderr: '',
+    usages: [],
+    aborted: false,
+    timedOut: false
   }
-  if (signal.aborted) return
-  await new Promise<void>((resolve) => {
-    const done = () => {
-      signal.removeEventListener('abort', done)
-      resolve()
-    }
-    signal.addEventListener('abort', done, { once: true })
-    promise.finally(done).catch(() => undefined)
+}
+
+function waitFor<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T | undefined> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.resolve(undefined)
+  return new Promise((resolve) => {
+    const onAbort = () => resolve(undefined)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      () => resolve(undefined)
+    )
   })
 }
 
-async function executeTask(
-  tasks: Map<string, ManagedTask>,
-  params: TaskInput,
-  signal: AbortSignal | undefined,
-  onUpdate: ProgressCallback,
-  ctx: ExtensionContext
-) {
-  const agent: AgentKind = params.agent ?? 'general'
-  const attachments = (params.fileAttachments ?? []).map((p) => resolveSafeAttachmentPath(ctx.cwd, p))
-  const resumed = params.resume ? tasks.get(params.resume) : undefined
-  const sessionFile = await resolveSessionFile(tasks, params.resume)
-  const worktree =
-    resumed?.worktree ??
-    (params.isolation === 'worktree' ? await createIsolatedWorktree(ctx.cwd, params.baseBranch) : undefined)
-  const agentDef = await loadBundledAgent(agent)
-  const thinking: ThinkingOption | undefined =
-    params.thinking && isThinkingOption(params.thinking) ? params.thinking : undefined
-  const resolved = resolvePiModel(params.model, thinking, toAvailableModels(ctx.modelRegistry.getAvailable()))
-  const task: ManagedTask = {
-    id: randomUUID().slice(0, ID_LENGTH),
-    agent,
-    sessionFile,
-    cwd: worktree ? worktree.path : ctx.cwd,
-    ...(worktree ? { worktree } : {}),
-    controller: new AbortController(),
-    status: 'running',
-    promise: Promise.resolve()
-  }
-  const childSys = buildChildSystemPrompt(agentDef?.body)
-  const promise = startChildPromise(tasks, task, params, attachments, resolved, childSys, signal, onUpdate)
-  tasks.set(task.id, { ...task, promise })
-
-  if (params.background) {
-    const text = `Started background task ${task.id} (${agent}). Use pstack_task_status to inspect or wait.`
-    return {
-      content: [{ type: 'text' as const, text }],
-      details: { taskId: task.id, status: 'running', sessionFile }
-    }
-  }
-  await promise
-  const done = tasks.get(task.id) ?? task
-  const text = formatBoundedResult(done, resolved.note)
-  if (done.status === 'failed') throw new Error(text)
-  return {
-    content: [{ type: 'text' as const, text }],
-    details: { taskId: done.id, status: done.status, sessionFile, worktree: worktree?.path }
-  }
-}
-
-async function executeTaskStatus(
-  tasks: ReadonlyMap<string, ManagedTask>,
-  params: TaskStatusInput,
-  signal?: AbortSignal
-): Promise<{ content: { type: 'text'; text: string }[]; details: TaskStatusDetails }> {
-  if (params.action === 'list') {
-    const rows = [...tasks.values()].map((t) => `${t.id} [${t.status}] (${t.agent}) ${t.sessionFile}`)
-    return {
-      content: [{ type: 'text' as const, text: rows.length > 0 ? rows.join('\n') : 'No tasks.' }],
-      details: { count: rows.length }
-    }
-  }
-  const task = params.taskId ? tasks.get(params.taskId) : undefined
-  if (!task) throw new Error(`Task not found: ${params.taskId ?? '(missing)'}`)
-  if (params.action === 'stop') {
-    task.controller.abort()
-    await task.promise
-  } else if (params.action === 'wait') {
-    await waitWithSignal(task.promise, signal)
-  }
-  const latest = tasks.get(task.id) ?? task
-  return {
-    content: [{ type: 'text' as const, text: formatBoundedResult(latest) }],
-    details: { taskId: latest.id, status: latest.status }
-  }
-}
-
 export function registerTaskTools(pi: ExtensionAPI): void {
-  const tasks = new Map<string, ManagedTask>()
-
-  pi.on('session_start', async () => cleanupTasks(tasks))
-  pi.on('session_shutdown', async () => cleanupTasks(tasks))
+  const manager = new TaskManager(pi)
+  pi.on('session_start', async (_event, ctx) => manager.restore(ctx))
+  pi.on('session_tree', async (_event, ctx) => manager.restore(ctx))
+  pi.on('session_shutdown', async () => manager.dispose())
 
   pi.registerTool({
     name: 'pstack_task',
     label: 'pstack Task',
     description:
-      'Spawn an isolated Pi subagent (Cursor Task equivalent) with optional worktree, readonly, model, background, and resume.',
+      'Cursor Task equivalent: run a Pi subagent (general, poteto-agent, comment-sicko) in its own session, ' +
+      'optionally read-only, in an isolated git worktree, on a mapped model, in the background, or resuming a task. ' +
+      `${OUTPUT_LIMIT_NOTE} The result names the full transcript.`,
     parameters: TaskParams,
-    execute: (_toolCallId, params, signal, onUpdate, ctx) => executeTask(tasks, params, signal, onUpdate, ctx)
+    execute: (_id, params, signal, onUpdate, ctx) => manager.start(params, signal, onUpdate, ctx)
   })
 
   pi.registerTool({
     name: 'pstack_task_status',
     label: 'pstack Task Status',
-    description: 'List, inspect, wait for, or stop background pstack_task subagents.',
-    parameters: TaskStatusParams,
-    execute: (_toolCallId, params, signal) => executeTaskStatus(tasks, params, signal)
+    description: `List pstack tasks, or get, wait for, or stop one by taskId. ${OUTPUT_LIMIT_NOTE}`,
+    parameters: StatusParams,
+    execute: (_id, params, signal) => manager.status(params, signal)
   })
 }
