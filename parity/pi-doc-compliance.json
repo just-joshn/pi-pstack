@@ -1,0 +1,2067 @@
+{
+  "piVersion": "1.9.0",
+  "requirements": [
+    {
+      "id": "DOC-PKG-1",
+      "source": "docs/extensions.md#available-imports",
+      "quote": "runtime deps must be in `dependencies`; `devDependencies` are not installed.",
+      "requirement": "Every runtime import of the extension that Pi does not provide is listed in `dependencies`; the package has none, so it installs and runs from the tarball with no dependency of its own.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-1"
+        ],
+        "checks": [
+          "pack-smoke"
+        ]
+      }
+    },
+    {
+      "id": "DOC-PKG-2",
+      "source": "docs/extensions.md#available-imports",
+      "quote": "Do not list the host-provided packages above in `dependencies`.",
+      "requirement": "No host-provided package appears in `dependencies`.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-3",
+      "source": "docs/packages.md#declare-dependencies",
+      "quote": "Declare the host-provided packages listed above in `peerDependencies` with a `\"*\"` range and do not bundle them.",
+      "requirement": "Every host-provided package the extension imports is a `peerDependencies` entry with range `*`.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-3"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-4",
+      "source": "docs/packages.md#declare-dependencies",
+      "quote": "A physical copy can bypass Pi's extension module mapping in compiled ESM and create duplicate classes, registries, and initialization work.",
+      "requirement": "No host-provided package is bundled into the published package.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-5",
+      "source": "docs/packages.md#declare-dependencies",
+      "quote": "Do not rely on two packages sharing one dependency instance or one package resolving another package\u2019s undeclared dependency.",
+      "requirement": "The extension resolves nothing from another package's dependency tree: every bare import is a Node built-in or a declared host package.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-5"
+        ],
+        "checks": [
+          "pack-smoke"
+        ]
+      }
+    },
+    {
+      "id": "DOC-PKG-6",
+      "source": "docs/packages.md#create-a-package",
+      "quote": "Paths are relative to the package root. Arrays accept glob patterns and exclusions.",
+      "requirement": "`pi.extensions` and `pi.skills` entries are package-root-relative paths that exist.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-6"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-7",
+      "source": "docs/packages.md#create-a-package",
+      "quote": "Use an explicit manifest when resources live elsewhere or need filtering",
+      "requirement": "The explicit `pi` manifest names every resource the package ships; no undeclared prompt or theme directory exists.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-7"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-8",
+      "source": "docs/packages.md#create-a-package",
+      "quote": "The `pi-package` keyword makes an npm package eligible for discovery in the [Pi package gallery]",
+      "requirement": "`package.json` carries the `pi-package` keyword.",
+      "applicable": true,
+      "implementation": [
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-8"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-9",
+      "source": "docs/packages.md#show-a-changelog",
+      "quote": "Entries are matched against the `version` field in `package.json`",
+      "requirement": "`CHANGELOG.md` has a version heading that matches the `version` in `package.json`.",
+      "applicable": true,
+      "implementation": [
+        "package.json",
+        "CHANGELOG.md"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-9"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-12",
+      "source": "docs/extensions.md#writing-an-extension",
+      "quote": "An extension exports a default factory function that receives `ExtensionAPI`.",
+      "requirement": "The manifest entry default-exports a factory that takes `ExtensionAPI`, and real Pi loads it.",
+      "applicable": true,
+      "implementation": [
+        "extensions/pstack-pi-adaptor.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-12",
+          "CC-DIST-DISCOVERY"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-13",
+      "source": "docs/extensions.md#writing-an-extension",
+      "quote": "Extensions are loaded via [jiti](https://github.com/unjs/jiti), so TypeScript works without compilation.",
+      "requirement": "The manifest entry is TypeScript source that ships in `files` and loads without a build step.",
+      "applicable": true,
+      "implementation": [
+        "extensions/pstack-pi-adaptor.ts",
+        "package.json"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-13",
+          "CC-DIST-DISCOVERY"
+        ],
+        "checks": [
+          "pack-smoke"
+        ]
+      }
+    },
+    {
+      "id": "DOC-PKG-16",
+      "source": "docs/extensions.md#available-imports",
+      "quote": "import them from `typebox` in new code",
+      "requirement": "`Type` and `Static` are imported from `typebox`, never from `@earendil-works/pi-ai`.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-16"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-PKG-17",
+      "source": "docs/extensions.md#available-imports",
+      "quote": "The legacy `@mariozechner/*` and `@sinclair/typebox` names map to the same modules.",
+      "requirement": "No legacy `@mariozechner/*` or `@sinclair/typebox` name is imported.",
+      "applicable": true,
+      "implementation": [
+        "src",
+        "extensions"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-PKG-17"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-1",
+      "source": "docs/extensions.md#long-lived-resources-and-shutdown",
+      "quote": "Do not start background resources such as processes, sockets, file watchers, or timers from the factory.",
+      "requirement": "The factory starts no process, socket, watcher, or timer and has no side effect on the session.",
+      "applicable": true,
+      "implementation": [
+        "extensions/pstack-pi-adaptor.ts",
+        "src/loop.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-LIFE-1"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-2",
+      "source": "docs/extensions.md#long-lived-resources-and-shutdown",
+      "quote": "Register an idempotent `session_shutdown` handler to close any session-scoped resources you start.",
+      "requirement": "`session_shutdown` is idempotent, clears the `/loop` timer, and kills running subagent processes.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-LIFE-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-4",
+      "source": "docs/extensions.md#session_before_switch",
+      "quote": "Do cleanup work in `session_shutdown`, then reestablish any in-memory state in `session_start`.",
+      "requirement": "A new extension instance rebuilds todos, poteto-mode, and task records in `session_start` for every reason (startup, reload, new, resume, fork).",
+      "applicable": true,
+      "implementation": [
+        "src/mode.ts",
+        "src/todo.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-LIFE-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-6",
+      "source": "docs/extensions.md#writing-an-extension",
+      "quote": "async initialization completes before `session_start`",
+      "requirement": "Async factory initialization stays bounded because Pi awaits it before startup continues.",
+      "applicable": false,
+      "reason": "The factory is synchronous and returns nothing (asserted by the [DOC-PKG-12] test), so there is no async initialization."
+    },
+    {
+      "id": "DOC-LIFE-7",
+      "source": "docs/extensions.md#handler-composition",
+      "quote": "Notification handlers should not perform slow work on a streaming event.",
+      "requirement": "The extension subscribes to no streaming event, so none of its handlers can delay stream consumption.",
+      "applicable": true,
+      "implementation": [
+        "extensions/pstack-pi-adaptor.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-LIFE-7"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-10",
+      "source": "docs/extensions.md#before_agent_start",
+      "quote": "A returned `message` is added to either kind of run; check `messageType` to skip runs started by custom messages.",
+      "requirement": "A `before_agent_start` handler that returns a message checks `messageType`.",
+      "applicable": false,
+      "reason": "The `before_agent_start` handler returns nothing (asserted by the [DOC-LIFE-11] test); it injects no message."
+    },
+    {
+      "id": "DOC-LIFE-11",
+      "source": "docs/extensions.md#before_agent_start",
+      "quote": "Prefer changing `sections`, `selectedTools`, or `promptGuidelines`",
+      "requirement": "`before_agent_start` changes only `systemPromptOptions.sections.pstack` and never returns `systemPrompt`.",
+      "applicable": true,
+      "implementation": [
+        "src/rules.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-LIFE-11"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-16",
+      "source": "docs/extensions.md#before_agent_start",
+      "quote": "//   .sections - custom XML-wrapped sections keyed by tag name",
+      "requirement": "The prompt section is keyed by a tag name (`pstack`).",
+      "applicable": true,
+      "implementation": [
+        "src/rules.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-LIFE-11"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-13",
+      "source": "docs/extensions.md#agent_start--agent_end--agent_before_settle--agent_settled",
+      "quote": "`agent_end` fires when that run ends, but Pi may still auto-retry, auto-compact and retry, or continue",
+      "requirement": "`/loop` decides whether to continue on `agent_settled`, never on `agent_end`.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-LIFE-13",
+          "SH-LOOP"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-LIFE-14",
+      "source": "docs/extensions.md#turn_start--turn_end",
+      "quote": "an unconditional `continue: true` is evaluated again after the next response and can create an endless loop.",
+      "requirement": "A handler that returns `continue: true` guards the condition.",
+      "applicable": false,
+      "reason": "The extension registers no `turn_end` or `agent_before_settle` handler and never returns `continue`."
+    },
+    {
+      "id": "DOC-LIFE-15",
+      "source": "docs/extensions.md#handler-composition",
+      "quote": "Later handlers receive the value returned by earlier `input`, `context`, `context_with_system`, `message_end`, `tool_result`, and `before_provider_request` handlers.",
+      "requirement": "Chained-transformation handlers return the value they received when they do not change it.",
+      "applicable": false,
+      "reason": "The extension registers no `input`, `context`, `context_with_system`, `message_end`, `tool_result`, or `before_provider_request` handler."
+    },
+    {
+      "id": "DOC-TOOL-1",
+      "source": "docs/extensions.md#quick-start",
+      "quote": "async execute(toolCallId, params, signal, onUpdate, ctx) {",
+      "requirement": "Every tool's `execute(toolCallId, params, signal, onUpdate, ctx)` works when `signal` and `onUpdate` are undefined.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-1"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-2",
+      "source": "docs/extensions.md#piregistertooldefinition",
+      "quote": "label: \"My Tool\",",
+      "requirement": "Every tool definition has a `name`, `label`, LLM-facing `description`, and `parameters` schema.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-3",
+      "source": "docs/extensions.md#tool-parameter-schemas-and-typebox",
+      "quote": "`Type.Refine()` refinements are not run. Check such constraints in `execute()`.",
+      "requirement": "Constraints a JSON Schema cannot carry (question count, todo count, role names, timeout range) are checked in `execute()`.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-3"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-4",
+      "source": "docs/extensions.md#tool-parameter-schemas-and-typebox",
+      "quote": "Before validation, loosely typed arguments are coerced: numeric strings to numbers, `\"true\"` to `true`",
+      "requirement": "Parameter schemas are plain JSON Schema objects, so Pi's coercion and validation apply to them; real Pi accepts model-issued arguments for the tools.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-4",
+          "CC-TOOL-ASK",
+          "CC-SETUP-DETECT"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-5",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "Every result, including partial results passed to `onUpdate`, needs model-facing `content` and a `details` value.",
+      "requirement": "Every result and every `onUpdate` partial carries `content` and a `details` value.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-5"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-6",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "To mark a tool execution as failed, throw an error from `execute`, or return a result with `isError: true`.",
+      "requirement": "A failed tool execution throws; no failure is reported as a successful result.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-6",
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-7",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "Set `executionMode: \"sequential\"` when a tool must not run concurrently with other calls, for example because it shares mutable in-memory state.",
+      "requirement": "Tools that mutate shared in-memory state or a shared file (`pstack_todo`, `pstack_models`) set `executionMode: \"sequential\"`.",
+      "applicable": true,
+      "implementation": [
+        "src/todo.ts",
+        "src/setup.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-7"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-7B",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "Tool calls from one assistant message run in parallel by default.",
+      "requirement": "`pstack_task` stays in the default parallel mode, so concurrent calls from one assistant message must not race on its shared state (running cap, ephemeral transcript directory).",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-7B"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-8",
+      "source": "docs/extensions.md#output-truncation",
+      "quote": "**Tools MUST truncate their output** to avoid overwhelming the LLM context.",
+      "requirement": "Every tool whose output size depends on its input or environment truncates it. VIOLATED: only `pstack_task` and the `pstack_task_status` listing truncate; `pstack_models` list, `pstack_todo`, and `pstack_ask` return unbounded text.",
+      "applicable": true,
+      "implementation": [
+        "src/setup.ts",
+        "src/todo.ts",
+        "src/ask.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-8"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-9",
+      "source": "docs/extensions.md#output-truncation",
+      "quote": "Always inform the LLM when output is truncated and where to find the full version",
+      "requirement": "When `pstack_task` truncates, it tells the model and names the transcript that holds the full output.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-9"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-9B",
+      "source": "docs/extensions.md#output-truncation",
+      "quote": "Document the truncation limits in your tool's description",
+      "requirement": "A truncating tool documents its limits in its description. VIOLATED: no tool description mentions truncation or the 50KB / 2000-line limit.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-9B"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-10",
+      "source": "docs/extensions.md#output-truncation",
+      "quote": "The built-in limit is **50KB** (~10k tokens) and **2000 lines**, whichever is hit first.",
+      "requirement": "`pstack_task` truncates to the built-in 50KB / 2000-line limits.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-10"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-11",
+      "source": "docs/extensions.md#piregistertooldefinition",
+      "quote": "Each guideline must name the tool it refers to \u2014 avoid \"Use this tool when...\"",
+      "requirement": "Each `promptGuidelines` bullet names its tool.",
+      "applicable": false,
+      "reason": "No tool defines `promptGuidelines`."
+    },
+    {
+      "id": "DOC-TOOL-12",
+      "source": "docs/extensions.md#custom-tools",
+      "quote": "If omitted, custom tools are left out of that section.",
+      "requirement": "`promptSnippet` lists a custom tool in the system prompt's `<tools>` section.",
+      "applicable": false,
+      "reason": "Optional opt-in that no pstack tool uses. Omitting it only leaves the tools out of that prompt list; their declarations still reach the model (the e2e child reports `TOOLS=\u2026pstack_ask,pstack_models,pstack_todo\u2026`)."
+    },
+    {
+      "id": "DOC-TOOL-13",
+      "source": "docs/extensions.md#custom-tools",
+      "quote": "These bullets are included only while the tool is active",
+      "requirement": "`promptGuidelines` apply only while the tool is active.",
+      "applicable": false,
+      "reason": "No tool defines `promptGuidelines`."
+    },
+    {
+      "id": "DOC-TOOL-14",
+      "source": "docs/extensions.md#custom-tools",
+      "quote": "If your custom tool accepts a path, normalize a leading @ as well.",
+      "requirement": "A tool that accepts a path strips a leading `@`. VIOLATED: `pstack_task` `fileAttachments: [\"@a.md\"]` fails with `Attachment not found: \u2026/@a.md`.",
+      "applicable": true,
+      "implementation": [
+        "src/paths.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-14"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-15",
+      "source": "docs/extensions.md#custom-tools",
+      "quote": "If your custom tool mutates files, use `withFileMutationQueue()`",
+      "requirement": "A tool that writes a file does so inside `withFileMutationQueue(absolutePath, \u2026)`. VIOLATED: `pstack_models` action `write` replaces `<agentDir>/rules/pstack-models.md` outside the queue.",
+      "applicable": true,
+      "implementation": [
+        "src/setup.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-15"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-16",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "If a tool makes nested LLM calls, return their combined `Usage` as `usage`.",
+      "requirement": "A tool that makes nested LLM calls returns their combined usage as `usage`.",
+      "applicable": false,
+      "reason": "The nested calls run in a child Pi session, the case docs/extensions.md#piappendusagerecord assigns to `pi.appendUsage` (DOC-USAGE-1). Background tasks finish after the tool result, so a result `usage` cannot carry them, and reporting both would count the usage twice (DOC-USAGE-3)."
+    },
+    {
+      "id": "DOC-TOOL-17",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "Keep the public schema strict. Do not add deprecated compatibility fields to `parameters`",
+      "requirement": "Legacy argument shapes are handled in `prepareArguments`, not by compatibility fields in the schema.",
+      "applicable": false,
+      "reason": "No tool accepts a legacy argument shape and no schema carries a deprecated field."
+    },
+    {
+      "id": "DOC-TOOL-18",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "Prefer `StringEnum` from `@earendil-works/pi-ai`. It produces a plain `enum` schema that every provider accepts.",
+      "requirement": "String enums use `StringEnum`, which emits a plain `enum` schema. VIOLATED: `pstack_task`, `pstack_task_status`, `pstack_todo`, and `pstack_models` build enums with `Type.Union([Type.Literal(\u2026)])`, which emits `anyOf` of `const`.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts",
+        "src/todo.ts",
+        "src/setup.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-18"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-19",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "This only takes effect when every finalized tool result in that batch is terminating.",
+      "requirement": "`terminate: true` is only a hint.",
+      "applicable": false,
+      "reason": "No tool returns `terminate`."
+    },
+    {
+      "id": "DOC-TOOL-20",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "if (signal?.aborted) {",
+      "requirement": "`execute()` honors the abort signal: an aborted `pstack_ask` opens no dialog and an aborted `pstack_task` stops its child.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-20",
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-21",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "const result = await pi.exec(\"some-command\", [], { signal });",
+      "requirement": "Every subprocess a tool starts receives the abort signal. VIOLATED (advisory, the doc shows it by example): the `git` commands that create and finalize a task worktree run with a timeout but no signal.",
+      "applicable": true,
+      "implementation": [
+        "src/worktree.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-21"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-22",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "Use `defineTool()` to keep parameter type inference when you assign a tool definition to a variable before registering it.",
+      "requirement": "`defineTool()` keeps type inference for definitions stored in variables.",
+      "applicable": false,
+      "reason": "Every definition is passed inline to `pi.registerTool()`."
+    },
+    {
+      "id": "DOC-TOOL-23",
+      "source": "docs/extensions.md#piregistertooldefinition",
+      "quote": "Registering a tool activates it unless it sets `defaultActive: false`",
+      "requirement": "Tools are active on registration; none sets `defaultActive: false`.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/setup.ts",
+        "src/task.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-23"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-TOOL-24",
+      "source": "docs/extensions.md#overriding-built-in-tools",
+      "quote": "**Your implementation must match the exact result shape**, including the `details` type.",
+      "requirement": "A tool that overrides a built-in matches its result shape.",
+      "applicable": false,
+      "reason": "Every tool name starts with `pstack_`; none overrides a built-in."
+    },
+    {
+      "id": "DOC-TOOL-25",
+      "source": "docs/extensions.md#calling-other-tools",
+      "quote": "a tool reports only its own usage, not that of the tools it called.",
+      "requirement": "A tool reports only its own usage, not that of tools it called.",
+      "applicable": false,
+      "reason": "No tool calls `ctx.executeTool()`."
+    },
+    {
+      "id": "DOC-TOOL-26",
+      "source": "docs/extensions.md#custom-rendering",
+      "quote": "A defined `renderCall` or `renderResult` must return a `Component`.",
+      "requirement": "`renderCall` and `renderResult` return a `Component`.",
+      "applicable": false,
+      "reason": "No tool defines a renderer."
+    },
+    {
+      "id": "DOC-TOOL-27",
+      "source": "docs/extensions.md#keybinding-hints",
+      "quote": "In renderers, use these instead of importing `keyHint()` or `keyText()` from `@earendil-works/pi-coding-agent`.",
+      "requirement": "Renderers use `context.keyHint` and `context.keyText`.",
+      "applicable": false,
+      "reason": "No tool defines a renderer."
+    },
+    {
+      "id": "DOC-TOOL-29",
+      "source": "docs/extensions.md#tool_call",
+      "quote": "`tool_call` is not guaranteed to see sibling tool results from that same assistant message in `ctx.sessionManager`.",
+      "requirement": "A `tool_call` handler does not rely on sibling tool results being in `ctx.sessionManager`.",
+      "applicable": false,
+      "reason": "The only `tool_call` handler (the read-only gate) decides from `event.toolName` and `event.input` and never reads `ctx.sessionManager`."
+    },
+    {
+      "id": "DOC-TOOL-30",
+      "source": "docs/extensions.md#tool_call",
+      "quote": "No re-validation is performed after your mutation",
+      "requirement": "A `tool_call` handler that mutates `event.input` keeps it valid for the tool's schema.",
+      "applicable": false,
+      "reason": "The read-only gate blocks or allows; it never mutates `event.input`."
+    },
+    {
+      "id": "DOC-CMD-1",
+      "source": "docs/extensions.md#piregistercommandname-options",
+      "quote": "description: \"Show session statistics\",",
+      "requirement": "Commands are registered with a slash-free name, a description, and a handler.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts",
+        "src/mode.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-CMD-1"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CMD-4",
+      "source": "docs/extensions.md#pigetcommands",
+      "quote": "Built-in interactive commands (like `/model` and `/settings`) are not included here.",
+      "requirement": "No command takes the name of a built-in interactive command.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts",
+        "src/mode.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-CMD-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CMD-6",
+      "source": "docs/extensions.md#extensioncommandcontext",
+      "quote": "These are only available in commands because they can deadlock if called from event handlers.",
+      "requirement": "Session-control methods are called only from command handlers.",
+      "applicable": false,
+      "reason": "The extension calls none of `waitForIdle`, `newSession`, `fork`, `navigateTree`, `switchSession`, or `reload`."
+    },
+    {
+      "id": "DOC-CMD-7",
+      "source": "docs/extensions.md#ctxwaitforidle",
+      "quote": "Wait for the agent to fully settle, including automatic retries, auto-compaction retries, and queued continuations",
+      "requirement": "A command waits for idle before it modifies the session.",
+      "applicable": false,
+      "reason": "No command modifies the session through `ctx`; `/loop` and `/poteto-mode` queue their message with `deliverAs` while the agent is busy (DOC-MSG-4)."
+    },
+    {
+      "id": "DOC-CMD-8",
+      "source": "docs/extensions.md#ctxnavigatetreetargetid-options",
+      "quote": "Rejects while an agent response, manual or automatic compaction, or another tree navigation is active",
+      "requirement": "`navigateTree` rejects while the agent is busy.",
+      "applicable": false,
+      "reason": "The extension never calls `ctx.navigateTree()`."
+    },
+    {
+      "id": "DOC-CMD-9",
+      "source": "docs/extensions.md#ctxreload",
+      "quote": "treat reload as terminal for that handler (`await ctx.reload(); return;`).",
+      "requirement": "`ctx.reload()` is terminal for its handler.",
+      "applicable": false,
+      "reason": "The extension never calls `ctx.reload()`."
+    },
+    {
+      "id": "DOC-CMD-10",
+      "source": "docs/extensions.md#session-replacement-lifecycle-and-footguns",
+      "quote": "Captured old `pi` / old command `ctx` session-bound objects are stale after replacement and will throw if used.",
+      "requirement": "Captured `pi` and `ctx` are stale after session replacement.",
+      "applicable": false,
+      "reason": "The extension never calls `newSession`, `fork`, or `switchSession`."
+    },
+    {
+      "id": "DOC-CMD-12",
+      "source": "docs/extensions.md#piregisterflagname-options",
+      "quote": "Check the value after loading; in the factory, getFlag() returns the default",
+      "requirement": "Flags are read after loading, not in the factory.",
+      "applicable": false,
+      "reason": "The extension registers no flag."
+    },
+    {
+      "id": "DOC-SESS-1",
+      "source": "docs/extensions.md#piappendentrycustomtype-data",
+      "quote": "Custom entries do NOT participate in LLM context.",
+      "requirement": "Content the model must see goes through `pi.sendMessage` or a tool result, not `pi.appendEntry`: a finished background task is announced with `sendMessage`.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-SUB-BACKGROUND"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SESS-2",
+      "source": "docs/extensions.md#piappendentrycustomtype-data",
+      "quote": "pi.appendEntry(\"my-state\", { count: 42 });",
+      "requirement": "`appendEntry` data is JSON-serializable.",
+      "applicable": true,
+      "implementation": [
+        "src/mode.ts",
+        "src/todo.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SESS-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SESS-3",
+      "source": "docs/session-format.md#customentry",
+      "quote": "Use `customType` to identify your extension's entries on reload.",
+      "requirement": "Restore reads only `custom` entries with the extension's own `customType`.",
+      "applicable": true,
+      "implementation": [
+        "src/mode.ts",
+        "src/todo.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SESS-3"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SESS-4",
+      "source": "docs/session-format.md#customentry",
+      "quote": "Pi stores [virtual model](virtual-models.md) router state as custom entries with `customType` `pi.virtual-model-state`",
+      "requirement": "The extension's custom types are namespaced `pstack:*` and never use the `pi.` prefix.",
+      "applicable": true,
+      "implementation": [
+        "src/mode.ts",
+        "src/todo.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SESS-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-STATE-1",
+      "source": "docs/extensions.md#state-management",
+      "quote": "Rebuild from `getBranch()`, not from every entry: abandoned branches represent alternative histories.",
+      "requirement": "State is rebuilt from `getBranch()`, not from every entry; the last entry on the branch wins.",
+      "applicable": true,
+      "implementation": [
+        "src/mode.ts",
+        "src/todo.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-STATE-1"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-STATE-2",
+      "source": "docs/extensions.md#state-management",
+      "quote": "pi.on(\"session_tree\", async (_event, ctx) => reconstruct(ctx)); // /tree changes the branch",
+      "requirement": "State is rebuilt on both `session_start` and `session_tree`.",
+      "applicable": true,
+      "implementation": [
+        "src/mode.ts",
+        "src/todo.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-STATE-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-STATE-3",
+      "source": "docs/extensions.md#state-management",
+      "quote": "Extensions with state should store it in tool result `details` for proper branching support:",
+      "requirement": "`pstack_todo` results carry the full list in `details`, so the state is recoverable per branch.",
+      "applicable": true,
+      "implementation": [
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-STATE-3"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-STATE-6",
+      "source": "docs/session-format.md#context-building",
+      "quote": "`buildContextEntries()` walks from the current leaf to the root, producing the active entry list while honoring compaction",
+      "requirement": "Restore reads the raw branch, so entries written before a compaction are still honored.",
+      "applicable": true,
+      "implementation": [
+        "src/mode.ts",
+        "src/todo.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-STATE-6"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-STATE-9",
+      "source": "docs/extensions.md#session_start",
+      "quote": "ctx.sessionManager.getSessionFile() ?? \"ephemeral\"",
+      "requirement": "With no session file, tasks still run; their transcripts go to a temporary directory that shutdown removes.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-STATE-9"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-UI-1",
+      "source": "docs/extensions.md#ctxhasui",
+      "quote": "Use this to guard dialog methods (`select`, `confirm`, `input`, `editor`) and fire-and-forget methods (`notify`, `setStatus`, `setWidget`, `setTitle`, `setEditorText`)",
+      "requirement": "Every `ctx.ui` call is guarded by `ctx.hasUI`.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts",
+        "src/loop.ts",
+        "src/mode.ts",
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-UI-1"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-UI-2",
+      "source": "docs/extensions.md#mode-behavior",
+      "quote": "Use `ctx.mode === \"tui\"` before TUI-specific features (`custom()`, component factories, terminal input).",
+      "requirement": "TUI-only features are guarded by `ctx.mode === \"tui\"`.",
+      "applicable": false,
+      "reason": "The extension uses no `custom()`, component factory, or terminal input."
+    },
+    {
+      "id": "DOC-UI-3",
+      "source": "docs/rpc-extension-ui.md#setwidget",
+      "quote": "Only string arrays are supported in RPC mode; component factories are ignored.",
+      "requirement": "`setWidget` is called with a string array, the only form RPC mode supports.",
+      "applicable": true,
+      "implementation": [
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-UI-3"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-UI-4",
+      "source": "docs/rpc-extension-ui.md#limitations",
+      "quote": "`custom()` returns `undefined`.",
+      "requirement": "`custom()` returns `undefined` in RPC mode.",
+      "applicable": false,
+      "reason": "The extension never calls `ctx.ui.custom()`."
+    },
+    {
+      "id": "DOC-UI-5",
+      "source": "docs/extensions.md#timed-dialogs-with-countdown",
+      "quote": "`select()` returns `undefined`",
+      "requirement": "A dialog that returns `undefined` yields no answer instead of an assumed value.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-UI-5",
+          "CC-TOOL-ASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-UI-8",
+      "source": "docs/extensions.md#manual-dismissal-with-abortsignal",
+      "quote": "For more control (e.g., to distinguish timeout from user cancel), use `AbortSignal`",
+      "requirement": "Dialogs receive the tool's abort signal so a waiting dialog can be dismissed.",
+      "applicable": true,
+      "implementation": [
+        "src/ask.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-UI-8"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-UI-9",
+      "source": "docs/extensions.md#widgets-status-and-footer",
+      "quote": "ctx.ui.setStatus(\"my-ext\", undefined);  // Clear",
+      "requirement": "Statuses are cleared with `undefined` when their state ends, including the `/loop` status on shutdown.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts",
+        "src/todo.ts",
+        "src/mode.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-UI-9"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-UI-10",
+      "source": "docs/extensions.md#widgets-status-and-footer",
+      "quote": "ctx.ui.setWidget(\"my-widget\", undefined);  // Clear",
+      "requirement": "The todo widget is cleared with `undefined`.",
+      "applicable": true,
+      "implementation": [
+        "src/todo.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-UI-10"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-UI-12",
+      "source": "docs/extensions.md#program-status-kind",
+      "quote": "Pass `blockedKind` when the dialog asks for something else",
+      "requirement": "`blockedKind` marks a dialog that asks for something other than the default.",
+      "applicable": false,
+      "reason": "`pstack_ask` dialogs are questions, the default kind for `select()` and `input()`."
+    },
+    {
+      "id": "DOC-MODE-1",
+      "source": "docs/extensions.md#mode-behavior",
+      "quote": "| Print (`-p`) | `\"print\"` | `false` | Extensions run but can't prompt |",
+      "requirement": "The extension also loads in print and JSON children, where it never calls a UI method.",
+      "applicable": true,
+      "implementation": [
+        "extensions/pstack-pi-adaptor.ts",
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-MODE-1",
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MODE-2",
+      "source": "docs/extensions.md#ctxshutdown",
+      "quote": "**Print mode:** No-op. The process exits automatically when all prompts are processed.",
+      "requirement": "Print and JSON processes exit when their prompts are processed, so a background task requested there runs in the foreground.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-SUB-BACKGROUND"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MODE-4",
+      "source": "docs/extensions.md#ctxisprojecttrusted",
+      "quote": "Use this before reading project-local extension configuration that should only be honored for trusted projects.",
+      "requirement": "Project-local extension configuration is read only when `ctx.isProjectTrusted()`.",
+      "applicable": false,
+      "reason": "The extension reads no project-local configuration; its only config file is `<agentDir>/rules/pstack-models.md`."
+    },
+    {
+      "id": "DOC-MODE-5",
+      "source": "docs/extensions.md#ctxcwd",
+      "quote": "Use `CONFIG_DIR_NAME` instead of hardcoding `.pi` when constructing project-local config paths.",
+      "requirement": "Project config paths use `CONFIG_DIR_NAME`.",
+      "applicable": false,
+      "reason": "The extension builds no project-local config path."
+    },
+    {
+      "id": "DOC-MODEL-1",
+      "source": "docs/extensions.md#ctxmodelregistry--ctxmodel--ctxthinkinglevel--ctxscopedmodels",
+      "quote": "Use it to populate a model picker that mirrors the built-in one instead of enumerating the whole catalogue via `ctx.modelRegistry.getAvailable()`.",
+      "requirement": "Model listing and selection use `ctx.scopedModels` when the session is scoped. VIOLATED: `pstack_models` and `pstack_task` enumerate `ctx.modelRegistry.getAvailable()`, so `--models` / `enabledModels` scoping is ignored.",
+      "applicable": true,
+      "implementation": [
+        "src/setup.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-MODEL-1"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MODEL-2",
+      "source": "docs/extensions.md#ctxmodelregistry--ctxmodel--ctxthinkinglevel--ctxscopedmodels",
+      "quote": "`ctx.model` is the active model, and `ctx.thinkingLevel` is its current effective thinking level.",
+      "requirement": "`ctx.model` and `ctx.thinkingLevel` may be undefined; the child then starts without `--model` or `--thinking`.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts",
+        "src/models.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-MODEL-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MODEL-3",
+      "source": "docs/extensions.md#model_select",
+      "quote": "Restoring a session does not fire it; read `ctx.model` in `session_start` to initialize model-dependent state.",
+      "requirement": "Model-dependent state is initialized from `ctx.model` in `session_start`.",
+      "applicable": false,
+      "reason": "The extension keeps no model-dependent state; it reads `ctx.model` when a tool call needs it."
+    },
+    {
+      "id": "DOC-MODEL-4",
+      "source": "docs/extensions.md#pigetthinkinglevel--pisetthinkinglevellevel",
+      "quote": "Level is clamped to model capabilities (non-reasoning models always use \"off\").",
+      "requirement": "A thinking level passed to a child is lowered to one the chosen model supports.",
+      "applicable": true,
+      "implementation": [
+        "src/models.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-MOD-ROLEVALUE",
+          "CC-MOD-CLAUDE"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MODEL-5",
+      "source": "docs/extensions.md#pisetmodelmodel",
+      "quote": "Returns `false` if authentication is not configured for the model's provider.",
+      "requirement": "`pi.setModel()` can return `false`.",
+      "applicable": false,
+      "reason": "The extension never calls `pi.setModel()`."
+    },
+    {
+      "id": "DOC-MODEL-6",
+      "source": "docs/extensions.md#streaming-model-calls",
+      "quote": "Use these instead of `pi-ai/compat` streaming functions, which cannot see extension provider registrations.",
+      "requirement": "Direct model calls go through `ctx.modelRegistry`.",
+      "applicable": false,
+      "reason": "The extension makes no direct model call; subagents are child Pi processes."
+    },
+    {
+      "id": "DOC-MODEL-7",
+      "source": "docs/extensions.md#pisetmodelmodel",
+      "quote": "The change is recorded in session history and restored when that session is resumed",
+      "requirement": "`setModel` and `setThinkingLevel` changes persist in the session.",
+      "applicable": false,
+      "reason": "The extension never calls `pi.setModel()` or `pi.setThinkingLevel()`."
+    },
+    {
+      "id": "DOC-MSG-2",
+      "source": "docs/extensions.md#pisendmessagemessage-options",
+      "quote": "Without it, an idle session stores the message without starting a turn.",
+      "requirement": "A background task's completion message sets `triggerTurn: true` so an idle session reacts to it.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-SUB-BACKGROUND"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MSG-3",
+      "source": "docs/extensions.md#pisendmessagemessage-options",
+      "quote": "- `\"steer\"` (default) - Queues the message while streaming.",
+      "requirement": "The completion message chooses `deliverAs: \"followUp\"` so it never interrupts a running turn.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-SUB-BACKGROUND"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MSG-4",
+      "source": "docs/extensions.md#pisendusermessagecontent-options",
+      "quote": "When streaming without `deliverAs`, the message is rejected and Pi reports an extension error.",
+      "requirement": "`pi.sendUserMessage` carries `deliverAs` whenever the agent is not idle.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts",
+        "src/mode.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-MSG-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MSG-5",
+      "source": "docs/extensions.md#pisendusermessagecontent-options",
+      "quote": "It starts or queues a turn unless an `input` handler handles it or, with `expandPromptTemplates: true`, it runs an extension command.",
+      "requirement": "Slash text sent through `sendUserMessage` is dispatched only with `expandPromptTemplates: true`.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-MSG-5"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-MSG-6",
+      "source": "docs/extensions.md#input",
+      "quote": "event.source - \"interactive\" (typed), \"rpc\" (API), or \"extension\" (via sendUserMessage)",
+      "requirement": "An `input` handler can tell extension-sent messages by `event.source`.",
+      "applicable": false,
+      "reason": "The extension registers no `input` handler."
+    },
+    {
+      "id": "DOC-MSG-7",
+      "source": "docs/extensions.md#session-replacement-lifecycle-and-footguns",
+      "quote": "pi.sendUserMessage(\"wrong\");",
+      "requirement": "After session replacement, messages are sent through the `withSession` context.",
+      "applicable": false,
+      "reason": "The extension never replaces the session."
+    },
+    {
+      "id": "DOC-MSG-8",
+      "source": "docs/extensions.md#piregistermessagerenderercustomtype-renderer",
+      "quote": "Register a custom TUI renderer for custom messages with your `customType`.",
+      "requirement": "A custom message renderer is registered for the extension's `customType`.",
+      "applicable": false,
+      "reason": "Optional. `pstack:task-done` messages are sent with `display: true` and use Pi's default rendering."
+    },
+    {
+      "id": "DOC-MSG-9",
+      "source": "docs/extensions.md#agent_start--agent_end--agent_before_settle--agent_settled",
+      "quote": "Work requested from `agent_settled` is deferred until every settled handler completes, so notification dispatch is non-reentrant.",
+      "requirement": "A message sent from `agent_settled` starts the next run after the settled handlers finish; the self-paced `/loop` depends on it.",
+      "applicable": true,
+      "implementation": [
+        "src/loop.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "SH-LOOP"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-1",
+      "source": "docs/extensions.md#piexeccommand-args-options",
+      "quote": "Execute a command without a shell.",
+      "requirement": "`pi.exec` runs a command without a shell, with signal, timeout, and kill escalation.",
+      "applicable": false,
+      "reason": "The extension does not call `pi.exec`. A subagent needs a streamed stdout, which `pi.exec` does not offer; children are spawned with `shell: false`."
+    },
+    {
+      "id": "DOC-EXEC-2",
+      "source": "docs/extensions.md#piexeccommand-args-options",
+      "quote": "A command terminated by a signal, by pi or otherwise, reports 128 + the signal number as `code`",
+      "requirement": "`pi.exec` reports 128 + signal number for a signaled command.",
+      "applicable": false,
+      "reason": "The extension does not call `pi.exec`."
+    },
+    {
+      "id": "DOC-EXEC-3",
+      "source": "docs/json.md#framing-and-process-io",
+      "quote": "Node.js `readline` is not suitable for this stream because it also recognizes those Unicode separators.",
+      "requirement": "Child stdout is split on LF only, with an optional CR stripped; U+2028 inside a string does not split a record.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-3"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-4",
+      "source": "docs/json.md#framing-and-process-io",
+      "quote": "Read stdout continuously. A reader that stops consuming records can stall Pi when the pipe buffer fills.",
+      "requirement": "Child stdout and stderr are drained continuously.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-5",
+      "source": "docs/json.md#framing-and-process-io",
+      "quote": "Stdout is reserved for JSONL; diagnostics and application logging go to stderr.",
+      "requirement": "Child stderr is never parsed as protocol, and the parent keeps its own stdout strict JSONL while a child runs.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-5",
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-6",
+      "source": "docs/json.md#session-header",
+      "quote": "The first JSON-mode record is the current [session header]",
+      "requirement": "The parser tolerates the session header record.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-6"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-7",
+      "source": "docs/json.md#event-sequence",
+      "quote": "`agent_end` closes one low-level agent run. Automatic retry, overflow recovery, compaction retry, steering, or follow-up work can still continue.",
+      "requirement": "A child's `agent_end` is not treated as completion; the result is taken when the process exits.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-7"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-8",
+      "source": "docs/json.md#message-events",
+      "quote": "`message_end` | `message` | A message completed. This is the authoritative final message.",
+      "requirement": "The subagent's final text and usage come from assistant `message_end` records, never from deltas.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-8"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-11",
+      "source": "docs/json.md#retry-events",
+      "quote": "On final failure, `auto_retry_end` has `success: false` and a `finalError` string.",
+      "requirement": "A child error that a retry recovers from yields the recovered result; an unrecovered one fails the task.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-11",
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-12",
+      "source": "docs/json.md#json-event-stream",
+      "quote": "then exits after the supplied prompts finish.",
+      "requirement": "JSON mode exits when its prompts finish; the parent still enforces a deadline and a kill path.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts",
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-13",
+      "source": "docs/rpc.md#errors",
+      "quote": "Clients must also handle child-process startup failures, unexpected exits, stderr diagnostics, cancellation, and their own deadlines.",
+      "requirement": "Spawn failure, unexpected exit, stderr diagnostics, cancellation, and the task deadline are each handled and reported.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts",
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-14",
+      "source": "docs/rpc.md#shutdown",
+      "quote": "SIGTERM and SIGHUP also start an orderly shutdown.",
+      "requirement": "A child is stopped with SIGTERM first and killed only after a grace period.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-EXEC-14"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-EXEC-16",
+      "source": "docs/rpc.md#rpc-mode",
+      "quote": "For a subprocess-based TypeScript integration, prefer the exported `RpcClient`",
+      "requirement": "Subprocess TypeScript integrations of RPC mode prefer `RpcClient`.",
+      "applicable": false,
+      "reason": "Children do not run RPC mode. Each is one `--mode json -p` invocation, the mode docs/cli-integration.md assigns to a process that needs structured progress from one run."
+    },
+    {
+      "id": "DOC-EXEC-17",
+      "source": "docs/extensions.md#ctxsignal",
+      "quote": "Use this for abort-aware nested work started by extension handlers",
+      "requirement": "Abort-aware nested work in event handlers uses `ctx.signal`.",
+      "applicable": false,
+      "reason": "No event handler starts abortable nested work; `before_agent_start` does one bounded 16 KiB file read."
+    },
+    {
+      "id": "DOC-CLI-1",
+      "source": "docs/cli.md#invocation-and-output",
+      "quote": "| `--mode json` | Run the supplied prompts, write JSONL events to stdout, then exit |",
+      "requirement": "Each child is one `--mode json` invocation that exits after its prompt.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CLI-2",
+      "source": "docs/cli.md#invocation-and-output",
+      "quote": "| Piped stdin | Prepend its contents to the first prompt |",
+      "requirement": "The brief reaches the child on stdin, which Pi prepends to the first prompt.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-TOOL-TASK"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CLI-3",
+      "source": "docs/cli.md#sessions",
+      "quote": "Combine it with `--fork` to choose the new ID.",
+      "requirement": "Resume forks the prior transcript with `--fork` and names the new session with `--session-id`.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts",
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-SUB-RESUME"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CLI-4",
+      "source": "docs/cli.md#sessions",
+      "quote": "Session IDs must start and end with a letter or number.",
+      "requirement": "Task IDs used as session IDs are 12 hex characters, so they start and end with a letter or number.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-TOOL-1",
+          "CC-SUB-RESUME"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CLI-5",
+      "source": "docs/cli.md#tools",
+      "quote": "To remove MCP tools, use `--exclude-tools 'mcp__*'` or [`--no-mcp`](#resource-options).",
+      "requirement": "Read-only children drop MCP tools with `--no-mcp` and `--exclude-tools 'mcp__*'`, because `--tools` alone keeps them.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-SUB-READONLY"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CLI-6",
+      "source": "docs/cli.md#models",
+      "quote": "Sets `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`.",
+      "requirement": "`--thinking` is passed only one of Pi's levels.",
+      "applicable": true,
+      "implementation": [
+        "src/models.ts",
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-MOD-ROLEVALUE",
+          "CC-MOD-CLAUDE"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CLI-7",
+      "source": "docs/cli.md#models",
+      "quote": "It accepts `provider/id` and an optional `:<thinking>` suffix.",
+      "requirement": "`--model` is passed `provider/id`.",
+      "applicable": true,
+      "implementation": [
+        "src/models.ts",
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-MOD-INHERIT"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-CLI-8",
+      "source": "docs/session-format.md#file-location",
+      "quote": "~/.pi/agent/sessions/--<path>--/<timestamp>_<session-id>.jsonl",
+      "requirement": "A task's transcript is found by the documented `<timestamp>_<session-id>.jsonl` file name.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-PATH-TRANSCRIPTS"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SDK-1",
+      "source": "docs/sdk.md#session-storage",
+      "quote": "`session.dispose()` aborts active work, invalidates extension contexts, disconnects from the agent, and removes event listeners.",
+      "requirement": "An in-process `AgentSession` is disposed.",
+      "applicable": false,
+      "reason": "Subagents are child processes; the extension creates no SDK session."
+    },
+    {
+      "id": "DOC-SDK-2",
+      "source": "docs/sdk.md#prompting",
+      "quote": "Calling `prompt()` without that choice rejects rather than guessing.",
+      "requirement": "SDK `prompt()` while streaming needs a queueing choice.",
+      "applicable": false,
+      "reason": "The extension does not use the SDK."
+    },
+    {
+      "id": "DOC-SDK-3",
+      "source": "docs/sdk.md#subscribing-to-events",
+      "quote": "Subscribe before prompting when the host needs streamed output",
+      "requirement": "SDK hosts subscribe before prompting.",
+      "applicable": false,
+      "reason": "The extension does not use the SDK."
+    },
+    {
+      "id": "DOC-SDK-4",
+      "source": "docs/rpc.md#run-lifecycle",
+      "quote": "Subscribe before sending a prompt to avoid missing a fast completion.",
+      "requirement": "RPC clients subscribe before sending a prompt.",
+      "applicable": false,
+      "reason": "The extension does not use `RpcClient`."
+    },
+    {
+      "id": "DOC-USAGE-1",
+      "source": "docs/extensions.md#piappendusagerecord",
+      "quote": "Record model usage that the session's own messages do not carry, such as a subagent that runs in its own session.",
+      "requirement": "Each subagent response's usage is recorded in the parent session with `pi.appendUsage({ kind: \"subagent\", \u2026 })`.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-USAGE-1",
+          "DOC-USAGE"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-USAGE-2",
+      "source": "docs/session-format.md#usageentry",
+      "quote": "Consumers should treat unknown `kind` values as normal usage rather than rejecting them.",
+      "requirement": "The usage record has `kind`, `provider`, `model`, a full `usage` with `cost`, and a `note`.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts",
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-USAGE-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-USAGE-3",
+      "source": "docs/extensions.md#tool-definition",
+      "quote": "Pi persists it on the tool result and includes it in footer, `/session`, and RPC session totals.",
+      "requirement": "Child usage is counted once: the tool result carries no `usage` field next to the `appendUsage` records.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-USAGE-3"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-1",
+      "source": "docs/skills.md#create-a-skill",
+      "quote": "A skill is a directory containing `SKILL.md`",
+      "requirement": "Every distributed skill is a directory containing `SKILL.md` with frontmatter, and real Pi discovers all of them.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-1",
+          "CC-DIST-DISCOVERY"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-2",
+      "source": "docs/skills.md#write-portable-frontmatter",
+      "quote": "Names use lowercase letters, numbers, and hyphens, with no leading, trailing, or consecutive hyphens. They can contain at most 64 characters; descriptions can contain at most 1024.",
+      "requirement": "Skill names use `[a-z0-9-]` without leading, trailing, or doubled hyphens and fit 64 characters; descriptions fit 1024.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-2"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-3",
+      "source": "docs/skills.md#write-portable-frontmatter",
+      "quote": "Malformed `SKILL.md` files and declared skills without descriptions are not loaded.",
+      "requirement": "Every skill has parseable frontmatter with a description.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-3",
+          "CC-DIST-DISCOVERY"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-4",
+      "source": "docs/skills.md#write-portable-frontmatter",
+      "quote": "Name collisions keep the first discovered skill and produce a warning.",
+      "requirement": "Skill names are unique in the package and equal their directory names.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-6",
+      "source": "docs/skills.md#create-a-skill",
+      "quote": "Use relative paths from the skill directory when referring to bundled files.",
+      "requirement": "Relative links in each `SKILL.md` resolve to files inside the package.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-6"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-7",
+      "source": "docs/skills.md#write-portable-frontmatter",
+      "quote": "`allowed-tools` | Experimental pre-approved tool list (parsed but ignored by Pi)",
+      "requirement": "No skill relies on `allowed-tools`.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-7"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-8",
+      "source": "docs/skills.md#understand-how-skills-load",
+      "quote": "Set `disable-model-invocation: true` in frontmatter when a skill should be available only through its explicit command.",
+      "requirement": "Skills marked `disable-model-invocation: true` stay reachable through `/skill:<name>`.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-TOOL-SKILL"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-9",
+      "source": "docs/skills.md#add-it-to-pi",
+      "quote": "a directory containing `SKILL.md` is the portable form and should be preferred.",
+      "requirement": "Skills ship in the directory form, not as standalone Markdown files.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-9"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-10",
+      "source": "docs/skills.md#validate-and-share-a-skill",
+      "quote": "declare any required runtime dependencies in the package.",
+      "requirement": "Third-party imports of bundled skill scripts are declared in a `package.json` inside the skill.",
+      "applicable": true,
+      "implementation": [
+        "skills"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SKILL-10"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SKILL-11",
+      "source": "docs/extensions.md#resources_discover",
+      "quote": "Fired after `session_start` so extensions can contribute additional skill, prompt, and theme paths.",
+      "requirement": "`resources_discover` contributes extra skill paths.",
+      "applicable": false,
+      "reason": "The extension registers no `resources_discover` handler; skills come from the `pi.skills` manifest entry."
+    },
+    {
+      "id": "DOC-SEC-1",
+      "source": "docs/security.md#run-pi-safely",
+      "quote": "Extensions, package installers, language servers, and other child processes run with those same permissions",
+      "requirement": "Children run with the user's full permissions, so a read-only task is enforced at the child process boundary by Pi's tool selection.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "CC-SUB-READONLY"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SEC-3",
+      "source": "docs/security.md#resources-protected-by-project-trust",
+      "quote": "Context files such as `AGENTS.override.md`, `AGENTS.md`, and `CLAUDE.md` load regardless of project trust",
+      "requirement": "Project content is untrusted input even when trust is declined.",
+      "applicable": false,
+      "reason": "The extension reads no project file as configuration or instructions; attachments are passed to the child as paths only."
+    },
+    {
+      "id": "DOC-SEC-4",
+      "source": "docs/security.md#project-trust-without-an-interactive-prompt",
+      "quote": "Use `--approve` or `--no-approve` when an automated run needs an explicit one-time decision.",
+      "requirement": "A child Pi process gets the parent's project-trust decision explicitly. VIOLATED: the child is started without `--approve` or `--no-approve`, so it decides trust on its own. Measured: a parent run with `--no-approve` spawns a child that loads the project's `.pi/extensions`; a parent run with `--approve` spawns a child that skips them.",
+      "applicable": true,
+      "implementation": [
+        "src/task-runner.ts",
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SEC-4"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SEC-6",
+      "source": "docs/extensions.md#ctxgetsystempromptoptions",
+      "quote": "treat it as sensitive extension-local data and avoid exposing it through command lists, logs, or autocomplete metadata.",
+      "requirement": "`getSystemPromptOptions()` output is sensitive.",
+      "applicable": false,
+      "reason": "The extension never calls `ctx.getSystemPromptOptions()`."
+    },
+    {
+      "id": "DOC-SEC-7",
+      "source": "docs/security.md#reduce-impact-and-improve-recovery",
+      "quote": "They can contain prompts, tool arguments, command output, file contents, and credentials exposed during the conversation.",
+      "requirement": "Persisted task entries and usage records hold neither the brief nor environment values.",
+      "applicable": true,
+      "implementation": [
+        "src/task.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SEC-7"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SEC-8A",
+      "source": "docs/extensions.md#handler-composition",
+      "quote": "gate handlers should fail closed when their safety decision cannot be made.",
+      "requirement": "The read-only `tool_call` gate blocks every tool outside its allowlist and every bash command it cannot parse or does not list.",
+      "applicable": true,
+      "implementation": [
+        "src/readonly-gate.ts",
+        "extensions/pstack-readonly-gate.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SEC-8A"
+        ],
+        "checks": []
+      }
+    },
+    {
+      "id": "DOC-SEC-8",
+      "source": "docs/extensions.md#handler-composition",
+      "quote": "gate handlers should fail closed when their safety decision cannot be made.",
+      "requirement": "The gate refuses a command whose safety it cannot decide. VIOLATED: it allows listed commands without modelling their write operands. `uniq <in> <out>` overwrites `<out>`, `file -C -m <x>` writes `<x>.mgc`, and `rg --hostname-bin <program>` runs a program.",
+      "applicable": true,
+      "implementation": [
+        "src/readonly-gate.ts"
+      ],
+      "evidence": {
+        "tests": [
+          "DOC-SEC-8"
+        ],
+        "checks": []
+      }
+    }
+  ]
+}

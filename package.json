@@ -26,6 +26,7 @@
     "docs/guide/",
     "PSTACK-README.md",
     "upstream/",
+    "parity/",
     "licenses/",
     "!**/node_modules",
     "README.md",
@@ -57,7 +58,7 @@
     "audit": "npm audit --audit-level=high",
     "pack:check": "npm pack --dry-run --ignore-scripts",
     "test:package": "node scripts/smoke-package.mjs",
-    "verify": "npm run check && npm run generate:check && npm run parity:verify && npm run test:coverage && npm run audit && npm run pack:check && npm run test:package"
+    "verify": "npm run check && npm run generate:check && npm run test:coverage && npm run parity:verify && npm run audit && npm run pack:check && npm run test:package"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
