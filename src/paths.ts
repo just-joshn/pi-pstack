@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getAgentDir } from '@earendil-works/pi-coding-agent'
 
@@ -9,13 +9,14 @@ export function getPackageRoot(): string {
   return PACKAGE_ROOT
 }
 
-export function getPiAgentDir(): string {
-  const override = process.env.PI_CODING_AGENT_DIR?.trim()
-  return override && override.length > 0 ? resolve(override) : getAgentDir()
+/** `getAgentDir()` already honors `--agent-dir` and `PI_CODING_AGENT_DIR`. */
+export function getModelsRulePath(): string {
+  return join(getAgentDir(), 'rules', 'pstack-models.md')
 }
 
-export function getModelsRulePath(): string {
-  return join(getPiAgentDir(), 'rules', 'pstack-models.md')
+/** Kept worktrees hold a worker's uncommitted edits, so they live under the agent dir, not the OS temp dir. */
+export function getWorktreesDir(): string {
+  return join(getAgentDir(), 'pstack', 'worktrees')
 }
 
 export function getAdapterDocPath(): string {
@@ -26,20 +27,27 @@ export function getPotetoSkillPath(): string {
   return join(PACKAGE_ROOT, 'skills', 'poteto-mode', 'SKILL.md')
 }
 
+export function getWorkerPath(): string {
+  return join(PACKAGE_ROOT, 'skills', 'poteto-mode', 'worker.md')
+}
+
+export function getReadonlyGatePath(): string {
+  return join(PACKAGE_ROOT, 'extensions', 'pstack-readonly-gate.ts')
+}
+
 export function getAgentsDir(): string {
   return join(PACKAGE_ROOT, 'agents')
 }
 
-export function resolveSafeAttachmentPath(cwd: string, inputPath: string): string {
-  if (inputPath.includes('\0')) {
-    throw new Error(`Invalid attachment path: ${inputPath}`)
-  }
-  const base = existsSync(cwd) ? realpathSync(cwd) : resolve(cwd)
-  const resolved = resolve(base, inputPath)
-  const effective = existsSync(resolved) ? realpathSync(resolved) : resolved
-  const rel = relative(base, effective)
-  if (rel.startsWith('..') || rel.includes(`..${process.platform === 'win32' ? '\\' : '/'}`)) {
-    throw new Error(`Attachment path escapes workspace: ${inputPath}`)
-  }
-  return effective
+/**
+ * Attachments are listed in the child's brief, as the Claude Code adapter does; the child reads them with its
+ * own tools. pstack briefs point at files outside the workspace (worker.md, skill files), so only existence is
+ * checked, to fail fast with a useful error instead of handing the child a dead path.
+ */
+export function resolveAttachmentPath(cwd: string, inputPath: string): string {
+  if (inputPath.trim() === '' || /[\0\r\n]/.test(inputPath)) throw new Error(`Invalid attachment path: ${inputPath}`)
+  // Pi's own path tools accept `@path`; docs/extensions.md#custom-tools asks custom tools to do the same.
+  const absolute = resolve(cwd, inputPath.replace(/^@/, ''))
+  if (!existsSync(absolute)) throw new Error(`Attachment not found: ${absolute}`)
+  return absolute
 }

@@ -59,7 +59,8 @@ export default defineConfig({
     expect: {
       requireAssertions: true
     },
-    reporters: ['default', completeRun],
+    // The JSON report is the evidence scripts/verify-parity.mjs maps to requirement IDs.
+    reporters: ['default', completeRun, ['json', { outputFile: 'reports/vitest-results.json' }]],
     projects: requiredProjects.map((name) => ({
       extends: true,
       test: {

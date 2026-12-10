@@ -1,5 +1,48 @@
 # Changelog
 
+## [2.0.0] - Unreleased
+
+BREAKING CHANGES:
+
+- Require Pi `1.8.0` or later. Tested on `1.8.0` and `1.9.0`. Subagent usage is recorded with `pi.appendUsage()`, which Pi `1.7.0` lacks. The development and test host is now Pi `1.9.0`.
+- `pstack_models` takes `action: "list"` or `action: "write"`. `list` reports each model's real thinking levels from `getSupportedThinkingLevels()` instead of assuming all six. It also lists only the session's model scope (`--models` or `enabledModels`) when one is set. `write` validates role lines against the listed models and writes `pstack-models.md`.
+- `pstack_task` no longer guesses models. An exact `provider/id` or model id wins. A slug otherwise resolves to the model with that id or a dated build of it (`-YYYYMMDD`). Only Claude families fall back to their newest member, as Claude Code's `opus`, `sonnet`, `haiku`, and `fable` aliases do. Fable is no longer refused. Anything else runs on the parent's model, and the result says so. An effort the model lacks is lowered to the highest level it supports below the requested one, and the result says so. `thinking` also accepts `max`.
+- `readonly: true` children get `read`, `grep`, `find`, `ls`, and `bash`, as Claude Code's Explore agent keeps Bash. A gate extension, `extensions/pstack-readonly-gate.ts`, blocks every other tool and any bash command it cannot prove read-only.
+- `pstack_task` worktrees use branch `pstack/<taskId>` under `<agent-dir>/pstack/worktrees/`. They were detached checkouts in the OS temp folder.
+- `pstack_task` honors the agent file's `is_background`, so `poteto-agent` tasks run in the background unless you pass `background: false`. The field was ignored before. In print and JSON mode they still run in the foreground.
+- A resumed task keeps the earlier task's `readonly` and `isolation` unless you pass them.
+- `pstack_task`'s default timeout is 4 hours (was 10 minutes), and its maximum is 24 hours (was 30 minutes). At most 8 tasks run at once (there was no limit). Slots are reserved before the first await, so parallel calls cannot exceed the limit or start a child during shutdown.
+- `pstack_task` `fileAttachments` accept any existing path, including pstack's own files outside the workspace, and strip a leading `@`. The brief lists them as absolute paths. Paths outside the workspace were rejected before.
+- `/loop` intervals need a unit (`90s`, `30m`, `1h`, `1d`). A prompt that starts with a bare number now starts a self-paced loop, so `/loop 5 retries then stop` loops on that text.
+- Remove the unused `commander` runtime dependency.
+
+FIXED:
+
+- Subagents ran whatever `pi` was on `PATH`, with `--no-extensions`. They could not use extension-provided models (the parent's included) or the user's MCP servers, and they ignored the parent's current model. Children now run the parent's own Pi build, as Pi's subagent example does. They inherit the parent's model, thinking level, and project-trust decision (`--approve` or `--no-approve`), and they load the user's extensions. A `PI_PSTACK_SUBAGENT` marker withholds `pstack_task` from them, so they cannot delegate further.
+- `readonly: true` left MCP tools callable, because `--tools` keeps MCP tools. Read-only children now also run with `--no-mcp --exclude-tools 'mcp__*'`.
+- Worktree cleanup force-removed every worktree at session start and shutdown, which could discard a worker's edits. A worktree is now removed only when HEAD is the task branch, both still sit at the base commit, and nothing is uncommitted or newly ignored. The branch is deleted only if it still points at the base, and the worktree's folder only if it is empty. A failed cleanup check keeps the worktree and reports it.
+- Background tasks never told the parent they finished. Completion now posts the result as a `pstack:task-done` message that starts the next turn. In print and JSON mode, where the process ends with the prompt, a background request runs in the foreground and says so.
+- `resume` failed after a reload, resume, or `/tree` move, and it reused one session file. Task records persist on the session branch, each task gets its own session, and `resume` forks the earlier transcript. A task left running by an ended runtime is restored as `aborted`, and it can still be resumed.
+- Subagent transcripts lived in a shared temp folder. They now live in the parent session's `<session>/subagents/` folder, like Claude Code's, outside Pi's `/resume` list.
+- Stopping a subagent signalled only the child Pi process. A tool it started could hold its output open and hang shutdown. Children now lead their own process group, stops signal the whole group, and the output drain after exit is bounded. Git commands that create a worktree honor the tool's abort signal.
+- A child that exited cleanly without a final message, or whose last message was too large to read, was reported as completed. Both now fail. An error while finishing a task, such as a failed session write, now reports the task as failed instead of leaving a rejected promise.
+- Briefs were passed as a command-line argument, where a leading `-` or `@` changed their meaning. They now go to the child on stdin.
+- An error reported in the child's final `message_end` now fails the task. Child JSONL parsing also strips a trailing CR and drops records over the size cap.
+- `pstack_models`, `pstack_todo`, and `pstack_ask` returned unbounded output. Every tool now truncates to 50KB or 2000 lines and states the limit in its description.
+- Tool schemas used `anyOf` unions of constants, which some providers reject. They now use `StringEnum`.
+- `/loop` accepted only integer seconds, so the pstack forms `/loop 1h` and `/loop until done` failed. It now accepts `s`, `m`, `h`, and `d` intervals, skips heartbeats while the agent is busy, and adds a self-paced form that re-prompts until a reply's last line reads `LOOP DONE`.
+- The `<pstack>` context replaced the whole system prompt each turn. It now goes into `systemPromptOptions.sections`.
+- `npm run test:package -- <versions>` ignored the Pi versions CI passed it. It now installs each version and runs the packaged extension on it.
+
+ADDED:
+
+- `pstack_task` adds poteto-mode's `worker.md` line to a `poteto-agent` brief that lacks it.
+- `/loop <interval>` with no prompt sends a heartbeat that asks the agent to re-check its current task. Loop prompts can be commands or skills, such as `/skill:ketchup`.
+- `parity/claude-code-parity.json` and `parity/pi-doc-compliance.json`, checked by `npm run parity:verify` against reference quotes, adapter phrases, pinned Pi docs, tagged tests, and repository checks. The script renders `parity/PARITY.md` and `parity/DOC-COMPLIANCE.md`. The package ships `parity/`.
+- End-to-end tests that drive the real Pi CLI in print, JSON, and RPC modes, with real child processes, against a scripted model (`test/fixtures/faux-provider.ts`).
+- The generator copies the pinned Claude Code adapter and generator into `upstream/reference/`. Its `--check` verifies that the Pi tree is byte-identical to the Claude Code tree apart from the adapter line and the links each generator rewrites. CI also regenerates the tree from a fresh clone of the pinned `cursor/plugins` revision.
+- The tarball smoke test installs the package with `pi install` and runs a real read-only delegation from a repository outside the checkout.
+
 ## [1.0.0] - 2026-12-09
 
 BREAKING CHANGES:

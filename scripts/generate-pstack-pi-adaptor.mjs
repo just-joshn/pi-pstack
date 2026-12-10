@@ -17,10 +17,19 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolvePath(dirname(fileURLToPath(import.meta.url)), "..");
 const ADAPTER = "docs/harness/pi.md";
+// The Claude Code adapter is the behavioral spec for this port; a pinned copy lets parity checks cite its lines offline.
+const REFERENCE_ADAPTER = "docs/harness/claude-code.md";
+const REFERENCE_COPY = "upstream/reference/claude-code.md";
+const REFERENCE_GENERATOR = "scripts/generate-pstack-harness-trees.mjs";
+const REFERENCE_GENERATOR_COPY = "upstream/reference/generate-pstack-harness-trees.mjs";
+const CLAUDE_CODE_TREE = "harness/pstack/claude-code";
+const ADAPTER_LINE =
+  /^In (?:Claude Code|Pi), read \[the (?:Claude Code|Pi) adapter\]\([^)]*\) once per session before you follow this skill\. It maps the Cursor names in pstack skills to (?:Claude Code|Pi)\.$/gm;
 const GITHUB = "https://github.com/cursor/plugins";
 const TEAM_KIT_DEPS = ["deslop", "control-cli", "control-ui"];
 const LINK = /\]\(([^)\s]+)\)/g;
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_SKILL_NAME = 64;
 
 const TERMS = [
   { key: "`Task`", re: /`Task`|\bTask (tool|subagent|call)/ },
@@ -123,6 +132,46 @@ function digestFiles(fileMap) {
   return hash.digest("hex");
 }
 
+// Both harness trees reduced to one canonical form: the host's adapter line and links to the Claude Code adapter
+// become placeholders, and links to PSTACK-README.md point back at README.md at the same relative depth. Equal digests mean the Pi tree carries every
+// file of the Claude Code tree with identical bytes and modes apart from those host-specific lines.
+function equivalenceDigest(fileMap) {
+  const canonical = new Map();
+  for (const [rel, entry] of fileMap) {
+    if (!rel.endsWith(".md")) {
+      canonical.set(rel, entry);
+      continue;
+    }
+    const text = entry.bytes
+      .toString("utf8")
+      .replace(ADAPTER_LINE, "<ADAPTER-LINE>")
+      .replace(/\]\((?:\S*\/)?claude-code\.md([#?][^)]*)?\)/g, "](<CLAUDE-CODE-ADAPTER>$1)")
+      .replace(/\]\(((?![a-z][a-z0-9+.-]*:)[^)\s]*?)PSTACK-README\.md/g, "]($1README.md");
+    canonical.set(rel, { bytes: Buffer.from(text), executable: entry.executable });
+  }
+  return digestFiles(canonical);
+}
+
+function claudeCodeShape(treeRoot) {
+  const skip = new Set(["LICENSE", "plugin.json", ".claude-plugin/plugin.json", REFERENCE_ADAPTER]);
+  const map = new Map();
+  for (const full of walk(treeRoot)) {
+    const rel = relative(treeRoot, full);
+    if (!skip.has(rel)) map.set(rel, readEntry(full));
+  }
+  return map;
+}
+
+function piShape(fileMap) {
+  const map = new Map();
+  for (const [rel, entry] of fileMap) {
+    if (rel.startsWith("licenses/")) continue;
+    if (TEAM_KIT_DEPS.some((dep) => rel.startsWith(`skills/${dep}/`))) continue;
+    map.set(rel === "PSTACK-README.md" ? "README.md" : rel, entry);
+  }
+  return map;
+}
+
 function generateFromSource(sourceRoot) {
   const pstackRoot = join(sourceRoot, "pstack");
   const teamKitRoot = join(sourceRoot, "cursor-team-kit");
@@ -166,8 +215,8 @@ function generateFromSource(sourceRoot) {
 
     const skillMd = readFileSync(join(skillDir, "SKILL.md"), "utf8");
     const fmName = parseFrontmatterName(skillMd);
-    if (!SKILL_NAME.test(skillName)) {
-      problems.push(`skills/${skillName}: invalid folder name`);
+    if (!SKILL_NAME.test(skillName) || skillName.length > MAX_SKILL_NAME) {
+      problems.push(`skills/${skillName}: not lowercase words joined by hyphens, at most ${MAX_SKILL_NAME} characters`);
     }
     if (fmName !== skillName) {
       problems.push(`skills/${skillName}/SKILL.md: frontmatter name "${fmName}" !== "${skillName}"`);
@@ -239,7 +288,7 @@ function generateFromSource(sourceRoot) {
         const suffix = href.slice(href.search(/[#?]|$/));
         return `](${posix.relative(posix.dirname(rel), "PSTACK-README.md")}${suffix})`;
       }
-      if (!target || target.split("/")[0] === ".." || hasPath(files, target) || target === ADAPTER) {
+      if (!target || target.split("/")[0] === ".." || hasPath(files, target)) {
         return link;
       }
       const kind = statSync(join(pstackRoot, target)).isDirectory() ? "tree" : "blob";
@@ -253,7 +302,7 @@ function generateFromSource(sourceRoot) {
     if (!rel.endsWith(".md")) continue;
     for (const [, href] of entry.bytes.toString("utf8").matchAll(LINK)) {
       const target = resolveUpstreamLink(pstackRoot, rel, href);
-      if (target && !hasPath(files, target) && target !== ADAPTER) {
+      if (target && !hasPath(files, target)) {
         problems.push(`${rel} links to ${href} (${target}), which is not in the generated tree`);
       }
     }
@@ -277,9 +326,25 @@ function generateFromSource(sourceRoot) {
     revision = "unknown";
   }
 
+  const reference = readFileSync(join(pstackRoot, REFERENCE_ADAPTER));
+  const referenceGenerator = readFileSync(join(sourceRoot, REFERENCE_GENERATOR));
+  const claudeCodeDigest = equivalenceDigest(claudeCodeShape(join(sourceRoot, CLAUDE_CODE_TREE)));
+  const piDigest = equivalenceDigest(piShape(files));
+  if (claudeCodeDigest !== piDigest) {
+    console.error(`FAIL Pi tree differs from ${CLAUDE_CODE_TREE} beyond the adapter line and rewritten links`);
+    process.exit(1);
+  }
   const manifest = {
     repository: GITHUB,
     revision,
+    referenceAdapter: {
+      source: `pstack/${REFERENCE_ADAPTER}`,
+      copy: REFERENCE_COPY,
+      sha256: createHash("sha256").update(reference).digest("hex"),
+      generatorCopy: REFERENCE_GENERATOR_COPY,
+      generatorSha256: createHash("sha256").update(referenceGenerator).digest("hex"),
+    },
+    claudeCodeEquivalenceDigest: claudeCodeDigest,
     pstack: {
       version: pstackPlugin.version,
       skillCount: pstackSkills.length,
@@ -299,7 +364,7 @@ function generateFromSource(sourceRoot) {
     treeDigestSha256: digestFiles(files),
   };
 
-  return { files, manifest };
+  return { files, manifest, reference, referenceGenerator };
 }
 
 function collectOnDiskTree() {
@@ -335,6 +400,24 @@ function checkCommittedTree() {
   if (actualDigest !== manifest.treeDigestSha256) {
     problems.push(`Generated tree digest mismatch: expected ${manifest.treeDigestSha256}, got ${actualDigest}`);
   }
+  const referencePath = join(ROOT, REFERENCE_COPY);
+  const referenceSha = existsSync(referencePath)
+    ? createHash("sha256").update(readFileSync(referencePath)).digest("hex")
+    : "missing";
+  if (referenceSha !== manifest.referenceAdapter?.sha256) {
+    problems.push(`${REFERENCE_COPY} does not match the pinned Claude Code adapter (got ${referenceSha})`);
+  }
+  const generatorPath = join(ROOT, REFERENCE_GENERATOR_COPY);
+  const generatorSha = existsSync(generatorPath)
+    ? createHash("sha256").update(readFileSync(generatorPath)).digest("hex")
+    : "missing";
+  if (generatorSha !== manifest.referenceAdapter?.generatorSha256) {
+    problems.push(`${REFERENCE_GENERATOR_COPY} does not match the pinned upstream generator (got ${generatorSha})`);
+  }
+  const equivalence = equivalenceDigest(piShape(onDisk));
+  if (equivalence !== manifest.claudeCodeEquivalenceDigest) {
+    problems.push(`Pi tree is not equivalent to the pinned Claude Code tree (got ${equivalence})`);
+  }
   problems.push(...checkAdapterCoverage(adapterText, manifest.cursorTermsMapped));
 
   for (const skill of [...manifest.pstack.skills, ...manifest.teamKit.skills]) {
@@ -367,7 +450,7 @@ function checkCommittedTree() {
     process.exit(1);
   }
   console.log(
-    `OK pstack-pi-adaptor tree verified (${manifest.pstack.skillCount} pstack + ${manifest.teamKit.skillCount} team-kit skills, ${manifest.wrappedSkillCount} wrapped, digest ${actualDigest.slice(0, 12)})`,
+    `OK pstack-pi-adaptor tree verified (${manifest.pstack.skillCount} pstack + ${manifest.teamKit.skillCount} team-kit skills, ${manifest.wrappedSkillCount} wrapped, digest ${actualDigest.slice(0, 12)}, equivalent to the Claude Code tree)`,
   );
 }
 
@@ -383,7 +466,7 @@ if (!source) {
   process.exit(1);
 }
 
-const { files, manifest } = generateFromSource(source);
+const { files, manifest, reference, referenceGenerator } = generateFromSource(source);
 
 if (check) {
   const onDisk = collectOnDiskTree();
@@ -392,6 +475,16 @@ if (check) {
     const have = onDisk.get(key);
     return !want || !have || !want.bytes.equals(have.bytes) || want.executable !== have.executable;
   });
+  const referencePath = join(ROOT, REFERENCE_COPY);
+  if (!existsSync(referencePath) || !readFileSync(referencePath).equals(reference)) drifted.push(REFERENCE_COPY);
+  const generatorPath = join(ROOT, REFERENCE_GENERATOR_COPY);
+  if (!existsSync(generatorPath) || !readFileSync(generatorPath).equals(referenceGenerator)) {
+    drifted.push(REFERENCE_GENERATOR_COPY);
+  }
+  const committed = existsSync(join(ROOT, "upstream", "manifest.json"))
+    ? readFileSync(join(ROOT, "upstream", "manifest.json"), "utf8")
+    : "";
+  if (committed !== `${JSON.stringify(manifest, null, 2)}\n`) drifted.push("upstream/manifest.json");
   if (drifted.length > 0) {
     for (const p of drifted.slice(0, 20)) console.error(`DRIFT ${p}`);
     process.exit(1);
@@ -409,7 +502,9 @@ for (const [rel, { bytes, executable }] of files) {
   writeFileSync(full, bytes);
   chmodSync(full, executable ? 0o755 : 0o644);
 }
-mkdirSync(join(ROOT, "upstream"), { recursive: true });
+mkdirSync(join(ROOT, "upstream", "reference"), { recursive: true });
+writeFileSync(join(ROOT, REFERENCE_COPY), reference);
+writeFileSync(join(ROOT, REFERENCE_GENERATOR_COPY), referenceGenerator);
 writeFileSync(join(ROOT, "upstream", "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
 console.log(

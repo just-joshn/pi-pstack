@@ -21,6 +21,8 @@
       "!!**/.git",
       "!!**/skills",
       "!!**/scripts",
+      "!!upstream",
+      "!!parity/*.json",
       "!**/package-lock.json"
     ]
   },

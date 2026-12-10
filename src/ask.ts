@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
+import { boundedText, OUTPUT_LIMIT_NOTE } from './output.ts'
 
 interface AskOption {
   readonly id: string
@@ -80,7 +81,7 @@ export function registerAskTool(pi: ExtensionAPI): void {
   pi.registerTool({
     name: 'pstack_ask',
     label: 'pstack Ask',
-    description: 'Ask the user structured single-select or multi-select questions (Cursor AskQuestion equivalent).',
+    description: `Ask the user structured single-select or multi-select questions (Cursor AskQuestion equivalent). ${OUTPUT_LIMIT_NOTE}`,
     parameters: AskParams,
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       if (params.questions.length === 0 || params.questions.length > MAX_QUESTIONS) {
@@ -101,7 +102,7 @@ export function registerAskTool(pi: ExtensionAPI): void {
         ([id, vals]) => `${id}: ${vals.length > 0 ? vals.join(', ') : '(none)'}`
       )
       return {
-        content: [{ type: 'text', text: lines.join('\n') }],
+        content: [{ type: 'text', text: boundedText(lines.join('\n')) }],
         details: { nonInteractive: false, answers }
       }
     }
