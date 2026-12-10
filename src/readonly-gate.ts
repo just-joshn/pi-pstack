@@ -49,17 +49,37 @@ const GIT_READ: ReadonlySet<string> = new Set([
   'show',
   'status'
 ])
-/** Flags that write files or run programs, per command. */
-const BANNED_ARGS: Readonly<Record<string, RegExp>> = {
-  find: /^-(?:exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/,
-  git: /^(?:--output|--ext-diff|--open-files-in-pager|-O|--exec-path|--upload-pack)/,
-  rg: /^--(?:pre(?:=|$|-glob)|hostname-bin)/,
-  sort: /^(?:--output|--compress-program|-[^-]*o)/,
-  tree: /^-[^-]*o/
+interface BannedFlags {
+  /** Long options that write files or run programs. Any abbreviation of one is banned too: git and GNU tools
+   * accept unambiguous prefixes, so `--op` means `--open-files-in-pager`. */
+  readonly long?: readonly string[]
+  /** A short-option word, including a bundle such as `-lOrm`, that contains a dangerous letter. */
+  readonly short?: RegExp
+  /** Single-dash words matched whole (find's primaries take no abbreviation). */
+  readonly exact?: RegExp
+}
+const BANNED: Readonly<Record<string, BannedFlags>> = {
+  find: { exact: /^-(?:exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$/ },
+  git: {
+    long: ['output', 'open-files-in-pager', 'ext-diff', 'textconv', 'exec-path', 'upload-pack'],
+    short: /^-[^-]*O/
+  },
+  rg: { long: ['pre', 'pre-glob', 'hostname-bin'] },
+  sort: { long: ['output', 'compress-program'], short: /^-[^-]*o/ },
+  tree: { short: /^-[^-]*[oR]/ }
+}
+
+function isBanned(flags: BannedFlags, word: string): boolean {
+  if (word.startsWith('--')) {
+    const name = word.slice(2).split('=')[0] ?? ''
+    return name.length > 0 && (flags.long ?? []).some((option) => option.startsWith(name))
+  }
+  return Boolean(flags.short?.test(word) || flags.exact?.test(word))
 }
 /** Commands whose flags can write, so an unquoted glob that expands to a file named like a flag is refused. */
 const GLOB_SENSITIVE: ReadonlySet<string> = new Set(['find', 'git', 'rg', 'sort', 'tree'])
-const FORBIDDEN = new Set([';', '&', '<', '>', '`', '\n', '\r', '$', '(', ')'])
+// `{` and `}` because brace expansion would assemble a banned flag after the check, as in `sort {--output=x,f}`.
+const FORBIDDEN = new Set([';', '&', '<', '>', '`', '\n', '\r', '$', '(', ')', '{', '}'])
 const GLOB = new Set(['*', '?', '['])
 const CHAR_NAMES: Readonly<Record<string, string>> = { '`': 'a backtick', '\n': 'a newline', '\r': 'a carriage return' }
 
@@ -157,8 +177,8 @@ function segmentProblem(words: readonly Word[]): string | undefined {
   if (head === undefined) return 'an empty pipeline segment'
   const command = head.text
   if (!SAFE_COMMANDS.has(command)) return `\`${command}\` is not on the read-only command list`
-  const banned = BANNED_ARGS[command]
-  const bad = banned ? args.find((a) => banned.test(a.text)) : undefined
+  const banned = BANNED[command]
+  const bad = banned ? args.find((a) => isBanned(banned, a.text)) : undefined
   if (bad) return `\`${command} ${bad.text}\` can write files or run programs`
   if (GLOB_SENSITIVE.has(command) && args.some((a) => a.globbed)) return `quote glob patterns passed to ${command}`
   return command === 'git' ? gitProblem(args) : undefined
@@ -166,6 +186,9 @@ function segmentProblem(words: readonly Word[]): string | undefined {
 
 /** Returns why a bash command is refused, or undefined when it is read-only. */
 export function readonlyCommandProblem(command: string): string | undefined {
+  // A backslash-newline joins lines in bash even inside double quotes, so any line break is refused outright.
+  const lineBreak = command.match(/[\r\n]/)?.[0]
+  if (lineBreak) return `the command uses ${describeChar(lineBreak)}`
   const { segments, problem } = tokenize(command)
   if (problem) return `the command uses ${problem}`
   for (const words of segments) {

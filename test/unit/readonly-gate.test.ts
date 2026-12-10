@@ -13,6 +13,8 @@ const ALLOWED = [
   "find . -name '*.ts' -type f",
   'ls src/*.ts',
   'sort -u names.txt',
+  'git log --oneline --stat',
+  'git diff --name-only HEAD~1',
   'echo hi'
 ]
 
@@ -37,12 +39,25 @@ const REFUSED: readonly (readonly [string, string])[] = [
   ['git diff --output=x', '`git --output=x` can write files or run programs'],
   ['git grep -O foo', '`git -O` can write files or run programs'],
   ['find . -delete', '`find -delete` can write files or run programs'],
-  ['find . -exec rm {} ;', 'the command uses `;`'],
+  ['find . -exec rm {} ;', 'the command uses `{`'],
+  ['find . -exec rm x ;', 'the command uses `;`'],
   ['find . -name *.ts', 'quote glob patterns passed to find'],
   ['rg --pre cat x', '`rg --pre` can write files or run programs'],
   ['sort -uo out f', '`sort -uo` can write files or run programs'],
   ['tree -o f', '`tree -o` can write files or run programs'],
-  ['git log | ', 'an empty pipeline segment']
+  ['git log | ', 'an empty pipeline segment'],
+  ['git grep -lOrm needle', '`git -lOrm` can write files or run programs'],
+  ['git grep -l --op=rm needle', '`git --op=rm` can write files or run programs'],
+  ['git grep --open-files-in-pag=rm x', '`git --open-files-in-pag=rm` can write files or run programs'],
+  ['sort {--output=out,in.txt}', 'the command uses `{`'],
+  ['find v {-delete,-print}', 'the command uses `{`'],
+  ['git log -1 {--output=out,-p}', 'the command uses `{`'],
+  ['sort --out\\\nput=out in', 'the command uses a newline'],
+  ['sort "--out\\\nput=out" in', 'the command uses a newline'],
+  ['sort --outp=out in', '`sort --outp=out` can write files or run programs'],
+  ['sort --co=sh f', '`sort --co=sh` can write files or run programs'],
+  ['tree -R -L 1 -H . sub', '`tree -R` can write files or run programs'],
+  ['git log --textconv -p', '`git --textconv` can write files or run programs']
 ]
 
 describe('read-only bash gate', () => {
