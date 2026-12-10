@@ -161,10 +161,11 @@ function signalTree(child: ChildProcess, signal: NodeJS.Signals): void {
   child.kill(signal)
 }
 
-function terminate(child: ChildProcess): void {
-  if (child.exitCode !== null || child.signalCode !== null) return
+/** Sends SIGTERM, then SIGKILL after a grace period. The caller clears the returned timer once the run settles. */
+function terminate(child: ChildProcess): ReturnType<typeof setTimeout> | undefined {
+  if (child.exitCode !== null || child.signalCode !== null) return undefined
   signalTree(child, 'SIGTERM')
-  setTimeout(() => signalTree(child, 'SIGKILL'), KILL_GRACE_MS).unref()
+  return setTimeout(() => signalTree(child, 'SIGKILL'), KILL_GRACE_MS)
 }
 
 /**
@@ -285,17 +286,24 @@ export function runPiChild(spec: ChildSpec, options: RunOptions): Promise<ChildR
   child.stdin.end(spec.brief)
   return new Promise<ChildRunResult>((resolve, reject) => {
     let drain: ReturnType<typeof setTimeout> | undefined
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    let exited = false
+    // A stop that lands after the child exited (during the drain) changes nothing, so it must not relabel the run.
     const onAbort = () => {
+      if (exited) return
       state.aborted = true
-      terminate(child)
+      killTimer = terminate(child)
     }
     const timeout = setTimeout(() => {
+      if (exited) return
       state.timedOut = true
-      terminate(child)
+      killTimer = terminate(child)
     }, options.timeoutMs)
+    // Clearing the SIGKILL timer matters: once the group is gone its PID can be reused by an unrelated process.
     const cleanup = () => {
       clearTimeout(timeout)
       clearTimeout(drain)
+      clearTimeout(killTimer)
       options.signal.removeEventListener('abort', onAbort)
     }
     if (options.signal.aborted) onAbort()
@@ -306,6 +314,7 @@ export function runPiChild(spec: ChildSpec, options: RunOptions): Promise<ChildR
     })
     // A descendant can hold stdout open after Pi exits. Wait briefly for the stream, then stop the whole group.
     child.on('exit', (exitCode) => {
+      exited = true
       drain = setTimeout(() => {
         signalTree(child, 'SIGKILL')
         child.stdout.destroy()

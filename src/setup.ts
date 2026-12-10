@@ -64,6 +64,7 @@ function isRole(value: string): value is Role {
 }
 
 function checkValue(value: string, catalog: readonly CatalogModel[]): string | undefined {
+  if (/\p{Cc}/u.test(value)) return `"${JSON.stringify(value).slice(1, -1)}" contains a control character`
   if (ALIASES.has(value)) return undefined
   const { base, effort } = splitEffort(value)
   if (!effort || !/\s/.test(value.trim())) return `"${value}" must be "<provider/id> <effort>", inherit-parent, or auto`

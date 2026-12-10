@@ -191,3 +191,28 @@ describe('pstack_task concurrency and ownership', () => {
     expect(extractFirstText(await status({ action: 'stop', taskId: id }))).toContain('Failed while finishing the task')
   })
 })
+
+describe('pstack_task resume defaults', () => {
+  it('[CC-SUB-RESUME][CC-SUB-READONLY] a resumed task keeps read-only mode and isolation unless overridden', async () => {
+    const readonlyTask = extractTaskId(await run({ prompt: 'ro', readonly: true }))
+    const resumed = extractFirstText(await run({ prompt: 'again', resume: readonlyTask }))
+    expect(resumed).toContain('"--tools","read,grep,find,ls,bash"')
+    const writable = extractFirstText(await run({ prompt: 'again', resume: readonlyTask, readonly: false }))
+    expect(writable).not.toContain('"--tools"')
+    const isolatedTask = extractTaskId(await run({ prompt: 'iso', isolation: 'worktree' }))
+    const again = extractFirstText(await run({ prompt: 'again', resume: isolatedTask }))
+    expect(again).toContain('worktree: removed (no changes)')
+  })
+
+  it('[CC-SUB-RESUME] lets only one of two simultaneous resumes into a kept worktree', async () => {
+    const first = extractFirstText(await run({ prompt: 'TOUCH', isolation: 'worktree' }))
+    const id = first.match(/taskId: (\w+)/)?.[1] ?? ''
+    const outcomes = await Promise.allSettled([
+      run({ prompt: 'SLEEP_ME', resume: id, background: true }),
+      run({ prompt: 'SLEEP_ME', resume: id, background: true })
+    ])
+    expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1)
+    const rejected = outcomes.find((o) => o.status === 'rejected')
+    expect(rejected?.status === 'rejected' ? String(rejected.reason) : '').toMatch(/already working in/)
+  })
+})

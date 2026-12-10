@@ -29,7 +29,19 @@ export interface TaskRecord {
   readonly sessionDir: string
   readonly sessionFile?: string
   readonly cwd: string
+  /** Kept so that `resume` runs with the same isolation and read-only mode by default. */
+  readonly isolated: boolean
+  readonly readOnly: boolean
   readonly worktree?: WorktreeHandle
+}
+
+/** The parts of the caller's context a task needs, read before the first await so a replaced session is never touched. */
+interface CallerSnapshot {
+  readonly cwd: string
+  readonly sessionFile: string | undefined
+  readonly trusted: boolean
+  readonly mode: ExtensionContext['mode']
+  readonly selection: ModelSelection
 }
 
 /** Runtime-only handle. `record` and `message` are replaced once, when the child settles. */
@@ -89,29 +101,54 @@ interface StatusDetails {
   readonly status?: TaskStatus
 }
 
-function isTaskRecord(value: unknown): value is TaskRecord {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'id' in value &&
-    typeof value.id === 'string' &&
-    'agent' in value &&
-    'status' in value &&
-    'sessionDir' in value &&
-    typeof value.sessionDir === 'string' &&
-    'cwd' in value
-  )
+const TASK_STATUSES: ReadonlySet<unknown> = new Set(['running', 'completed', 'failed', 'aborted'])
+const TASK_ID = /^[0-9a-f]{12}$/
+
+function field(value: object, key: string): unknown {
+  return key in value ? Reflect.get(value, key) : undefined
+}
+
+function isTaskStatus(value: unknown): value is TaskStatus {
+  return TASK_STATUSES.has(value)
+}
+
+/**
+ * Session entries are data, so a restored record is rebuilt field by field. A record left `running` belongs to a
+ * runtime that has ended, which aborted its child.
+ */
+export function parseTaskRecord(value: unknown): TaskRecord | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const [id, agent, status, sessionDir, cwd, sessionFile] = [
+    'id',
+    'agent',
+    'status',
+    'sessionDir',
+    'cwd',
+    'sessionFile'
+  ].map((key) => field(value, key))
+  if (typeof id !== 'string' || !TASK_ID.test(id) || !isAgentKind(agent) || !isTaskStatus(status)) return undefined
+  if (typeof sessionDir !== 'string' || typeof cwd !== 'string') return undefined
+  if (sessionFile !== undefined && typeof sessionFile !== 'string') return undefined
+  const handle = parseWorktreeHandle(field(value, 'worktree'))
+  return {
+    id,
+    agent,
+    status: status === 'running' ? 'aborted' : status,
+    sessionDir,
+    cwd,
+    isolated: field(value, 'isolated') === true || handle !== undefined,
+    readOnly: field(value, 'readOnly') === true,
+    ...(sessionFile === undefined ? {} : { sessionFile }),
+    ...(handle ? { worktree: handle } : {})
+  }
 }
 
 export function readBranchTasks(ctx: ExtensionContext): Map<string, TaskRecord> {
   const records = new Map<string, TaskRecord>()
   for (const entry of ctx.sessionManager.getBranch()) {
-    if (entry.type !== 'custom' || entry.customType !== TASK_ENTRY || !isTaskRecord(entry.data)) continue
-    // A record left `running` belongs to a runtime that has ended, which aborted its child.
-    const { worktree, ...rest } = entry.data
-    const handle = parseWorktreeHandle(worktree)
-    const status = rest.status === 'running' ? 'aborted' : rest.status
-    records.set(rest.id, { ...rest, status, ...(handle ? { worktree: handle } : {}) })
+    if (entry.type !== 'custom' || entry.customType !== TASK_ENTRY) continue
+    const record = parseTaskRecord(entry.data)
+    if (record) records.set(record.id, record)
   }
   return records
 }
@@ -188,6 +225,8 @@ export class TaskManager {
   private ephemeralDir: Promise<string> | undefined
   /** Starts past admission but not yet tracked; counted against MAX_RUNNING so parallel calls cannot overshoot. */
   private starting = 0
+  /** Kept worktrees claimed by a resume that is still starting, so two resumes cannot share one checkout. */
+  private readonly claimed = new Set<string>()
   private disposed: boolean = false
 
   constructor(pi: ExtensionAPI) {
@@ -203,8 +242,7 @@ export class TaskManager {
     this.known = readBranchTasks(ctx)
   }
 
-  private sessionDirFor(ctx: ExtensionContext): Promise<string> {
-    const parent = ctx.sessionManager.getSessionFile()
+  private sessionDirFor(parent: string | undefined): Promise<string> {
     if (parent) return Promise.resolve(join(dirname(parent), basename(parent, '.jsonl'), 'subagents'))
     this.ephemeralDir ??= mkdtemp(join(tmpdir(), 'pstack-subagents-'))
     return this.ephemeralDir
@@ -224,26 +262,27 @@ export class TaskManager {
     return [...this.live.values()].filter((t) => t.record.status === 'running').length + this.starting
   }
 
+  private inUse(path: string): boolean {
+    return this.claimed.has(path) || this.ownerOf(path) !== undefined
+  }
+
   private ownerOf(path: string): LiveTask | undefined {
     return [...this.live.values()].find((t) => t.record.status === 'running' && t.record.worktree?.path === path)
   }
 
   private async prepareCwd(
+    isolate: boolean,
     params: TaskInput,
     prior: TaskRecord | undefined,
     id: string,
-    ctx: ExtensionContext,
+    caller: CallerSnapshot,
     signal: AbortSignal | undefined
   ) {
-    if (prior?.worktree && existsSync(prior.worktree.path)) {
-      const owner = this.ownerOf(prior.worktree.path)
-      if (owner) throw new Error(`Task ${owner.record.id} is already working in ${prior.worktree.path}.`)
+    if (!isolate) return { cwd: prior?.cwd && existsSync(prior.cwd) ? prior.cwd : caller.cwd }
+    if (prior?.worktree && existsSync(prior.worktree.path))
       return { cwd: prior.worktree.path, worktree: prior.worktree }
-    }
-    const isolate = params.isolation === 'worktree' || prior?.worktree !== undefined
-    if (!isolate) return { cwd: prior?.cwd && existsSync(prior.cwd) ? prior.cwd : ctx.cwd }
     const base = params.baseBranch ?? prior?.worktree?.baseRef
-    const worktree = await createTaskWorktree(ctx.cwd, `pstack/${id}`, base, signal)
+    const worktree = await createTaskWorktree(caller.cwd, `pstack/${id}`, base, signal)
     return { cwd: worktree.path, worktree }
   }
 
@@ -255,18 +294,23 @@ export class TaskManager {
     return prior
   }
 
-  private async prepare(params: TaskInput, ctx: ExtensionContext, signal: AbortSignal | undefined) {
-    const prior = this.findPrior(params.resume)
+  private async prepare(
+    params: TaskInput,
+    prior: TaskRecord | undefined,
+    caller: CallerSnapshot,
+    signal: AbortSignal | undefined
+  ) {
     const agent: AgentKind = isAgentKind(params.agent) ? params.agent : (prior?.agent ?? 'general')
-    const attachments = (params.fileAttachments ?? []).map((p) => resolveAttachmentPath(ctx.cwd, p))
+    const attachments = (params.fileAttachments ?? []).map((p) => resolveAttachmentPath(caller.cwd, p))
     const forkFrom = prior ? (prior.sessionFile ?? (await findSessionFile(prior.sessionDir, prior.id))) : undefined
     if (prior && !forkFrom) throw new Error(`Task ${prior.id} left no transcript to resume from.`)
     const definition = await loadBundledAgent(agent)
     const id = newTaskId()
-    const sessionDir = await this.sessionDirFor(ctx)
+    const sessionDir = await this.sessionDirFor(caller.sessionFile)
     await mkdir(sessionDir, { recursive: true })
-    const { cwd, worktree } = await this.prepareCwd(params, prior, id, ctx, signal)
-    const readonly = params.readonly ?? false
+    const isolated = params.isolation === undefined ? (prior?.isolated ?? false) : params.isolation === 'worktree'
+    const { cwd, worktree } = await this.prepareCwd(isolated, params, prior, id, caller, signal)
+    const readonly = params.readonly ?? prior?.readOnly ?? false
     const spec: ChildSpec = {
       brief: buildBrief(params.prompt, agent, readonly, attachments),
       cwd,
@@ -274,10 +318,19 @@ export class TaskManager {
       sessionId: id,
       ...(forkFrom ? { forkFrom } : {}),
       readonly,
-      trusted: ctx.isProjectTrusted(),
+      trusted: caller.trusted,
       systemPrompt: childSystemPrompt(definition?.body)
     }
-    const record: TaskRecord = { id, agent, status: 'running', sessionDir, cwd, ...(worktree ? { worktree } : {}) }
+    const record: TaskRecord = {
+      id,
+      agent,
+      status: 'running',
+      sessionDir,
+      cwd,
+      isolated,
+      readOnly: readonly,
+      ...(worktree ? { worktree } : {})
+    }
     return { record, spec, isBackground: definition?.isBackground ?? false }
   }
 
@@ -286,20 +339,32 @@ export class TaskManager {
     if (this.running() >= MAX_RUNNING) {
       throw new Error(`${MAX_RUNNING} tasks are already running. Wait for one to finish.`)
     }
+    const prior = this.findPrior(params.resume)
+    const keptPath = prior?.worktree?.path
+    if (keptPath && this.inUse(keptPath)) throw new Error(`Another task is already working in ${keptPath}.`)
+    const caller: CallerSnapshot = {
+      cwd: ctx.cwd,
+      sessionFile: ctx.sessionManager.getSessionFile(),
+      trusted: ctx.isProjectTrusted(),
+      mode: ctx.mode,
+      selection: this.resolveSelection(params, ctx)
+    }
     this.starting += 1
+    if (keptPath) this.claimed.add(keptPath)
     let prepared: Awaited<ReturnType<TaskManager['prepare']>>
     try {
-      prepared = await this.prepare(params, ctx, signal)
+      prepared = await this.prepare(params, prior, caller, signal)
     } finally {
       this.starting -= 1
+      if (keptPath) this.claimed.delete(keptPath)
     }
     const { record, spec, isBackground } = prepared
     if (this.shuttingDown()) {
       if (record.worktree) await finishWorktree(record.worktree)
       throw new Error('This session shut down while the task was starting; start it in the new session.')
     }
-    const selection = this.resolveSelection(params, ctx)
-    const background = this.effectiveBackground(params.background ?? isBackground, ctx)
+    const { selection } = caller
+    const background = this.effectiveBackground(params.background ?? isBackground, caller.mode)
     this.save(record)
     const controller = new AbortController()
     const run = runPiChild(
@@ -318,11 +383,11 @@ export class TaskManager {
     return this.track(record, controller, run, spec.sessionDir, notes, background.run, signal)
   }
 
-  private effectiveBackground(requested: boolean, ctx: ExtensionContext): { run: boolean; note?: string } {
+  private effectiveBackground(requested: boolean, mode: ExtensionContext['mode']): { run: boolean; note?: string } {
     if (!requested) return { run: false }
     // Print and JSON runs exit once the prompt settles, so a detached child would be killed unreported.
-    if (ctx.mode === 'print' || ctx.mode === 'json') {
-      return { run: false, note: `Ran in the foreground: ${ctx.mode} mode ends when the prompt does.` }
+    if (mode === 'print' || mode === 'json') {
+      return { run: false, note: `Ran in the foreground: ${mode} mode ends when the prompt does.` }
     }
     return { run: true }
   }
@@ -369,6 +434,8 @@ export class TaskManager {
       status: taskStatusOf(result),
       sessionDir,
       cwd: record.cwd,
+      isolated: record.isolated,
+      readOnly: record.readOnly,
       ...(sessionFile ? { sessionFile } : {}),
       ...(kept ? { worktree: kept } : {})
     }
@@ -396,6 +463,7 @@ export class TaskManager {
   /** Keeps a task's promise total: an error while finishing (git, persistence) still yields a reported failure. */
   private finishFailure(record: TaskRecord, error: unknown): { finished: TaskRecord; message: string } {
     const finished: TaskRecord = { ...record, status: 'failed' }
+    this.known.set(record.id, finished)
     const reason = error instanceof Error ? error.message : String(error)
     const message = `taskId: ${record.id}\nstatus: failed\n\nFailed while finishing the task: ${reason}`
     const live = this.live.get(record.id)

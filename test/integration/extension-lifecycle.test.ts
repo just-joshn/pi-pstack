@@ -6,6 +6,7 @@ import { createExtensionHarness, extractFirstText } from '../helpers/mock-pi.ts'
 
 const OVER_MAX_TODOS = 101
 const FIVE_SECONDS_MS = 5_000
+const PROMPTS_AFTER_THREE_RUNS = 3
 const PAST_MAX_RUNS_TICKS = 3
 
 function promptEvent(): { systemPromptOptions: { sections: Record<string, string> } } {
@@ -183,9 +184,12 @@ describe('/loop', () => {
     reply('still working')
     await h.emit('agent_settled', { aborted: false }, h.makeCtx())
     expect(h.sentMessages).toHaveLength(2)
+    reply('I will end with\nLOOP DONE\nonce the tests pass, but they still fail')
+    await h.emit('agent_settled', { aborted: false }, h.makeCtx())
+    expect(h.sentMessages).toHaveLength(PROMPTS_AFTER_THREE_RUNS)
     reply('all green\nLOOP DONE')
     await h.emit('agent_settled', { aborted: false }, h.makeCtx())
-    expect(h.sentMessages).toHaveLength(2)
+    expect(h.sentMessages).toHaveLength(PROMPTS_AFTER_THREE_RUNS)
     expect(h.notifications.at(-1)).toBe('Loop finished.')
     await loop?.handler('again', h.makeCmdCtx())
     await h.emit('agent_settled', { aborted: true }, h.makeCtx())

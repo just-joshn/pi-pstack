@@ -89,12 +89,18 @@ export async function createTaskWorktree(
   const safeBranch = validateGitRef(branch)
   const baseCommit = await git(repoRoot, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], signal)
   await mkdir(getWorktreesDir(), { recursive: true })
+  if (await gitOrEmpty(repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${safeBranch}`])) {
+    throw new Error(`Branch ${safeBranch} already exists.`)
+  }
   const parentDir = await mkdtemp(join(getWorktreesDir(), PARENT_PREFIX))
   const path = join(parentDir, CHECKOUT)
   try {
     await git(repoRoot, ['worktree', 'add', '-b', safeBranch, path, baseCommit], signal)
   } catch (error) {
+    // An abort or timeout can leave git's worktree entry and the new branch behind; both still point at the base.
     await rm(parentDir, { recursive: true, force: true })
+    await gitOrEmpty(repoRoot, ['worktree', 'prune'])
+    await gitOrEmpty(repoRoot, ['update-ref', '-d', `refs/heads/${safeBranch}`, baseCommit])
     throw error
   }
   return { path, repoRoot, branch: safeBranch, baseRef: ref, baseCommit }
@@ -109,7 +115,8 @@ interface WorktreeState {
 
 async function readState(handle: WorktreeHandle): Promise<WorktreeState> {
   const [status, head, checkedOut, branchTip] = await Promise.all([
-    git(handle.path, ['status', '--porcelain']),
+    // --ignored: removing the worktree would delete ignored files too, such as a build a worker produced.
+    git(handle.path, ['status', '--porcelain', '--ignored']),
     git(handle.path, ['rev-parse', 'HEAD']),
     gitOrEmpty(handle.path, ['symbolic-ref', '-q', 'HEAD']),
     gitOrEmpty(handle.repoRoot, ['rev-parse', '--verify', '-q', `refs/heads/${handle.branch}`])

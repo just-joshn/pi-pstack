@@ -107,9 +107,7 @@ export function registerLoopCommand(pi: ExtensionAPI): void {
   pi.on('session_shutdown', async (_event, ctx) => stop(ctx))
   pi.on('agent_settled', async (event, ctx) => {
     if (active?.command.kind !== 'self-paced') return
-    const finished = lastAssistantText(ctx)
-      .split('\n')
-      .some((line) => line.trim() === LOOP_DONE)
+    const finished = isLoopDone(lastAssistantText(ctx))
     if (event.aborted || finished) {
       if (ctx.hasUI) ctx.ui.notify(event.aborted ? 'Loop stopped: run aborted.' : 'Loop finished.', 'info')
       stop(ctx)

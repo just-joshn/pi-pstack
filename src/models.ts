@@ -79,9 +79,21 @@ function preferParent(candidates: readonly CatalogModel[], parent: ParentModel |
   return candidates.find((m) => m.provider === parent?.provider) ?? candidates[0]
 }
 
-function newestInFamily(family: string, catalog: readonly CatalogModel[]): CatalogModel | undefined {
+/** Orders `claude-opus-5-5`, `claude-opus-5.5`, and dated builds by version alone. */
+function versionKey(id: string): string {
+  return id.replace(/-\d{8}$/, '').replaceAll('.', '-')
+}
+
+/** The newest family member, from the parent's provider when it offers the family at all. */
+function newestInFamily(
+  family: string,
+  catalog: readonly CatalogModel[],
+  parent: ParentModel | undefined
+): CatalogModel | undefined {
   const members = catalog.filter((m) => m.id.startsWith(`claude-${family}-`) || m.id === family)
-  return members.toSorted((a, b) => COMPARE.compare(b.id, a.id))[0]
+  const sameProvider = members.filter((m) => m.provider === parent?.provider)
+  const pool = sameProvider.length > 0 ? sameProvider : members
+  return pool.toSorted((a, b) => COMPARE.compare(versionKey(b.id), versionKey(a.id)))[0]
 }
 
 interface Match {
@@ -113,7 +125,7 @@ export function matchModel(base: string, catalog: readonly CatalogModel[], paren
   )
   if (dated) return { model: dated, substituted: false }
   const family = lower.match(CLAUDE_FAMILY)?.[1]
-  const fallback = family ? newestInFamily(family, catalog) : undefined
+  const fallback = family ? newestInFamily(family, catalog, parent) : undefined
   return fallback ? { model: fallback, substituted: true } : undefined
 }
 
@@ -144,8 +156,8 @@ export function resolveModel(
     return inheritParent(parent.model, requestedThinking ?? parent.thinking)
   }
   // An exact catalog id wins before any slug parsing, so `gpt-5.1-codex-max` or `grok-4-fast` stay themselves.
-  const verbatim = catalog.find((m) => modelKey(m) === raw || m.id === raw)
-  const { base, effort } = verbatim ? { base: modelKey(verbatim), effort: undefined } : splitEffort(raw)
+  const verbatim = catalog.some((m) => modelKey(m) === raw || m.id === raw)
+  const { base, effort } = verbatim ? { base: raw, effort: undefined } : splitEffort(raw)
   const match = matchModel(base, catalog, parent.model)
   if (!match) {
     const note = `Model "${raw}" is not available in Pi, so the subagent runs on the parent model.`

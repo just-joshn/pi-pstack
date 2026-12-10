@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,7 @@ import { loadBundledAgent, parseAgentMarkdown } from '../../src/agents.ts'
 import { HEARTBEAT_PROMPT, isLoopDone, LOOP_DONE, parseLoopArgs, selfPacedPrompt } from '../../src/loop.ts'
 import { type CatalogModel, fitThinking, matchModel, resolveModel, splitEffort } from '../../src/models.ts'
 import {
-  getAdapterDocPath,
+  getPackageRoot,
   getModelsRulePath,
   getReadonlyGatePath,
   getWorkerPath,
@@ -16,7 +16,7 @@ import {
 } from '../../src/paths.ts'
 import { buildSystemPromptAppendix, readModelsRuleFile } from '../../src/rules.ts'
 import { renderRule, validateRoleLines, writeRuleAtomically } from '../../src/setup.ts'
-import { buildBrief, formatResult, type TaskRecord, taskStatusOf } from '../../src/task.ts'
+import { buildBrief, formatResult, parseTaskRecord, type TaskRecord, taskStatusOf } from '../../src/task.ts'
 import {
   buildChildArgs,
   type ChildRunResult,
@@ -39,6 +39,7 @@ const CATALOG: readonly CatalogModel[] = [
 const PARENT = { model: { provider: 'bedrock', id: 'claude-opus-5-5' }, thinking: 'medium' as const }
 
 const UNICODE_LINE_SEPARATOR = 0x2028
+const TASK_ID_LENGTH = 12
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -61,7 +62,7 @@ describe('model resolution', () => {
     expect(fable.model).toBe('bedrock/claude-opus-5-5')
     expect(fable.note).toMatch(/not available in Pi/)
     const opus = resolveModel('claude-opus-6-0-high-fast', undefined, CATALOG, PARENT)
-    expect(opus).toMatchObject({ model: 'anthropic/claude-opus-5-5', thinking: 'high' })
+    expect(opus).toMatchObject({ model: 'bedrock/claude-opus-5-5', thinking: 'high' })
     expect(opus.note).toMatch(/newest model in its family/)
     expect(resolveModel('opus high', undefined, CATALOG, {}).model).toBe('anthropic/claude-opus-5-5')
   })
@@ -84,6 +85,25 @@ describe('model resolution', () => {
     expect(resolveModel('openai/gpt-5.1-codex-max', undefined, odd, {}).model).toBe('openai/gpt-5.1-codex-max')
     expect(resolveModel('grok-4-fast', undefined, odd, {}).model).toBe('xai/grok-4-fast')
     expect(resolveModel('gpt-5', undefined, odd, {}).note).toMatch(/not available in Pi/)
+  })
+})
+
+describe('model provider and version choice', () => {
+  it('[CC-MOD-CLAUDE] prefers the parent provider and compares versions, not dates', () => {
+    const levels = ['off', 'high'] as const
+    const catalog: readonly CatalogModel[] = [
+      { provider: 'anthropic', id: 'claude-opus-5-5', reasoning: true, thinkingLevels: levels },
+      { provider: 'github-copilot', id: 'claude-opus-5.5', reasoning: true, thinkingLevels: levels },
+      { provider: 'anthropic', id: 'claude-opus-4-20250514', reasoning: true, thinkingLevels: levels },
+      { provider: 'amazon-bedrock', id: 'claude-opus-5-5', reasoning: true, thinkingLevels: levels }
+    ]
+    const anthropic = { model: { provider: 'anthropic', id: 'claude-opus-5-5' } }
+    expect(resolveModel('claude-opus-9-9-high', undefined, catalog, anthropic).model).toBe('anthropic/claude-opus-5-5')
+    const bedrock = { model: { provider: 'amazon-bedrock', id: 'claude-opus-5-5' } }
+    expect(resolveModel('claude-opus-5-5', undefined, catalog, bedrock).model).toBe('amazon-bedrock/claude-opus-5-5')
+    expect(resolveModel('claude-opus-6-0-high', undefined, catalog, {}).model).not.toBe(
+      'anthropic/claude-opus-4-20250514'
+    )
   })
 })
 
@@ -172,7 +192,7 @@ describe('setup-pstack rule', () => {
       await writeRuleAtomically(path, content)
       await writeRuleAtomically(path, content)
       expect(await readFile(path, 'utf8')).toBe(content)
-      expect(execFileSync('ls', [join(dir, 'rules')], { encoding: 'utf8' }).trim()).toBe('pstack-models.md')
+      expect(await readdir(join(dir, 'rules'))).toEqual(['pstack-models.md'])
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -321,6 +341,8 @@ describe('task briefs and results', () => {
       status: 'completed',
       sessionDir: '/s',
       cwd: '/w',
+      isolated: false,
+      readOnly: false,
       sessionFile: '/s/t1.jsonl'
     }
     const long = formatResult(record, { ...result, finalText: 'line\n'.repeat(LONG_OUTPUT_LINES) }, [])
@@ -409,9 +431,7 @@ describe('agents, paths, rules, todos', () => {
   })
 
   it('[CC-SUB-ATTACH] resolves attachments to absolute paths and rejects missing or malformed ones', () => {
-    expect(resolveAttachmentPath(getAdapterDocPath().replace('/docs/harness/pi.md', ''), 'README.md')).toMatch(
-      /README\.md$/
-    )
+    expect(resolveAttachmentPath(getPackageRoot(), 'README.md')).toBe(join(getPackageRoot(), 'README.md'))
     expect(() => resolveAttachmentPath('/tmp', 'nope-404.md')).toThrow(/Attachment not found/)
     expect(() => resolveAttachmentPath('/tmp', 'a\nb')).toThrow(/Invalid attachment path/)
   })
@@ -441,5 +461,51 @@ describe('agents, paths, rules, todos', () => {
         { id: '4', content: 'D', status: 'cancelled' }
       ])
     ).toBe('[ ] 1: A\n[~] 2: B\n[x] 3: C\n[-] 4: D')
+  })
+})
+
+describe('restored task records and rule values', () => {
+  const valid = { id: '0'.repeat(TASK_ID_LENGTH), agent: 'general', status: 'running', sessionDir: '/s', cwd: '/w' }
+
+  it('[CC-SUB-RESUME] rebuilds restored records field by field and rejects malformed ones', () => {
+    expect(parseTaskRecord(valid)).toEqual({ ...valid, status: 'aborted', isolated: false, readOnly: false })
+    expect(parseTaskRecord({ ...valid, readOnly: true, isolated: true })).toMatchObject({
+      readOnly: true,
+      isolated: true
+    })
+    expect(parseTaskRecord({ ...valid, agent: '../../x' })).toBeUndefined()
+    expect(parseTaskRecord({ ...valid, status: 'weird' })).toBeUndefined()
+    expect(parseTaskRecord({ ...valid, sessionFile: 7 })).toBeUndefined()
+    expect(parseTaskRecord({ ...valid, id: 'x' })).toBeUndefined()
+    expect(parseTaskRecord(null)).toBeUndefined()
+  })
+
+  it('[CC-SETUP-WRITE] refuses a role value with a control character, so a rule line cannot break', () => {
+    const lines = [{ role: 'bug-fix', values: ['anthropic/claude-opus-5-5\nhigh'] }]
+    expect(validateRoleLines(lines, CATALOG)).toEqual([
+      'bug-fix: "anthropic/claude-opus-5-5\\nhigh" contains a control character'
+    ])
+  })
+})
+
+describe('worktree safety edges', () => {
+  it('[CC-SUB-CLOUD] keeps a worktree that holds ignored files and refuses an existing task branch', async () => {
+    const repo = await mkdtemp(join(tmpdir(), 'pstack-wt-ignored-'))
+    vi.stubEnv('PI_CODING_AGENT_DIR', join(repo, '.agent'))
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+    try {
+      git('init', '-b', 'main')
+      await writeFile(join(repo, '.gitignore'), 'build/\n.agent/\n')
+      git('add', '.gitignore')
+      git('-c', 'user.email=t@e', '-c', 'user.name=T', 'commit', '-m', 'init')
+      const handle = await createTaskWorktree(repo, 'pstack/bbbbbbbbbbbb')
+      await mkdir(join(handle.path, 'build'))
+      await writeFile(join(handle.path, 'build', 'out.js'), 'x')
+      expect(await finalizeWorktree(handle)).toMatchObject({ kind: 'kept' })
+      await expect(createTaskWorktree(repo, 'pstack/bbbbbbbbbbbb')).rejects.toThrow(/already exists/)
+      expect(git('branch', '--list', 'pstack/bbbbbbbbbbbb')).toContain('pstack/bbbbbbbbbbbb')
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
   })
 })
