@@ -59,12 +59,9 @@
     "test:package": "node scripts/smoke-package.mjs",
     "verify": "npm run check && npm run generate:check && npm run parity:verify && npm run test:coverage && npm run audit && npm run pack:check && npm run test:package"
   },
-  "dependencies": {
-    "commander": "15.1.0"
-  },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
-    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
     "typebox": "1.4.7",
@@ -72,8 +69,8 @@
     "vitest": "5.1.2"
   },
   "overrides": {
-    "@earendil-works/pi-coding-agent@1.7.0": {
-      "minimatch": "11.0.8"
+    "@earendil-works/pi-coding-agent@1.9.0": {
+      "minimatch": "11.0.12"
     },
     "cross-spawn@>=7.0.0 <7.1.0": "7.1.2"
   },
