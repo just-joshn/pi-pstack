@@ -481,6 +481,10 @@ if (check) {
   if (!existsSync(generatorPath) || !readFileSync(generatorPath).equals(referenceGenerator)) {
     drifted.push(REFERENCE_GENERATOR_COPY);
   }
+  const committed = existsSync(join(ROOT, "upstream", "manifest.json"))
+    ? readFileSync(join(ROOT, "upstream", "manifest.json"), "utf8")
+    : "";
+  if (committed !== `${JSON.stringify(manifest, null, 2)}\n`) drifted.push("upstream/manifest.json");
   if (drifted.length > 0) {
     for (const p of drifted.slice(0, 20)) console.error(`DRIFT ${p}`);
     process.exit(1);

@@ -81,10 +81,12 @@
       "claudeCode": "Grep/Glob fall back to Bash with rg.",
       "pi": "Use grep/find when active; Pi's default tools are read, bash, edit, write, so fall back to bash with rg.",
       "piDocs": ["docs/cli.md#tools"],
-      "mechanism": "Instruction; the default tool set is observed in the runtime probe.",
+      "piDocQuotes": [{ "file": "docs/cli.md", "quote": "Default enabled tools are `read`, `bash`, `edit`, and `write`" }],
+      "mechanism": "Contract.",
       "implementation": ["docs/harness/pi.md"],
       "adapterPhrases": ["Pi's defaults are `read`, `bash`, `edit`, `write`", "`bash` with `rg`"],
-      "tests": ["CC-TOOL-SEARCH"]
+      "tests": [],
+      "kind": "contract"
     },
     {
       "id": "CC-SUB-GENERAL",
@@ -131,7 +133,7 @@
       "piDocs": ["docs/cli.md#tools", "docs/cli.md#mcp-tools", "docs/cli.md#resource-options", "docs/extensions.md#tool_call"],
       "mechanism": "--tools read,grep,find,ls,bash --no-mcp --exclude-tools mcp__* -e extensions/pstack-readonly-gate.ts (tool_call gate) plus a brief constraint.",
       "implementation": ["src/task-runner.ts", "src/task.ts", "src/readonly-gate.ts", "extensions/pstack-readonly-gate.ts"],
-      "adapterPhrases": ["`read`, `grep`, `find`, `ls`, and `bash`, with MCP off", "any bash command it cannot prove read-only", "so still check `git status` afterward"],
+      "adapterPhrases": ["`read`, `grep`, `find`, `ls`, and `bash`, with MCP off", "any bash command it cannot prove read-only", "Still check `git status` afterward."],
       "tests": ["CC-SUB-READONLY"]
     },
     {
@@ -310,10 +312,11 @@
       "claudeCode": "Default slugs map to opus/fable at their effort; Gemini becomes inherit-parent.",
       "pi": "Default slugs map to the listed catalog model at their effort; a default whose model is not listed becomes inherit-parent.",
       "piDocs": [],
-      "mechanism": "Instruction plus resolveModel's exact matching.",
+      "mechanism": "Contract.",
       "implementation": ["docs/harness/pi.md", "src/models.ts"],
       "adapterPhrases": ["recommend `inherit-parent` for that role or seat"],
-      "tests": ["CC-MOD-CLAUDE", "CC-MOD-OTHER"]
+      "tests": [],
+      "kind": "contract"
     },
     {
       "id": "CC-SETUP-WRITE",

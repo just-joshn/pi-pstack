@@ -19,6 +19,19 @@ const LONG = 2_000
 const QUESTIONS = 10
 const TODOS = 100
 
+const queued = vi.hoisted((): string[] => [])
+
+vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@earendil-works/pi-coding-agent')>()
+  return {
+    ...actual,
+    withFileMutationQueue: <T>(path: string, fn: () => Promise<T>) => {
+      queued.push(path)
+      return actual.withFileMutationQueue(path, fn)
+    }
+  }
+})
+
 afterEach(() => {
   vi.unstubAllEnvs()
 })
@@ -62,7 +75,10 @@ describe('output truncation', () => {
 
   it('[DOC-TOOL-9B] states the truncation limits in every tool description', () => {
     const h = createExtensionHarness(ROOT)
-    for (const tool of h.tools.values()) expect(tool.description, tool.name).toContain(OUTPUT_LIMIT_NOTE)
+    for (const tool of h.tools.values()) {
+      expect(tool.description, tool.name).toContain('Output is truncated to 50KB or 2000 lines.')
+    }
+    expect(OUTPUT_LIMIT_NOTE).toBe('Output is truncated to 50KB or 2000 lines.')
   })
 })
 
@@ -117,12 +133,24 @@ describe('file mutation and cancellation', () => {
       const path = join(dir, 'rules', 'pstack-models.md')
       const h = createExtensionHarness(ROOT)
       let release: () => void = () => undefined
-      const held = withFileMutationQueue(path, () => new Promise<void>((r) => (release = r)))
+      let held: Promise<void> = Promise.resolve()
+      // Wait until the holder runs inside the queue, so release() below reaches it.
+      await new Promise<void>((entered) => {
+        held = withFileMutationQueue(
+          path,
+          () =>
+            new Promise<void>((done) => {
+              release = done
+              entered()
+            })
+        )
+      })
       const roles = [{ role: 'bug-fix', values: ['auto'] }]
       const write = h.tools
         .get('pstack_models')
         ?.execute('w', { action: 'write', budget: 'small', roles }, undefined, undefined, h.makeCtx())
-      await new Promise((r) => setImmediate(r))
+      // The holder and the tool's write both entered the queue for this path; the write waits behind the holder.
+      await vi.waitFor(() => expect(queued.filter((p) => p === path)).toHaveLength(2))
       await expect(readFile(path, 'utf8')).rejects.toThrow(/ENOENT/)
       release()
       await held

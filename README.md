@@ -2,7 +2,7 @@
 
 Native [Pi](https://pi.dev/) extension and harness adapter for Cursor's [pstack](https://github.com/cursor/plugins/tree/main/pstack) plugin and its [cursor-team-kit](https://github.com/cursor/plugins/tree/main/cursor-team-kit) dependencies (`deslop`, `control-cli`, `control-ui`).
 
-It is the Pi counterpart of [`cursor/plugins/harness/pstack/claude-code`](https://github.com/cursor/plugins/blob/main/pstack/docs/harness/claude-code.md). The upstream skills, agents, and guide ship unchanged apart from one adapter line in the 23 skills that use Cursor names, which points at [`docs/harness/pi.md`](docs/harness/pi.md). A Pi extension supplies what Claude Code has built in: subagents, questions, a todolist, the per-role model rule, Custom Mode, and `/loop`.
+It is the Pi counterpart of [`cursor/plugins/harness/pstack/claude-code`](https://github.com/cursor/plugins/blob/main/pstack/docs/harness/claude-code.md). The upstream skills, agents, and guide ship unchanged apart from one adapter line in the 23 skills that use Cursor names, which points at [`docs/harness/pi.md`](docs/harness/pi.md), and links to files the package does not ship, which point at GitHub. A Pi extension supplies what Cursor and Claude Code have built in: subagents, questions, a todolist, the per-role model rule, and `/loop`, plus Cursor's Custom Mode.
 
 Parity with the Claude Code adapter is tracked requirement by requirement in [`parity/PARITY.md`](parity/PARITY.md), and compliance with the Pi extension docs in [`parity/DOC-COMPLIANCE.md`](parity/DOC-COMPLIANCE.md). Both are generated from evidence by `npm run parity:verify`.
 
@@ -35,8 +35,8 @@ Then run `/skill:setup-pstack` once to choose a model per pstack role, and start
   - `pstack_models` lists authenticated models with their real thinking levels (`action: "list"`), and validates and writes the per-role model rule (`action: "write"`).
 - **Commands**
   - `/poteto-mode --on | --off | status | <task>` is Pi's Custom Mode equivalent.
-  - `/loop <90s|30m|1h|1d> [maxRuns] <prompt>` sends a heartbeat. `/loop <prompt>` (such as `/loop until done`) re-prompts until a reply ends with `LOOP DONE`. `/loop stop` ends either.
-  - `/pstack-todos` prints the todolist.
+  - `/loop <90s|30m|1h|1d> [maxRuns] [prompt]` sends a heartbeat. `/loop <prompt>` (such as `/loop until done`) re-prompts until a reply's last line reads `LOOP DONE`. `/loop stop` ends either.
+  - `/pstack-todos` shows the todolist.
 - **Every turn**, a `<pstack>` system prompt section carries the package root, the adapter path, `~/.pi/agent/rules/pstack-models.md` when it exists, and poteto-mode when it is on.
 
 ## Configure

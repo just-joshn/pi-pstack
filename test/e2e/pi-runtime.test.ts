@@ -5,7 +5,16 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_RUNS } from '../../src/loop.ts'
-import { assistantTexts, createSandbox, isAlive, ROOT, RpcDriver, runPi, type Sandbox } from '../helpers/pi-runtime.ts'
+import {
+  assistantTexts,
+  createSandbox,
+  isAlive,
+  messageTexts,
+  ROOT,
+  RpcDriver,
+  runPi,
+  type Sandbox
+} from '../helpers/pi-runtime.ts'
 
 // Real Pi 1.9.0 CLI, real child Pi processes, scripted faux model. Test names carry parity requirement IDs.
 
@@ -58,7 +67,7 @@ function sleepingChildPid(pidDir: string): Promise<number> {
 
 describe('print mode delegation', () => {
   it(
-    '[CC-TOOL-TASK][CC-SUB-GENERAL][CC-MOD-INHERIT][CC-SUB-WRITABLE][CC-TOOL-SEARCH][CC-ADAPTER-READ] runs a child on the parent model without delegation tools',
+    '[CC-TOOL-TASK][CC-SUB-GENERAL][CC-MOD-INHERIT][CC-SUB-WRITABLE][CC-ADAPTER-READ] runs a child on the parent model without delegation tools',
     async () => {
       const { stdout, code } = await runPi(
         box,
@@ -73,6 +82,8 @@ describe('print mode delegation', () => {
       expect(stdout).toMatch(/TOOLS=bash,edit,pstack_ask,pstack_models,pstack_todo,read,write/)
       expect(stdout).not.toMatch(/TOOLS=.*pstack_task/)
       expect(stdout).toContain(`ROOT=${ROOT}`)
+      expect(stdout).toContain(`ADAPTER=${join(ROOT, 'docs', 'harness', 'pi.md')}`)
+      expect(stdout).toContain('READ_ADAPTER=true')
       expect(stdout).toContain(`CWD=${box.repo}`)
     },
     TASK_TIMEOUT_MS
@@ -115,7 +126,7 @@ describe('print mode agents and models', () => {
       const { stdout } = await runPi(box, ['-p'], script)
       expect(stdout).toContain('POTETO_AGENT=true')
       expect(stdout).toContain('COMMENT_SICKO=true')
-      expect(stdout).toMatch(/ECHO Read \S+skills\/poteto-mode\/worker\.md before anything else\./)
+      expect(stdout).toContain(`ECHO Read ${join(ROOT, 'skills', 'poteto-mode', 'worker.md')} before anything else.`)
       expect(stdout).not.toContain('claude-opus-5-5-xhigh-fast')
       expect(stdout.match(/MODEL=faux-reasoner/g)?.length).toBe(2)
     },
@@ -228,8 +239,9 @@ describe('resume and transcripts', () => {
     '[DOC-USAGE] records subagent usage in the parent session',
     async () => {
       await runPi(box, ['--session-id', 'usage-a', '-p'], call('pstack_task', { prompt: 'u' }))
-      const sessions = execFileSync('find', [box.agentDir, '-name', '*_usage-a.jsonl'], { encoding: 'utf8' }).trim()
-      const entries = parseJsonl(await readFile(sessions, 'utf8'))
+      const all = await readdir(join(box.agentDir, 'sessions'), { recursive: true, encoding: 'utf8' })
+      const parent = all.find((name) => name.endsWith('_usage-a.jsonl')) ?? ''
+      const entries = parseJsonl(await readFile(join(box.agentDir, 'sessions', parent), 'utf8'))
       expect(entries.some((e) => e.type === 'usage' && e.kind === 'subagent' && e.model === 'faux-reasoner')).toBe(true)
       expect(entries.some((e) => e.type === 'custom' && e.customType === 'pstack:task')).toBe(true)
     },
@@ -521,8 +533,7 @@ describe('loop prompts that are commands', () => {
       try {
         rpc.send({ id: 'l1', type: 'prompt', message: '/loop /skill:why FINISH_NOW' })
         await rpc.waitFor((r) => r.type === 'agent_settled')
-        const user = rpc.records.find((r) => r.type === 'message_end' && JSON.stringify(r).includes('"role":"user"'))
-        expect(JSON.stringify(user)).toContain(join('skills', 'why', 'SKILL.md'))
+        expect(messageTexts(rpc.records, 'user').join('\n')).toContain(join(ROOT, 'skills', 'why', 'SKILL.md'))
         expect(assistantTexts(rpc.records).join('\n')).toContain('LOOP DONE')
       } finally {
         await rpc.stop()

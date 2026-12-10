@@ -138,12 +138,18 @@ export class RpcDriver {
 }
 
 export function assistantTexts(records: readonly RpcRecord[]): string[] {
+  return messageTexts(records, 'assistant')
+}
+
+/** Decoded text of every completed message with the given role. */
+export function messageTexts(records: readonly RpcRecord[], role: 'user' | 'assistant'): string[] {
   return records.flatMap((r) => {
     if (r.type !== 'message_end') return []
     const message = r.message
-    if (typeof message !== 'object' || message === null || !('role' in message) || message.role !== 'assistant')
-      return []
-    const content = 'content' in message && Array.isArray(message.content) ? message.content : []
+    if (typeof message !== 'object' || message === null || !('role' in message) || message.role !== role) return []
+    const raw = 'content' in message ? message.content : []
+    if (typeof raw === 'string') return [raw]
+    const content = Array.isArray(raw) ? raw : []
     return [
       content.map((p: unknown) => (typeof p === 'object' && p !== null && 'text' in p ? String(p.text) : '')).join('\n')
     ]

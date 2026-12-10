@@ -103,7 +103,9 @@ async function respond(
     `REASONING=${options?.reasoning ?? 'none'}`,
     `MODEL=${model.id}`,
     `CWD=${process.cwd()}`,
-    `ROOT=${system.match(/<pstack> package root: (\S+)/)?.[1] ?? 'none'}`,
+    `ROOT=${system.match(/<pstack> package root: (.+)$/m)?.[1] ?? 'none'}`,
+    `ADAPTER=${system.match(/Pi harness adapter: (.+)$/m)?.[1] ?? 'none'}`,
+    `READ_ADAPTER=${system.includes('read the Pi harness adapter once per session')}`,
     `USER_TURNS=${messages.filter((m) => m.role === 'user').length}`
   ]
   return fauxAssistantMessage(fauxText(probes.join('\n')))

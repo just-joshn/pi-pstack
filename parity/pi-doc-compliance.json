@@ -527,7 +527,7 @@
       "id": "DOC-TOOL-8",
       "source": "docs/extensions.md#output-truncation",
       "quote": "**Tools MUST truncate their output** to avoid overwhelming the LLM context.",
-      "requirement": "Every tool whose output size depends on its input or environment truncates it. VIOLATED: only `pstack_task` and the `pstack_task_status` listing truncate; `pstack_models` list, `pstack_todo`, and `pstack_ask` return unbounded text.",
+      "requirement": "Every tool whose output size depends on its input or environment truncates it.",
       "applicable": true,
       "implementation": [
         "src/setup.ts",
@@ -561,7 +561,7 @@
       "id": "DOC-TOOL-9B",
       "source": "docs/extensions.md#output-truncation",
       "quote": "Document the truncation limits in your tool's description",
-      "requirement": "A truncating tool documents its limits in its description. VIOLATED: no tool description mentions truncation or the 50KB / 2000-line limit.",
+      "requirement": "A truncating tool documents its limits in its description.",
       "applicable": true,
       "implementation": [
         "src/task.ts"
@@ -617,7 +617,7 @@
       "id": "DOC-TOOL-14",
       "source": "docs/extensions.md#custom-tools",
       "quote": "If your custom tool accepts a path, normalize a leading @ as well.",
-      "requirement": "A tool that accepts a path strips a leading `@`. VIOLATED: `pstack_task` `fileAttachments: [\"@a.md\"]` fails with `Attachment not found: \u2026/@a.md`.",
+      "requirement": "A tool that accepts a path strips a leading `@`.",
       "applicable": true,
       "implementation": [
         "src/paths.ts"
@@ -633,7 +633,7 @@
       "id": "DOC-TOOL-15",
       "source": "docs/extensions.md#custom-tools",
       "quote": "If your custom tool mutates files, use `withFileMutationQueue()`",
-      "requirement": "A tool that writes a file does so inside `withFileMutationQueue(absolutePath, \u2026)`. VIOLATED: `pstack_models` action `write` replaces `<agentDir>/rules/pstack-models.md` outside the queue.",
+      "requirement": "A tool that writes a file does so inside `withFileMutationQueue(absolutePath, \u2026)`.",
       "applicable": true,
       "implementation": [
         "src/setup.ts"
@@ -665,7 +665,7 @@
       "id": "DOC-TOOL-18",
       "source": "docs/extensions.md#tool-definition",
       "quote": "Prefer `StringEnum` from `@earendil-works/pi-ai`. It produces a plain `enum` schema that every provider accepts.",
-      "requirement": "String enums use `StringEnum`, which emits a plain `enum` schema. VIOLATED: `pstack_task`, `pstack_task_status`, `pstack_todo`, and `pstack_models` build enums with `Type.Union([Type.Literal(\u2026)])`, which emits `anyOf` of `const`.",
+      "requirement": "String enums use `StringEnum`, which emits a plain `enum` schema.",
       "applicable": true,
       "implementation": [
         "src/task.ts",
@@ -709,7 +709,7 @@
       "id": "DOC-TOOL-21",
       "source": "docs/extensions.md#tool-definition",
       "quote": "const result = await pi.exec(\"some-command\", [], { signal });",
-      "requirement": "Every subprocess a tool starts receives the abort signal. VIOLATED (advisory, the doc shows it by example): the `git` commands that create and finalize a task worktree run with a timeout but no signal.",
+      "requirement": "The git commands that create a task worktree receive the tool call's abort signal.",
       "applicable": true,
       "implementation": [
         "src/worktree.ts"
@@ -1216,7 +1216,7 @@
       "id": "DOC-MODEL-1",
       "source": "docs/extensions.md#ctxmodelregistry--ctxmodel--ctxthinkinglevel--ctxscopedmodels",
       "quote": "Use it to populate a model picker that mirrors the built-in one instead of enumerating the whole catalogue via `ctx.modelRegistry.getAvailable()`.",
-      "requirement": "Model listing and selection use `ctx.scopedModels` when the session is scoped. VIOLATED: `pstack_models` and `pstack_task` enumerate `ctx.modelRegistry.getAvailable()`, so `--models` / `enabledModels` scoping is ignored.",
+      "requirement": "Model listing and selection use `ctx.scopedModels` when the session is scoped.",
       "applicable": true,
       "implementation": [
         "src/setup.ts",
@@ -1594,7 +1594,7 @@
       "quote": "Use this for abort-aware nested work started by extension handlers",
       "requirement": "Abort-aware nested work in event handlers uses `ctx.signal`.",
       "applicable": false,
-      "reason": "No event handler starts abortable nested work; `before_agent_start` does one bounded 16 KiB file read."
+      "reason": "No event handler starts abortable nested work; `before_agent_start` reads one file and keeps at most its first 16 KiB."
     },
     {
       "id": "DOC-CLI-1",
@@ -1656,8 +1656,7 @@
       ],
       "evidence": {
         "tests": [
-          "DOC-TOOL-1",
-          "CC-SUB-RESUME"
+          "DOC-CLI-4"
         ],
         "checks": []
       }
@@ -1993,7 +1992,7 @@
       "id": "DOC-SEC-4",
       "source": "docs/security.md#project-trust-without-an-interactive-prompt",
       "quote": "Use `--approve` or `--no-approve` when an automated run needs an explicit one-time decision.",
-      "requirement": "A child Pi process gets the parent's project-trust decision explicitly. VIOLATED: the child is started without `--approve` or `--no-approve`, so it decides trust on its own. Measured: a parent run with `--no-approve` spawns a child that loads the project's `.pi/extensions`; a parent run with `--approve` spawns a child that skips them.",
+      "requirement": "A child Pi process gets the parent's project-trust decision explicitly.",
       "applicable": true,
       "implementation": [
         "src/task-runner.ts",
@@ -2051,7 +2050,7 @@
       "id": "DOC-SEC-8",
       "source": "docs/extensions.md#handler-composition",
       "quote": "gate handlers should fail closed when their safety decision cannot be made.",
-      "requirement": "The gate refuses a command whose safety it cannot decide. VIOLATED: it allows listed commands without modelling their write operands. `uniq <in> <out>` overwrites `<out>`, `file -C -m <x>` writes `<x>.mgc`, and `rg --hostname-bin <program>` runs a program.",
+      "requirement": "The gate refuses a command whose safety it cannot decide.",
       "applicable": true,
       "implementation": [
         "src/readonly-gate.ts"

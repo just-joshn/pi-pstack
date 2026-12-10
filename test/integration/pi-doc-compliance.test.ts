@@ -128,10 +128,15 @@ function sourceFiles(directory: string): string[] {
     .map((name) => join(directory, name))
 }
 
-/** Bare (non-relative, non-builtin) import specifiers of a TypeScript file. */
+/**
+ * Bare (non-relative, non-builtin) module specifiers of a TypeScript file: `import … from`, `export … from`,
+ * side-effect `import '…'`, and literal dynamic `import('…')`.
+ */
 function bareImports(file: string): string[] {
-  const specifiers = [...readFileSync(file, 'utf8').matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1] ?? '')
-  return specifiers.filter((s) => !s.startsWith('.') && !s.startsWith('node:') && !s.startsWith('bun'))
+  const source = readFileSync(file, 'utf8')
+  const patterns = [/\bfrom\s+['"]([^'"]+)['"]/g, /\bimport\s+['"]([^'"]+)['"]/g, /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g]
+  const specifiers = patterns.flatMap((pattern) => [...source.matchAll(pattern)].map((m) => m[1] ?? ''))
+  return specifiers.filter((s) => !s.startsWith('.') && !/^(?:node|bun):/.test(s))
 }
 
 const EXTENSION_SOURCES = [...sourceFiles(join(ROOT, 'src')), ...sourceFiles(join(ROOT, 'extensions'))]
@@ -600,7 +605,7 @@ describe('tool contract (docs/extensions.md#custom-tools)', () => {
   beforeEach(installFakePi)
   afterEach(removeFakePi)
 
-  it('[DOC-TOOL-1][DOC-TOOL-5] every tool runs without a signal or onUpdate and returns content plus details, partials included', async () => {
+  it('[DOC-TOOL-1][DOC-TOOL-5][DOC-CLI-4] every tool runs without a signal or onUpdate and returns content plus details, partials included, and task ids are 12 hex characters', async () => {
     const partials: Result[] = []
     const task = await h.tools
       .get('pstack_task')
@@ -750,7 +755,8 @@ describe('child process protocol (docs/json.md, docs/rpc.md)', () => {
       const pid = Number(readFileSync(join(dir, 'child.pid'), 'utf8'))
       const stopped = await call('pstack_task_status', { action: 'stop', taskId: extractTaskId(started) })
       expect(extractFirstText(stopped)).toContain('status: aborted')
-      expect(existsSync(join(dir, 'sigterm.seen'))).toBe(true)
+      // Windows has no catchable SIGTERM; Node ends the process there, so only POSIX can observe the polite signal.
+      expect(existsSync(join(dir, 'sigterm.seen'))).toBe(process.platform !== 'win32')
       expect(() => process.kill(pid, 0)).toThrow()
     },
     SLOW_TEST_MS

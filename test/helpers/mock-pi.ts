@@ -93,9 +93,14 @@ function buildApi(s: Sinks): ExtensionAPI {
       s.handlers.set(event, [...(s.handlers.get(event) ?? []), handler])
       return () => undefined
     },
-    registerTool: (tool: ToolDefinition) => s.tools.set(tool.name, tool),
-    registerCommand: (name: string, options: Omit<RegisteredCommand, 'name' | 'sourceInfo'>) =>
-      s.commands.set(name, options),
+    registerTool: (tool: ToolDefinition) => {
+      if (s.tools.has(tool.name)) throw new Error(`Tool registered twice: ${tool.name}`)
+      s.tools.set(tool.name, tool)
+    },
+    registerCommand: (name: string, options: Omit<RegisteredCommand, 'name' | 'sourceInfo'>) => {
+      if (s.commands.has(name)) throw new Error(`Command registered twice: ${name}`)
+      s.commands.set(name, options)
+    },
     appendEntry: (customType: string, data?: unknown) => s.entries.push({ type: 'custom', customType, data }),
     appendUsage: (record: unknown) => s.usages.push(record),
     sendUserMessage: (content: string) => s.sentMessages.push(content),
