@@ -2,17 +2,35 @@
 
 Pstack adds engineering playbooks, principles, model roles, and local delegates to Pi. It packages the playbooks as native Pi skills and uses extension commands and tools for the stateful parts of a workflow.
 
-This rebuild uses pstack 0.15.51 at [`8b41f6814e68`](https://github.com/cursor/plugins/tree/8b41f6814e682e6c9614ab8537724a0dc72bdc3a/pstack). The [coverage table](docs/atlas-coverage.md) identifies verified behavior and open parity gaps. The [source and probe notes](docs/reference-notes.md) identify the exact Pi and Claude Code references.
+This rebuild uses pstack 0.15.51 at [`8b41f6814e68`](https://github.com/cursor/plugins/tree/8b41f6814e682e6c9614ab8537724a0dc72bdc3a/pstack). The [coverage table](docs/atlas-coverage.md) and [branch ledger](docs/branch-ledger.md) record the parity evidence, and [approved differences](docs/approved-differences.md) lists where Pi deliberately differs from the Claude Code reference. The [source and probe notes](docs/reference-notes.md) identify the exact Pi and Claude Code references.
 
-## Try the worktree
+## Install
 
-From the repository root:
+Install Pstack from Git with Pi's package manager. This adds it to your personal settings, `~/.pi/agent/settings.json`, so every Pi session loads it:
 
 ```sh
-pi -e . '/skill:poteto-mode Investigate why this test fails. Read only.'
+pi install git:github.com/just-joshn/pstack-pi-adaptor
 ```
 
-To install the worktree as a local package, run `pi install /absolute/path/to/pstack-pi-adaptor`. Use Pi 1.9.0 with a Node.js version allowed by [`package.json`](package.json). The packaged replay also checks Pi 1.8.0. The CI matrix lists the intended Linux, macOS, and Windows combinations; the local replay results identify the combinations that ran.
+Pi clones the repository into its agent directory and follows the default branch. Use Pi 1.8.0 or 1.9.0, the versions the packaged replay checks, with a Node.js version allowed by [`package.json`](package.json). Pstack has no runtime dependencies of its own. Pi supplies the packages it imports.
+
+Choose another scope or version if you need one:
+
+| Goal | Command |
+| --- | --- |
+| Install for one project only | `pi install -l git:github.com/just-joshn/pstack-pi-adaptor` |
+| Pin a tag, branch, or commit | `pi install git:github.com/just-joshn/pstack-pi-adaptor@<ref>` |
+| Try it for one run without installing | `pi -e git:github.com/just-joshn/pstack-pi-adaptor` |
+| Update to the latest commit | `pi update git:github.com/just-joshn/pstack-pi-adaptor` |
+| Remove it | `pi remove git:github.com/just-joshn/pstack-pi-adaptor` |
+
+- **Project installs:** a project install writes `.pi/settings.json`, and Pi loads it only after you trust the project.
+- **Pinned refs:** a pinned tag or commit stays fixed when you update. Tags before `v3` contain the earlier adaptor.
+- **Reviewing the code:** Pstack runs extension code and gives the model instructions to run programs, so review the repository before you install it.
+
+`pi list` shows the installed package. To check that Pstack loaded, run `/pstack-mode status` in a Pi session. It reports `Poteto mode is off.`, and the commands below appear in Pi's completion list.
+
+## Use
 
 | Command | What it does |
 | --- | --- |
@@ -23,6 +41,16 @@ To install the worktree as a local package, run `pi install /absolute/path/to/ps
 | `/pstack-loop <interval> <condition>` | Starts a local heartbeat in an open Pi session. Use `stop` to disarm it, or `resume` to re-arm a saved schedule. |
 
 Setup saves native settings to `$PI_CODING_AGENT_DIR/pstack/role-settings.json`. If that file is absent, Pstack reads the first existing legacy settings file in this order: `rules/pstack-models.md`, `pstack/models.json`, `pstack-models.json`. Setup leaves those files intact. If a settings file cannot be read, the error names it and `/setup-pstack` starts from defaults so you can replace it. Read the [Pi adaptor guide](docs/harness/pi.md) for tool arguments, confirmation rules, and worker storage and scope.
+
+## Develop locally
+
+From a clone, load the working tree for one run:
+
+```sh
+pi -e . '/skill:poteto-mode Investigate why this test fails. Read only.'
+```
+
+To keep a clone installed while you change it, run `pi install /absolute/path/to/pstack-pi-adaptor`. Pi loads a local path in place. The packaged replay checks Pi 1.8.0 and 1.9.0. CI runs the Linux, macOS, and Windows combinations in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## Reproduce the checks
 
