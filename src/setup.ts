@@ -2,9 +2,12 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import {
   availableModels,
   budgets,
+  defaultSettings,
   efforts,
+  judgeRole,
   maxModelSettingsBytes,
   modelDefaultsVersion,
+  type ModelSettings,
   modelId,
   parseSettings,
   readModels,
@@ -52,6 +55,29 @@ async function offerVerification(pi: ExtensionAPI, ctx: ExtensionContext): Promi
   }
 }
 
+async function draftSettings(pi: ExtensionAPI, ctx: ExtensionContext): Promise<ModelSettings | undefined> {
+  const current = await readModels().catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error)
+    ctx.ui.notify(`${reason} Setup starts from the defaults. Saving writes role-settings.json.`, 'warning')
+    return defaultSettings()
+  })
+  const catalog = availableModels(ctx)
+  const choice = await ctx.ui.select(`Pstack reasoning budget (current: ${current.budget})`, budgetOptions, timeout)
+  const budget = budgets[budgetOptions.indexOf(choice ?? '')]
+  if (!budget) return undefined
+  const draft = { defaults: modelDefaultsVersion, budget, roles: suggestedChoices(current, catalog, budget) }
+  const modelList = catalog.slice(0, maxModelNames).map(modelId).join(', ') || 'none detected'
+  report(pi, ctx, `Available models: ${modelList}. Aliases: inherit-parent, auto. Efforts: ${efforts.join(', ')}.`)
+  if (!draft.roles[judgeRole]?.length) {
+    report(
+      pi,
+      ctx,
+      `${judgeRole}: no detected model can judge, and inherit-parent or auto never judges. Add models from another vendor, or save it empty and judge delegation will report that it cannot run.`
+    )
+  }
+  return draft
+}
+
 async function setup(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
   if (!ctx.hasUI) {
     report(
@@ -62,20 +88,13 @@ async function setup(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
     return
   }
   if (!ctx.isIdle()) throw new Error('Run setup after the current turn settles.')
-  const current = await readModels()
-  const catalog = availableModels(ctx)
-  const choice = await ctx.ui.select(`Pstack reasoning budget (current: ${current.budget})`, budgetOptions, timeout)
-  const budget = budgets[budgetOptions.indexOf(choice ?? '')]
-  if (!budget) return
-  const draft = { defaults: modelDefaultsVersion, budget, roles: suggestedChoices(current, catalog, budget) }
-  const modelList = catalog.slice(0, maxModelNames).map(modelId).join(', ') || 'none detected'
-  report(pi, ctx, `Available models: ${modelList}. Aliases: inherit-parent, auto. Efforts: ${efforts.join(', ')}.`)
+  const draft = await draftSettings(pi, ctx)
+  if (!draft) return
+  let text = JSON.stringify(draft, null, 2)
   for (let attempt = 0; attempt < maxSetupAttempts; attempt++) {
-    const input = await ctx.ui.editor(
-      'Review pstack roles. Edit the JSON or accept it unchanged.',
-      JSON.stringify(draft, null, 2)
-    )
+    const input = await ctx.ui.editor('Review pstack roles. Edit the JSON or accept it unchanged.', text)
     if (input === undefined) return
+    text = input
     try {
       if (input.length > maxModelSettingsBytes) throw new Error('Pstack configuration exceeds 32 KB.')
       const chosen = parseSettings(JSON.parse(input))
@@ -135,7 +154,7 @@ export function registerSetup(pi: ExtensionAPI): void {
       signal?.throwIfAborted()
       const settings = await readModels()
       const fallback = suggestedChoices(settings, availableModels(ctx), settings.budget)
-      const choices = roles.map((role) => `${role}: ${(settings.roles[role] ?? fallback[role])?.join(', ')}`)
+      const choices = roles.map((role) => `${role}: ${(settings.roles[role] ?? fallback[role])?.join(', ') || 'none'}`)
       return textResult(`Budget: ${settings.budget}\n${choices.join('\n')}`)
     }
   })

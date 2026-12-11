@@ -17,6 +17,7 @@ export const roles = [
   'interrogate reviewers'
 ] as const
 export type Role = (typeof roles)[number]
+export const judgeRole = 'arena cross-judge pool' satisfies Role
 export const budgets = ['large', 'medium', 'small'] as const
 type Budget = (typeof budgets)[number]
 export const efforts = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const
@@ -56,7 +57,7 @@ export interface Selection {
   notice?: string
 }
 
-const modelSelector = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.@/-]+(?::(?:off|minimal|low|medium|high|xhigh))?$/
+const modelSelector = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.@/:-]+(?: (?:off|minimal|low|medium|high|xhigh))?$/
 export const maxModelSettingsBytes = 32_768
 export const modelDefaultsVersion = 3
 const maxSelectorLength = 200
@@ -83,9 +84,10 @@ export function parseSettings(raw: unknown): ModelSettings {
   for (const role of roles) {
     const values = raw.roles[role]
     if (values === undefined) continue
+    // An empty judge pool is legal: no detected model can judge, and judge delegation says so.
     if (
       !Array.isArray(values) ||
-      values.length === 0 ||
+      (values.length === 0 && role !== judgeRole) ||
       values.length > (isPanel(role) ? maxSeats : 1) ||
       !values.every(isSelector)
     )
@@ -109,12 +111,24 @@ function parseModelRule(text: string): ModelSettings {
     choices[role] = line
       .slice(separator + 1)
       .split(',')
-      .map((value) => value.trim().replace(/[ \t]+/, ':'))
+      .map((value) => value.trim().replace(/[ \t]+/, ' '))
   }
-  return parseSettings({
+  return parseLegacy({
     defaults: Number(/^# defaults:[ \t]*(\d+)/m.exec(text)?.[1]),
     budget: /^# budget:[ \t]*(\S+)/m.exec(text)?.[1] ?? 'large',
     roles: choices
+  })
+}
+
+// Earlier releases wrote one string per role and an `unlimited` budget, which runs no role above xhigh.
+function parseLegacy(raw: unknown): ModelSettings {
+  if (!isRecord(raw) || !isRecord(raw.roles)) return parseSettings(raw)
+  return parseSettings({
+    ...raw,
+    budget: raw.budget === 'unlimited' ? 'large' : raw.budget,
+    roles: Object.fromEntries(
+      Object.entries(raw.roles).map(([role, value]) => [role, typeof value === 'string' ? [value] : value])
+    )
   })
 }
 
@@ -136,18 +150,30 @@ async function readModelFile(path: string): Promise<string | undefined> {
   }
 }
 
+export function defaultSettings(): ModelSettings {
+  return { defaults: modelDefaultsVersion, budget: 'large', roles: {} }
+}
+
 export async function readModels(): Promise<ModelSettings> {
   const agent = getAgentDir()
-  const current = await readModelFile(settingsPath())
-  if (current !== undefined) return parseSettings(JSON.parse(current))
-  const rule = await readModelFile(join(agent, 'rules', 'pstack-models.md'))
-  if (rule !== undefined) return parseModelRule(rule)
-  const legacy =
-    (await readModelFile(join(agent, 'pstack', 'models.json'))) ??
-    (await readModelFile(join(agent, 'pstack-models.json')))
-  return legacy === undefined
-    ? { defaults: modelDefaultsVersion, budget: 'large', roles: {} }
-    : parseSettings(JSON.parse(legacy))
+  const sources: [path: string, parse: (text: string) => ModelSettings][] = [
+    [settingsPath(), (text) => parseSettings(JSON.parse(text))],
+    [join(agent, 'rules', 'pstack-models.md'), parseModelRule],
+    [join(agent, 'pstack', 'models.json'), (text) => parseLegacy(JSON.parse(text))],
+    [join(agent, 'pstack-models.json'), (text) => parseLegacy(JSON.parse(text))]
+  ]
+  for (const [path, parse] of sources) {
+    try {
+      const text = await readModelFile(path)
+      if (text !== undefined) return parse(text)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`Could not read pstack models from ${path}: ${reason} Run /setup-pstack to replace it.`, {
+        cause: error
+      })
+    }
+  }
+  return defaultSettings()
 }
 
 export async function saveModels(settings: ModelSettings): Promise<void> {
@@ -178,7 +204,7 @@ export function availableModels(ctx: ExtensionContext): Model<Api>[] {
 }
 
 export function isPanel(role: Role): boolean {
-  return role === 'arena runners' || role === 'arena cross-judge pool' || role === 'interrogate reviewers'
+  return role === 'arena runners' || role === judgeRole || role === 'interrogate reviewers'
 }
 
 function budgetEffort(budget: Budget, effort: Effort): Effort {
@@ -190,10 +216,15 @@ function bestEffort(model: Model<Api>, effort: Effort): Effort {
   return efforts.slice(0, efforts.indexOf(effort) + 1).findLast((level) => supported.includes(level)) ?? 'off'
 }
 
-function splitSelector(value: string): [string, Effort?] {
-  const [id = value, requested] = value.split(':')
-  const level = efforts.find((effort) => effort === requested)
-  return level === undefined ? [id] : [id, level]
+function resolveSelector(value: string, catalog: Model<Api>[]): { model: Model<Api>; effort?: Effort } | undefined {
+  const exact = catalog.find((item) => modelId(item) === value)
+  if (exact) return { model: exact }
+  const separator = Math.max(value.lastIndexOf(':'), value.lastIndexOf(' '))
+  const effort = efforts.find((level) => level === value.slice(separator + 1))
+  if (separator < 0 || !effort) return undefined
+  const id = value.slice(0, separator)
+  const model = catalog.find((item) => modelId(item) === id)
+  return model && { model, effort }
 }
 
 function roleDefault(role: Role, seat: number): DefaultSeat {
@@ -205,16 +236,17 @@ export function suggestedChoices(settings: ModelSettings, catalog: Model<Api>[],
     roles.map((role) => {
       const models = settings.roles[role]?.map((value) => value) ?? defaults[role].map(() => undefined)
       const choices = models.map((value, seat) => {
-        if (value && isAlias(value)) return value
+        if (value && isAlias(value)) return role === judgeRole ? undefined : value
         const [, effort, identifier] = roleDefault(role, seat)
-        const model = value
-          ? catalog.find((item) => modelId(item) === splitSelector(value)[0])
-          : catalog.find((item) => identifier.test(item.id))
-        if (!model) return value ?? 'inherit-parent'
+        const model = value ? resolveSelector(value, catalog)?.model : catalog.find((item) => identifier.test(item.id))
+        if (!model) return value ?? (role === judgeRole ? undefined : 'inherit-parent')
         const target = value && gemini.test(model.id) && isPanel(role) ? 'xhigh' : effort
-        return `${modelId(model)}:${bestEffort(model, budgetEffort(budget, target))}`
+        const id = modelId(model)
+        const level = bestEffort(model, budgetEffort(budget, target))
+        const selector = `${id}:${level}`
+        return catalog.some((item) => modelId(item) === selector) ? `${id} ${level}` : selector
       })
-      return [role, choices]
+      return [role, choices.filter((choice) => choice !== undefined)]
     })
   )
 }
@@ -222,10 +254,12 @@ export function suggestedChoices(settings: ModelSettings, catalog: Model<Api>[],
 export function validateChoices(choices: ModelChoices, catalog: Model<Api>[]): string | undefined {
   for (const role of roles) {
     for (const value of choices[role] ?? []) {
+      if (isAlias(value) && role === judgeRole) {
+        return `${role}: ${value} never judges. List models from another vendor, or leave the pool empty.`
+      }
       if (isAlias(value)) continue
-      const [id, effort] = splitSelector(value)
-      const model = catalog.find((item) => modelId(item) === id)
-      if (!model || (effort !== undefined && !getSupportedThinkingLevels(model).includes(effort))) {
+      const resolved = resolveSelector(value, catalog)
+      if (!resolved || (resolved.effort && !getSupportedThinkingLevels(resolved.model).includes(resolved.effort))) {
         return `${role}: ${value} is unavailable at that effort.`
       }
     }
@@ -235,9 +269,10 @@ export function validateChoices(choices: ModelChoices, catalog: Model<Api>[]): s
 
 function vendor(model: Model<Api>): string {
   const id = model.id.toLowerCase()
-  if (/(?:^|\/)claude-/.test(id)) return 'anthropic'
-  if (/(?:^|\/)gemini-/.test(id)) return 'google'
-  if (/(?:^|\/)(?:gpt-|o[134]-)/.test(id)) return 'openai'
+  // Bedrock and similar catalogs prefix the model with a region and vendor, as in `us.anthropic.claude-…`.
+  if (/(?:^|[/.])claude-/.test(id)) return 'anthropic'
+  if (/(?:^|[/.])gemini-/.test(id)) return 'google'
+  if (/(?:^|[/.])(?:gpt-|o[134]-)/.test(id)) return 'openai'
   return model.provider
 }
 
@@ -251,20 +286,16 @@ export function selectModel(
   adjustment: number
 ): Selection {
   const available = settings.roles[role]
-  if (role === 'arena cross-judge pool') return selectJudge(settings, catalog, parent)
+  if (role === judgeRole) return selectJudge(settings, catalog, parent)
   if (seat >= (available?.length ?? defaults[role].length)) throw new Error(`${role} has no seat ${seat + 1}.`)
   const configured = available?.[seat]
   const inherited = { model: parent, effort: parentEffort === 'max' ? 'xhigh' : parentEffort } as const
   if (configured && isAlias(configured)) return inherited
   const [, standard, exact] = roleDefault(role, seat)
-  const [configuredId, effort] = configured ? splitSelector(configured) : []
-  const preferred = configuredId ? catalog.find((item) => modelId(item) === configuredId) : undefined
-  const model = preferred ?? catalog.find((item) => exact.test(item.id))
+  const preferred = configured ? resolveSelector(configured, catalog) : undefined
+  const model = preferred?.model ?? catalog.find((item) => exact.test(item.id))
   if (!model) return { ...inherited, notice: `${configured ?? `${role} default`} unavailable. Used parent model.` }
-  if (!isPanel(role) && /(?:^|\/)claude-fable-/.test(model.id)) {
-    throw new Error('Fable outside a panel needs explicit operator selection. Use a non-Fable role or a panel.')
-  }
-  const target = (preferred && effort) || budgetEffort(settings.budget, standard)
+  const target = preferred?.effort ?? budgetEffort(settings.budget, standard)
   const targetIndex = Math.max(
     0,
     Math.min(efforts.length - 1, efforts.indexOf(target) + (isPanel(role) ? 0 : adjustment))
@@ -277,14 +308,16 @@ export function selectModel(
 }
 
 function selectJudge(settings: ModelSettings, catalog: Model<Api>[], parent: Model<Api>): Selection {
-  const role = 'arena cross-judge pool'
+  const role = judgeRole
   const choices = settings.roles[role] ?? suggestedChoices(settings, catalog, settings.budget)[role] ?? []
   for (const value of choices) {
     if (isAlias(value)) continue
-    const [id, effort] = splitSelector(value)
-    const model = catalog.find((item) => modelId(item) === id)
-    if (!model || vendor(model) === vendor(parent)) continue
-    return { model, effort: bestEffort(model, effort ?? budgetEffort(settings.budget, 'high')) }
+    const resolved = resolveSelector(value, catalog)
+    if (!resolved || vendor(resolved.model) === vendor(parent)) continue
+    return {
+      model: resolved.model,
+      effort: bestEffort(resolved.model, resolved.effort ?? budgetEffort(settings.budget, 'high'))
+    }
   }
   throw new Error('No available cross-judge from another vendor. Disclose that the judge lane could not run.')
 }

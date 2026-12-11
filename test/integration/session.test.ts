@@ -48,6 +48,7 @@ it('writes model choices only after approval and offers both verification routes
   const prompts: string[] = []
   let approve = false
   let invalid = false
+  let draft: string | undefined
   const path = join(fx.agent, 'pstack', 'role-settings.json')
   try {
     await session.bindExtensions({
@@ -56,7 +57,8 @@ it('writes model choices only after approval and offers both verification routes
         ...ui,
         select: async (_title, options) => options.at(-1),
         editor: async (_title, prefill) => {
-          if (!invalid) return prefill
+          draft ??= prefill
+          if (!invalid) return draft
           invalid = false
           return '{ invalid'
         },
@@ -124,6 +126,61 @@ it('imports the previous Markdown role table without changing legacy files', asy
     expect(await readFile(legacyJson, 'utf8')).toBe(oldJson)
     expect(await readFile(legacyRule, 'utf8')).toBe(oldRule)
     expect(fx.requests).toHaveLength(0)
+  } finally {
+    session.dispose()
+    await fx.close()
+  }
+})
+
+it('delegates to colon-bearing and explicitly chosen Fable models from a legacy rule and setup', async () => {
+  const call = (name: string, args: Record<string, unknown>) => ({ calls: [{ name, args }] })
+  const fx = await fixture(({ messages }) => {
+    const user = JSON.stringify(messages.findLast((message) => message.role === 'user')?.content ?? '')
+    const last = messages.at(-1)
+    const tool = last?.role === 'tool' ? JSON.stringify(last.content) : undefined
+    if (user.includes('WORKER_')) return { text: 'Worker finished.' }
+    if (!tool) return call('pstack_delegate', { role: /DELEGATE ([a-z ,-]+)\./.exec(user)?.[1], brief: 'WORKER_TASK' })
+    const id = /Started ([a-f0-9-]{36})/.exec(tool)?.[1]
+    return id ? call('pstack_workers', { action: 'wait', ids: [id] }) : { text: tool }
+  })
+  const modelsPath = join(fx.agent, 'models.json')
+  const catalog = JSON.parse(await readFile(modelsPath, 'utf8'))
+  const base = catalog.providers.fixture
+  base.models.push({ ...base.models[0], id: 'claude-fable-5-2', name: 'claude-fable-5-2' })
+  catalog.providers.ollama = { ...base, models: [{ ...base.models[0], id: 'qwen3:30b', name: 'qwen3:30b' }] }
+  await writeFile(modelsPath, JSON.stringify(catalog))
+  await mkdir(join(fx.agent, 'rules'))
+  await writeFile(
+    join(fx.agent, 'rules', 'pstack-models.md'),
+    '# defaults: 3\n# budget: large (xhigh)\nbug-fix: ollama/qwen3:30b off\njudgment and prose: fixture/claude-fable-5-2 off\n'
+  )
+  const { session, ui } = await createFixtureSession(fx, 'rpc')
+  const workerModels = () =>
+    fx.requests
+      .filter(({ messages }) =>
+        JSON.stringify(messages.find((message) => message.role === 'user')?.content).includes('WORKER_TASK')
+      )
+      .map(({ model }) => model)
+  try {
+    await session.prompt('DELEGATE bug-fix.')
+    await session.prompt('DELEGATE judgment and prose.')
+    expect(workerModels()).toEqual(['qwen3:30b', 'claude-fable-5-2'])
+    await session.bindExtensions({
+      mode: 'rpc',
+      uiContext: {
+        ...ui,
+        select: async (_title, options) => options[0],
+        editor: async (_title, prefill) => prefill,
+        confirm: async (title) => title === 'Save pstack models?'
+      }
+    })
+    await session.prompt('/setup-pstack')
+    expect(JSON.parse(await readFile(join(fx.agent, 'pstack', 'role-settings.json'), 'utf8')).roles).toMatchObject({
+      'bug-fix': ['ollama/qwen3:30b:off'],
+      'judgment and prose': ['fixture/claude-fable-5-2:off']
+    })
+    await session.prompt('DELEGATE bug-fix.')
+    expect(workerModels().at(-1)).toBe('qwen3:30b')
   } finally {
     session.dispose()
     await fx.close()
