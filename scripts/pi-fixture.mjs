@@ -13,8 +13,8 @@ export function piArgs(fx, ...args) {
     '--model', 'fixture/fixture-model', ...args]
 }
 
-export async function run(file, args, options) {
-  const child = spawn(file, args, { ...options, signal: AbortSignal.timeout(timeoutMs), stdio: ['ignore', 'pipe', 'pipe'] })
+export async function run(file, args, { timeout = timeoutMs, ...options } = {}) {
+  const child = spawn(file, args, { ...options, signal: AbortSignal.timeout(timeout), stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (part) => { stdout += part })

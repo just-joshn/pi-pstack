@@ -21,7 +21,15 @@ const everyRole = (judgePool: string[]) => ({
 
 function showModels(request: FixtureRequest) {
   const last = request.messages.at(-1)
-  if (last?.role === 'tool') return { text: JSON.stringify(last.content) }
+  // Echo the tool's own text. JSON encoding would double each backslash in a Windows path.
+  if (last?.role === 'tool')
+    return {
+      text: Array.isArray(last.content)
+        ? last.content
+            .map((part) => (part && typeof part === 'object' && 'text' in part ? String(part.text) : ''))
+            .join('')
+        : String(last.content ?? '')
+    }
   return { calls: [{ name: 'pstack_models', args: {} }] }
 }
 

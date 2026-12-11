@@ -20,6 +20,8 @@ const { values: options, positionals: versions } = parseArgs({
 })
 const requiredVersion = versions[0] ?? installedVersion
 const npmArgs = process.env.npm_execpath
+// Packing and installing the full package takes longer than 20 seconds on Windows runners.
+const npmTimeoutMs = 300_000
 let installedRoot
 const tools = (name, args) => ({ calls: [{ name, args }] })
 const resultText = (message) => typeof message?.content === 'string' ? message.content : JSON.stringify(message?.content)
@@ -102,7 +104,7 @@ async function pack(npm, directory) {
 
 async function installPacked(fx) {
   assert.ok(npmArgs, 'Run through npm run test:package so the npm CLI path is available.')
-  const npm = (args, cwd) => run(process.execPath, [npmArgs, ...args], { cwd, env: fx.env })
+  const npm = (args, cwd) => run(process.execPath, [npmArgs, ...args], { cwd, env: fx.env, timeout: npmTimeoutMs })
   const archive = options.tarball ?? (await pack(npm, fx.root))
   if (options['tarball-out']) await copyFile(archive, resolve(options['tarball-out']))
   const { name } = JSON.parse(await readFile(join(ancestor, 'package.json'), 'utf8'))
@@ -341,7 +343,7 @@ if (versions.length > 1) {
   assert.ok(npmArgs, 'Run through npm run test:package so the npm CLI path is available.')
   const directory = await mkdtemp(join(tmpdir(), 'pstack-pack-'))
   try {
-    const npm = (args, cwd) => run(process.execPath, [npmArgs, ...args], { cwd, env: process.env })
+    const npm = (args, cwd) => run(process.execPath, [npmArgs, ...args], { cwd, env: process.env, timeout: npmTimeoutMs })
     const archive = options.tarball ? resolve(options.tarball) : await pack(npm, directory)
     if (options['tarball-out']) await copyFile(archive, resolve(options['tarball-out']))
     for (const version of versions) {
