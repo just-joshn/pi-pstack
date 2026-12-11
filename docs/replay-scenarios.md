@@ -28,7 +28,7 @@ Put one module per atlas row at `scripts/scenarios/<row>.mjs`. Its default expor
 | `script` | The parent's steps for the first turn. |
 | `followUps` | Optional `{ prompt, script, fresh, skill, projectSkill }` turns. `projectSkill` invokes a workspace skill as `/skill:<name>` on Pi and `/<name>` on Claude Code. `fresh: true` starts a new session: `new_session` on Pi, and Claude Code without `--continue`. |
 | `workers` | Scripts for workers, keyed by the lowercase name after `WORKER_` in the brief. |
-| `forge` | Optional `{ match, stdout, code }` replies for the fake `gh` on `PATH`. Every `gh` call is logged and compared. |
+| `forge` | Optional `{ match, stdout, stderr, code, cli, replies }` entries for fake CLIs on `PATH`, `gh` by default. `replies` answer successive matching calls in order. Every call is logged and compared, in order unless `forgeOrder: 'any'`. |
 | `dialog(request)` | Optional Pi dialog answer. The default confirms. |
 | `expect(state)` | Asserts `state.files`, `state.commits`, `state.status`, and `state.forge`. |
 | `outcome` | One sentence printed on success. |
@@ -44,6 +44,7 @@ A step is an object with one action, an optional `label`, and an optional `expec
 | `plan: { items }` | `pstack_plan` | No call. The guide keeps the checklist in the reply. Not compared. |
 | `delegate: { brief, access, kind, role, model }` | `pstack_delegate`, then `pstack_workers` `wait` | `Agent` with `pstack:<kind>` for plugin agents, a Claude `model` and `effort` when one applies, and `isolation: "worktree"` when `access` is `worktree` |
 | `transcript: { pattern }` | `pstack_session`, then `grep` the session folder it names | `grep` this workspace's `~/.claude/projects` folder |
+| `workerTranscript: { pattern }` | `pstack_workers` `list`, then `grep` the transcripts it names | `grep` the session's `subagents/` transcripts |
 | `loop: { interval, condition }` | `pstack_loop_start` | No call. The guide has no `/loop` row. Not compared. |
 | `fanout: { workers: [...] }` | One `pstack_delegate` per worker, then one `wait` | One response with one `Agent` call per worker |
 

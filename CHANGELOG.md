@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [3.0.0-dev.3]
+
+- The coverage table now rests on a branch ledger, `docs/branch-ledger.md`. It lists all 301 branches the atlas draws and 17 source-level steps, each with a replay on Pi and the Claude Code reference, a named test, or an approved difference. `npm run parity:verify -- <atlas>` fails when a branch is missing or a row claims more than its branches earn.
+- `docs/approved-differences.md` records the nine differences from the reference that the operator approved: D1 to D9.
+- The replay runner adds a stateful fake forge with `replies`, extra fake CLIs, worker transcript search, panel seats, and calls compared in any order for parallel owners.
+
 ## [3.0.0-dev.2]
 
 - Added `pstack_loop_start`, which lets the agent arm the in-session heartbeat when a playbook calls for `/loop`.

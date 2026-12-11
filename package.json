@@ -1,6 +1,6 @@
 {
   "name": "@justjoshn/pstack-pi-adaptor",
-  "version": "3.0.0-dev.2",
+  "version": "3.0.0-dev.3",
   "description": "Native Pi extension and harness adapter for Cursor's pstack plugin and cursor-team-kit dependencies",
   "homepage": "https://github.com/just-joshn/pstack-pi-adaptor#readme",
   "bugs": {
@@ -27,6 +27,8 @@
     "upstream/",
     "docs/atlas-coverage.md",
     "docs/replay-scenarios.md",
+    "docs/branch-ledger.md",
+    "docs/approved-differences.md",
     "docs/reference-notes.md",
     "licenses/",
     "!**/node_modules",
