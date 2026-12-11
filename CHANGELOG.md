@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.0.0-dev.1]
+
+- Rebuilt the native Pi extension against pstack 0.15.51. This prerelease is for branch review while parity gaps remain open.
+- Replaced the delegate, checklist, and loop interfaces. The [Pi adaptor guide](docs/harness/pi.md) documents the new commands and tools.
+- Added branch-scoped mode and checklist state, native model setup, local SDK delegates, and a Pi-session heartbeat.
+- Native model settings use `pstack/role-settings.json`; earlier Markdown and JSON settings remain readable and are left intact.
+- Added packed replay and Claude Code fixture comparison. See `docs/atlas-coverage.md` for parity verdicts and open gaps.
+
 ## [2.0.0] - Unreleased
 
 BREAKING CHANGES:

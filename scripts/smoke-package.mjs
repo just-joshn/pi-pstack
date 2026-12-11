@@ -1,164 +1,270 @@
-#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { access, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fixture, piArgs, rpc, run } from './pi-fixture.mjs'
 
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { DefaultResourceLoader } from "@earendil-works/pi-coding-agent";
+const role = 'swarm workers'
+const marker = 'PSTACK_FIXTURE_FILE_READ_ON_DISK'
+const denied = 'PSTACK_PRIVATE_FILE_MUST_NOT_ESCAPE'
+const workerPath = 'probe.txt'
+const ancestor = process.cwd()
+const installedVersion = JSON.parse(await readFile('node_modules/@earendil-works/pi-coding-agent/package.json')).version
+const requiredVersion = process.argv[2] ?? installedVersion
+const npmArgs = process.env.npm_execpath
+let installedRoot
+const tools = (name, args) => ({ calls: [{ name, args }] })
+const resultText = (message) => typeof message?.content === 'string' ? message.content : JSON.stringify(message?.content)
+const isFixtureTask = (text) => text?.match(/PSTACK_CASE_[A-Z_]+/)?.[0] ?? ''
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const FORBIDDEN_PATTERNS = [/\.env($|\.)/, /\.DS_Store$/, /(^|\/)\.git(\/|$)/, /(^|\/)node_modules(\/|$)/];
-const EXPECTED_SKILL_COUNT = 63;
-
-// Usage: smoke-package.mjs [--tarball-out <file>] [<pi-version> ...]. Each listed Pi version is installed from npm and
-// runs the packaged extension; with no versions, the pinned dev dependency runs it.
-function parseArgs(argv) {
-  let tarballOut;
-  const versions = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--tarball-out" && argv[i + 1]) {
-      tarballOut = resolve(argv[i + 1]);
-      i += 1;
-    } else if (/^\d+\.\d+\.\d+$/.test(argv[i])) {
-      versions.push(argv[i]);
-    } else {
-      throw new Error(`Unknown argument: ${argv[i]}`);
+function respond({ messages, tools: declared }, response) {
+  const user = messages.findLast((message) => message.role === 'user')
+  const last = messages.at(-1)
+  const task = isFixtureTask(resultText(user))
+  if (task === 'PSTACK_CASE_ROUTE' && last.role !== 'tool') {
+    const name = resultText(user).match(/PSTACK_CASE_ROUTE ([a-z-]+)/)?.[1]
+    assert.ok(resultText(user).includes('The Principles section below grounds'), 'Mode instructions did not reach model')
+    return tools('read', { path: join(installedRoot, 'skills', 'poteto-mode', 'playbooks', `${name}.md`) })
+  }
+  if (task === 'PSTACK_CASE_CHILD_STALL') {
+    response.writeHead(200, { 'content-type': 'text/event-stream' }).flushHeaders()
+    return undefined
+  }
+  if (task === 'PSTACK_CASE_CHILD_FAIL') return { error: 'fixture provider rejected child' }
+  if (task.startsWith('PSTACK_CASE_CHILD_')) {
+    assert.deepEqual(declared?.map((entry) => entry.function.name), task === 'PSTACK_CASE_CHILD_WRITE'
+      ? ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls']
+      : ['read'])
+    if (last.role !== 'tool') {
+      if (task === 'PSTACK_CASE_CHILD_WRITE') return tools('write', { path: 'worker-result.txt', content: marker })
+      return tools('read', { path: task === 'PSTACK_CASE_CHILD_ESCAPE' ? 'symlink.txt' : workerPath })
     }
+    return { text: `Child result: ${resultText(last)}` }
   }
-  return { tarballOut, versions };
+  if (task === 'PSTACK_CASE_PLAN' && last.role !== 'tool') {
+    return tools('pstack_plan', { items: [{ status: 'in_progress', content: 'Read the fixture' }] })
+  }
+  if (task === 'PSTACK_CASE_ASK' && last.role !== 'tool') {
+    return tools('pstack_ask', { question: 'Include the optional check?', choices: ['Include', 'Decline'] })
+  }
+  if (task === 'PSTACK_CASE_SESSION' && last.role !== 'tool') return tools('pstack_session', { limit: 8 })
+  if (last.role === 'user' && isFixtureTask(resultText(last)) === 'PSTACK_CASE_HEARTBEAT') return tools('pstack_loop_stop', {})
+  if (['PSTACK_CASE_DELEGATE', 'PSTACK_CASE_ESCAPE', 'PSTACK_CASE_STALL', 'PSTACK_CASE_RETRY', 'PSTACK_CASE_WRITE', 'PSTACK_CASE_RESUME'].includes(task)) {
+    return delegateReply(task, messages.slice(messages.lastIndexOf(user) + 1), last)
+  }
+  return { text: last.role === 'tool' ? `Parent observed: ${resultText(last)}` : 'fixture response' }
 }
 
-const { tarballOut, versions } = parseArgs(process.argv.slice(2));
-const PINNED_CLI = join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
-
-function installPi(version, workDir) {
-  const prefix = join(workDir, `pi-${version}`);
-  run("npm", ["install", "--prefix", prefix, "--ignore-scripts", "--no-audit", "--no-fund", `@earendil-works/pi-coding-agent@${version}`], workDir);
-  return join(prefix, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "bundle", "cli.js");
+function delegateReply(task, messages, last) {
+  const brief = {
+    PSTACK_CASE_DELEGATE: 'PSTACK_CASE_CHILD_READ',
+    PSTACK_CASE_ESCAPE: 'PSTACK_CASE_CHILD_ESCAPE',
+    PSTACK_CASE_STALL: 'PSTACK_CASE_CHILD_STALL',
+    PSTACK_CASE_RETRY: 'PSTACK_CASE_CHILD_FAIL',
+    PSTACK_CASE_WRITE: 'PSTACK_CASE_CHILD_WRITE',
+    PSTACK_CASE_RESUME: 'PSTACK_CASE_CHILD_RESUME'
+  }[task]
+  if (last.role === 'user') {
+    const resume = resultText(last).match(/resume ([0-9a-f-]{36})/)?.[1]
+    return tools('pstack_delegate', { role, brief, ...(task === 'PSTACK_CASE_WRITE' ? { access: 'worktree' } : {}), ...(resume ? { resume } : {}) })
+  }
+  const content = resultText(last)
+  const id = content?.match(/Started ([0-9a-f-]{36})/)?.[1]
+  if (id) return tools('pstack_workers', { action: 'wait', ids: [id] })
+  if (task === 'PSTACK_CASE_RETRY' && content.includes(' failed:') &&
+    !messages.some((message) => message.tool_calls?.some((call) => call.function.arguments.includes('PSTACK_CASE_CHILD_READ')))) {
+    return tools('pstack_delegate', { role, brief: 'PSTACK_CASE_CHILD_READ' })
+  }
+  return { text: `Parent observed: ${content}` }
 }
 
-function pi(cli, args, cwd, input) {
-  return execFileSync(process.execPath, [cli, ...args], {
-    cwd,
-    input,
-    encoding: "utf8",
-    env: { ...process.env, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_PSTACK_PI_BIN: "" },
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+function toolEvents(records, tool) {
+  return records.filter((record) => record.type === 'tool_execution_end' && (tool === undefined || record.toolName === tool))
+}
+const toolText = (records, tool) => JSON.stringify(toolEvents(records, tool))
+
+async function installPacked(fx) {
+  assert.ok(npmArgs, 'Run through npm run test:package so the npm CLI path is available.')
+  const npm = (args, cwd) => run(process.execPath, [npmArgs, ...args], { cwd, env: fx.env })
+  const packed = await npm(['pack', '--ignore-scripts', '--pack-destination', fx.root], ancestor)
+  assert.equal(packed.code, 0, packed.stderr)
+  const archives = (await readdir(fx.root)).filter((file) => file.endsWith('.tgz'))
+  assert.equal(archives.length, 1, 'Expected exactly one tarball in the fixture directory.')
+  const { name } = JSON.parse(await readFile(join(ancestor, 'package.json'), 'utf8'))
+  const install = join(fx.root, 'installed')
+  await mkdir(install)
+  await writeFile(join(install, 'package.json'), '{"name":"pstack-package-test","private":true}\n')
+  const installed = await npm(['install', '--ignore-scripts', '--omit=peer', '--no-audit', '--no-fund', join(fx.root, archives[0])], install)
+  assert.equal(installed.code, 0, installed.stderr)
+  if (requiredVersion !== installedVersion) {
+    const host = join(fx.root, 'pi-host')
+    await mkdir(host)
+    await writeFile(join(host, 'package.json'), '{"name":"pi-host-test","private":true}\n')
+    const result = await npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', `@earendil-works/pi-coding-agent@${requiredVersion}`], host)
+    assert.equal(result.code, 0, result.stderr)
+    fx.cli = join(host, 'node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js')
+  }
+  const packageRoot = join(install, 'node_modules', name)
+  const piInstall = await run(process.execPath, [piArgs(fx)[0], '--agent-dir', fx.agent, 'install', packageRoot], { cwd: fx.cwd, env: fx.env })
+  assert.equal(piInstall.code, 0, piInstall.stderr)
+  return packageRoot
 }
 
-// Installs the extracted tarball with `pi install <dir>` (docs/packages.md) into a throwaway agent dir, then runs a
-// real read-only delegation from a repo outside this checkout. The faux model reports the <pstack> root it was given,
-// proving the installed copy, not this checkout, handled the call.
-async function runInstalledPackage(pkgRoot, workDir, cli, label) {
-  const agentDir = join(workDir, `agent-${label}`);
-  mkdirSync(join(agentDir, "extensions"), { recursive: true });
-  copyFileSync(join(ROOT, "test", "fixtures", "faux-provider.ts"), join(agentDir, "extensions", "faux-provider.ts"));
-  pi(cli, ["--agent-dir", agentDir, "install", pkgRoot], workDir);
-  const repo = join(workDir, `outside-repo-${label}`);
-  mkdirSync(repo);
-  run("git", ["init", "-q"], repo);
-  const brief = 'CALL pstack_task {"prompt":"smoke","readonly":true}';
-  const out = pi(cli, ["--agent-dir", agentDir, "--model", "pstack-faux/faux-reasoner", "-p"], repo, brief);
-  for (const expected of ["status: completed", "TOOLS=bash,find,grep,ls,read", `ROOT=${realpathSync(pkgRoot)}`]) {
-    if (!out.includes(expected)) throw new Error(`Pi ${label}: installed package run is missing "${expected}":\n${out}`);
+async function checkDiscovery(pi, packageRoot) {
+  const { commands } = await pi.command('get_commands')
+  const names = new Set(commands.filter((item) => item.sourceInfo.baseDir === packageRoot).map((item) => item.name))
+  const atlasCommands = 'poteto-mode setup-pstack poteto-help in-your-own-words sharpen reframe how why recall ketchup ketchup-video blast-radius architect arena swarm interrogate automate-me make-bot-ui reflect correct no-prose teach tdd benchmark-checklist no-comments typescript-best-practices figure-it-out show-me-your-work create-verification-skill maintain-verification-skill create-formal-verification-skill maintain-formal-verification-skill statechart unslop bro technical-writing'
+  for (const name of atlasCommands.split(' ')) assert.ok(names.has(`skill:${name}`), `Missing ${name}`)
+  assert.equal([...names].filter((name) => name.startsWith('skill:principle-')).length, 24)
+  for (const name of ['pstack-mode', 'setup-pstack', 'pstack-loop']) assert.ok(names.has(name), name)
+}
+
+async function checkPlaybookInstructions(pi) {
+  const playbooks = new Map(Object.entries({
+    investigation: 'No PR', 'bug-fix': 'Reproduce', 'perf-issue': 'baseline', hillclimb: 'hypothesis',
+    'runtime-forensics': 'live', 'trace-forensics': 'trace', feature: 'architect', refactoring: 'pin',
+    prototype: 'throwaway', 'visual-parity': 'baseline', 'authoring-a-skill': 'create-skill', eval: 'blind',
+    babysit: 'threads-only', shipping: 'contiguous', 'autonomous-run': 'predicate', 'autopilot-full': 'merge',
+    'autopilot-stack': 'do not merge', 'session-pickup': 'resume point', 'pause-safely': 'wip:',
+    'multi-phase-plan': 'explicit', 'worktree-cleanup': 'uncommitted edits', 'opening-a-pr': 'draft: false'
+  }))
+  for (const [name, expected] of playbooks) {
+    const records = await pi.prompt(`/poteto-mode PSTACK_CASE_ROUTE ${name}`)
+    const read = toolEvents(records, 'read')
+    assert.equal(read.length, 1, name)
+    assert.equal(read[0].isError, false, name)
+    assert.ok(toolText(records, 'read').toLowerCase().includes(expected.toLowerCase()), `Missing reference instruction in ${name}: ${expected}`)
   }
 }
 
-function run(cmd, args, cwd) {
-  const isWin = process.platform === "win32";
-  const bin = isWin && cmd === "npm" ? "npm.cmd" : cmd;
-  return execFileSync(bin, args, {
-    cwd,
-    encoding: "utf8",
-    shell: isWin && cmd === "npm",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+async function checkMode(pi, fx) {
+  await pi.prompt('ordinary turn before activation')
+  assert.doesNotMatch(JSON.stringify(fx.requests.at(-1)), /The Principles section below grounds/)
+  await pi.prompt('/pstack-mode on')
+  await pi.prompt('persistent mode goal')
+  assert.match(JSON.stringify(fx.requests.at(-1)), /The Principles section below grounds/)
+  const { sessionFile } = await pi.command('get_state')
+  await pi.command('new_session')
+  await pi.prompt('new session goal')
+  assert.doesNotMatch(JSON.stringify(fx.requests.at(-1)), /The Principles section below grounds/)
+  await pi.command('switch_session', { sessionPath: sessionFile })
+  await pi.prompt('resumed mode goal')
+  assert.match(JSON.stringify(fx.requests.at(-1)), /The Principles section below grounds/)
+  await pi.prompt('/pstack-mode off')
+  await pi.prompt('disabled mode goal')
+  assert.doesNotMatch(JSON.stringify(fx.requests.at(-1)), /The Principles section below grounds/)
+  await pi.prompt('/poteto-mode one-shot workflow goal')
+  const request = JSON.stringify(fx.requests.at(-1))
+  assert.match(request, /The Principles section below grounds/)
+  assert.match(request, /one-shot workflow goal/)
 }
 
-const workDir = mkdtempSync(join(tmpdir(), "pstack-pi-adaptor-pack-"));
-try {
-  const packOut = run("npm", ["pack", "--ignore-scripts", "--pack-destination", workDir], ROOT);
-  const tarballName = packOut.split(/\r?\n/).at(-1)?.trim();
-  if (!tarballName) throw new Error("npm pack did not report a tarball filename");
-  const tarballPath = join(workDir, tarballName);
+async function checkSetup(pi, fx, answer) {
+  const path = join(fx.agent, 'pstack', 'role-settings.json')
+  await pi.prompt('/setup-pstack')
+  await assert.rejects(access(path), { code: 'ENOENT' })
+  answer.setup = true
+  await pi.prompt('/skill:setup-pstack')
+  const value = JSON.parse(await readFile(path, 'utf8'))
+  assert.equal(value.budget, 'small')
+  assert.deepEqual(value.roles[role], ['fixture/claude-opus-5-5:off'])
+  assert.equal(answer.invalidEdits, 1)
+  answer.setup = false
+}
 
-  const tarList = run("tar", ["-tzf", tarballPath], workDir)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  for (const entry of tarList) {
-    for (const pattern of FORBIDDEN_PATTERNS) {
-      if (pattern.test(entry)) {
-        throw new Error(`Forbidden entry in packed tarball: ${entry}`);
+async function checkDelegation(pi, fx, packageRoot, answer) {
+  const completed = await pi.prompt('PSTACK_CASE_DELEGATE')
+  assert.match(toolText(completed, 'pstack_workers'), new RegExp(marker))
+  const initial = toolEvents(completed, 'pstack_delegate')[0]?.result.details
+  assert.ok(initial?.id)
+  const transcript = await readFile(initial.file, 'utf8')
+  assert.match(transcript, /Read .*worker\.md before anything else\./)
+  assert.ok(transcript.includes(packageRoot))
+  const { sessionFile } = await pi.command('get_state')
+  await pi.command('new_session')
+  await pi.command('switch_session', { sessionPath: sessionFile })
+  const resumed = await pi.prompt(`PSTACK_CASE_RESUME resume ${initial.id}`)
+  assert.match(toolText(resumed, 'pstack_workers'), new RegExp(marker))
+  assert.match(await readFile(toolEvents(resumed, 'pstack_delegate')[0].result.details.file, 'utf8'), /PSTACK_CASE_CHILD_READ/)
+  if (process.platform !== 'win32') {
+    const escape = await pi.prompt('PSTACK_CASE_ESCAPE')
+    assert.match(toolText(escape, 'pstack_workers'), /outside the delegate scope/)
+    assert.doesNotMatch(toolText(escape), new RegExp(denied))
+  }
+  const retried = await pi.prompt('PSTACK_CASE_RETRY')
+  assert.deepEqual(toolEvents(retried, 'pstack_workers').flatMap((event) => event.result.details.jobs.map((job) => job.state)), ['failed', 'complete'])
+  const cursor = pi.records.length
+  const turn = pi.prompt('PSTACK_CASE_STALL')
+  await pi.wait((record) => record.type === 'tool_execution_start' && record.toolName === 'pstack_workers', cursor)
+  await pi.command('abort')
+  const cancelled = await turn
+  assert.ok(cancelled.some((record) => record.type === 'agent_settled' && record.aborted))
+  const refused = await pi.prompt('PSTACK_CASE_WRITE')
+  assert.match(toolText(refused, 'pstack_delegate'), /did not approve/)
+  answer.write = true
+  const written = await pi.prompt('PSTACK_CASE_WRITE')
+  const target = toolEvents(written, 'pstack_delegate')[0].result.details.cwd
+  assert.equal(await readFile(join(target, 'worker-result.txt'), 'utf8'), marker)
+  await assert.rejects(access(join(fx.cwd, 'worker-result.txt')), { code: 'ENOENT' })
+  answer.write = false
+}
+
+async function main() {
+  const fx = await fixture(respond)
+  const answer = { setup: false, invalidEdits: 0, write: false }
+  let pi
+  try {
+    await writeFile(join(fx.cwd, workerPath), marker)
+    await writeFile(join(fx.root, 'private.txt'), denied)
+    if (process.platform !== 'win32') await symlink(join(fx.root, 'private.txt'), join(fx.cwd, 'symlink.txt'))
+    const git = async (...args) => {
+      const result = await run('git', args, { cwd: fx.cwd, env: fx.env })
+      assert.equal(result.code, 0, result.stderr)
+    }
+    await git('init', '-q')
+    await git('add', workerPath)
+    await git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
+    installedRoot = await installPacked(fx)
+    pi = rpc(fx, ['--approve'], (dialog) => {
+      if (dialog.method === 'select' && dialog.title.startsWith('Pstack reasoning')) {
+        return answer.setup ? { cancelled: false, value: dialog.options[2] } : {}
       }
-    }
+      if (dialog.method === 'editor') {
+        if (answer.invalidEdits === 0) {
+          answer.invalidEdits++
+          const value = JSON.parse(dialog.prefill)
+          value.roles[role] = ['fixture/not-a-model:xhigh']
+          return { cancelled: false, value: JSON.stringify(value) }
+        }
+        return { cancelled: false, value: dialog.prefill }
+      }
+      if (dialog.method === 'select') return { cancelled: false, value: 'Decline' }
+      return { cancelled: false, confirmed: dialog.title === 'Save pstack models?' ||
+        (dialog.title.startsWith('Allow a writable') && answer.write) }
+    })
+    await checkDiscovery(pi, installedRoot)
+    await checkMode(pi, fx)
+    await pi.command('new_session')
+    await checkPlaybookInstructions(pi)
+    await pi.command('new_session')
+    await checkSetup(pi, fx, answer)
+    assert.match(toolText(await pi.prompt('PSTACK_CASE_PLAN'), 'pstack_plan'), /Read the fixture/)
+    assert.match(toolText(await pi.prompt('PSTACK_CASE_ASK'), 'pstack_ask'), /Decline/)
+    assert.match(toolText(await pi.prompt('PSTACK_CASE_SESSION'), 'pstack_session'), /Active branch/)
+    await checkDelegation(pi, fx, installedRoot, answer)
+    const cursor = pi.records.length
+    await pi.prompt('/pstack-loop 1s PSTACK_CASE_HEARTBEAT')
+    await pi.wait((record) => record.type === 'tool_execution_end' && record.toolName === 'pstack_loop_stop', cursor)
+    await pi.wait((record) => record.type === 'agent_settled', cursor)
+    assert.match(JSON.stringify(await pi.prompt('/pstack-loop status')), /heartbeat is stopped/)
+    const json = await run(process.execPath, piArgs(fx, '--mode', 'json', '--no-approve', '/skill:bro PSTACK_PRINT'), { cwd: fx.cwd, env: fx.env })
+    assert.equal(json.code, 0, json.stderr)
+    assert.ok(json.stdout.split('\n').filter(Boolean).map(JSON.parse).some((entry) => entry.type === 'agent_settled'))
+    const print = await run(process.execPath, piArgs(fx, '-p', '--no-approve', '/setup-pstack'), { cwd: fx.cwd, env: fx.env })
+    assert.equal(print.code, 0, print.stderr)
+    console.log(`Pi ${requiredVersion}: packed discovery, mode, 22 playbook reads, setup, checklist, operator choice, session, delegation, retry, abort, worktree, heartbeat, JSON and print checks passed.`)
+  } finally {
+    try { await pi?.close() } finally { await fx.close() }
   }
-
-  const requiredFiles = [
-    "package/extensions/pstack-pi-adaptor.ts",
-    "package/docs/harness/pi.md",
-    "package/agents/poteto-agent.md",
-    "package/agents/comment-sicko.md",
-    "package/upstream/manifest.json",
-    "package/skills/poteto-mode/SKILL.md",
-    "package/skills/deslop/SKILL.md",
-    "package/skills/control-cli/SKILL.md",
-    "package/skills/control-ui/SKILL.md",
-  ];
-  const entrySet = new Set(tarList);
-  for (const file of requiredFiles) {
-    if (!entrySet.has(file)) throw new Error(`Missing required file in tarball: ${file}`);
-  }
-
-  const extractDir = join(workDir, "extracted");
-  mkdirSync(extractDir, { recursive: true });
-  run("tar", ["-xzf", tarballPath, "-C", extractDir], workDir);
-  const pkgRoot = join(extractDir, "package");
-  if (!existsSync(join(pkgRoot, "package.json"))) {
-    throw new Error("Extracted package.json missing");
-  }
-
-  const pkgJson = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"));
-  const declaredExts = (pkgJson.pi?.extensions ?? []).map((p) => join(pkgRoot, p));
-  const declaredSkills = (pkgJson.pi?.skills ?? []).map((p) => join(pkgRoot, p));
-  if (declaredExts.length === 0 || declaredSkills.length === 0) {
-    throw new Error("package.json pi.extensions or pi.skills manifest is empty");
-  }
-
-  const loader = new DefaultResourceLoader({
-    cwd: pkgRoot,
-    agentDir: join(workDir, "agent"),
-    noExtensions: true,
-    noSkills: true,
-    noPromptTemplates: true,
-    noThemes: true,
-    additionalExtensionPaths: declaredExts,
-    additionalSkillPaths: declaredSkills,
-  });
-  await loader.reload();
-
-  const extResult = loader.getExtensions();
-  if (extResult.errors.length > 0) {
-    throw new Error(`Tarball extension load errors: ${JSON.stringify(extResult.errors)}`);
-  }
-  const skills = loader.getSkills().skills;
-  if (skills.length !== EXPECTED_SKILL_COUNT) {
-    throw new Error(`Expected ${EXPECTED_SKILL_COUNT} skills in tarball, found ${skills.length}`);
-  }
-
-  const targets = versions.length > 0 ? versions.map((v) => [v, installPi(v, workDir)]) : [["pinned", PINNED_CLI]];
-  for (const [label, cli] of targets) await runInstalledPackage(pkgRoot, workDir, cli, label);
-
-  if (tarballOut) {
-    mkdirSync(dirname(tarballOut), { recursive: true });
-    copyFileSync(tarballPath, tarballOut);
-  }
-
-  console.log(
-    `OK tarball smoke test passed (${tarList.length} files, 0 extension errors, ${skills.length} skills discovered; pi install + real delegation outside the checkout on Pi ${targets.map(([label]) => label).join(", ")})`,
-  );
-} finally {
-  rmSync(workDir, { recursive: true, force: true });
 }
+
+await main()

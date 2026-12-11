@@ -4,6 +4,8 @@ description: "Check a TLA+ model with TLC or a Lean 4 proof and draw it as Merma
 disable-model-invocation: true
 ---
 
+In Pi, read [the Pi adaptor guide](../../docs/harness/pi.md) before following this skill. It maps host names and identifies unavailable operations.
+
 # Statechart
 
 Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the operator's words.

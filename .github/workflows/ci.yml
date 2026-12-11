@@ -66,7 +66,7 @@ jobs:
       - name: Test with coverage
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.primary == true }}
         run: npm run test:coverage
-      - name: Verify Claude Code parity and Pi doc compliance
+      - name: Validate the atlas coverage table
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.primary == true }}
         run: npm run parity:verify
       - name: Test compatibility

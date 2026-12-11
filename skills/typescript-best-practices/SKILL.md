@@ -5,6 +5,8 @@ paths: ["**/*.ts", "**/*.tsx"]
 disable-model-invocation: true
 ---
 
+In Pi, read [the Pi adaptor guide](../../docs/harness/pi.md) before following this skill. It maps host names and identifies unavailable operations.
+
 # TypeScript best practices
 
 Apply the **type-system-discipline** principle skill first.
