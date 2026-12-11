@@ -4,9 +4,9 @@ description: "Keep a reviewable decision trail for long-running or unattended wo
 disable-model-invocation: true
 ---
 
-# Show me your work
+In Pi, read [the Pi adaptor guide](../../docs/harness/pi.md) before following this skill. It maps host names and identifies unavailable operations.
 
-In Pi, read [the Pi adapter](../../docs/harness/pi.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Pi.
+# Show me your work
 
 Keep one canonical log.
 

@@ -4,6 +4,8 @@ description: "Catch the user up on what changed in this chat since their last me
 disable-model-invocation: true
 ---
 
+In Pi, read [the Pi adaptor guide](../../docs/harness/pi.md) before following this skill. It maps host names and identifies unavailable operations.
+
 # Ketchup
 
 Catch the user up on what changed in this chat since the last message they wrote before `/ketchup`, and help them understand each change, not only where it stands. Then lay out every call waiting on them so they can make it from your reply alone. Notifications and subagent results are not their messages. Assume the user remembers their last message and nothing after it.

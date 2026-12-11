@@ -6,9 +6,9 @@ description: >-
   when exposing that UI on Tailscale.
 disable-model-invocation: true
 ---
-# How to make a bot UI
 
-In Pi, read [the Pi adapter](../../docs/harness/pi.md) once per session before you follow this skill. It maps the Cursor names in pstack skills to Pi.
+In Pi, read [the Pi adaptor guide](../../docs/harness/pi.md) before following this skill. It maps host names and identifies unavailable operations.
+# How to make a bot UI
 
 Build a page the user clicks. A server on this computer POSTs JSON to a webhook routine. The bot wakes with that JSON. Keep the sender key on the server. Do not put the sender key in the browser, in chat, or in this skill.
 

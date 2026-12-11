@@ -1,5 +1,47 @@
 # Changelog
 
+## [Unreleased]
+
+## [3.0.0-dev.3]
+
+- The README now leads with installing from Git: `pi install git:github.com/just-joshn/pstack-pi-adaptor`, with project scope, pinning, update, and removal.
+- All 46 atlas rows now count toward parity: 28 verified and 18 approved differences, with none blocked.
+- Fixed `npm run test:package -- --tarball-out <path> <version>...`, which the npm staging workflow runs. It treated `--tarball-out` as a Pi version and failed. It now packs once, keeps the tarball at the given path, and replays that tarball on each Pi version.
+- The coverage table now rests on a branch ledger, `docs/branch-ledger.md`. It lists all 301 branches the atlas draws and 17 source-level steps, each with a replay on Pi and the Claude Code reference, a named test, or an approved difference. `npm run parity:verify -- <atlas>` fails when a branch is missing or a row claims more than its branches earn.
+- `docs/approved-differences.md` records the nine differences from the reference that the operator approved: D1 to D9.
+- The replay runner adds a stateful fake forge with `replies`, extra fake CLIs, worker transcript search, panel seats, and calls compared in any order for parallel owners.
+
+## [3.0.0-dev.2]
+
+- Added `pstack_loop_start`, which lets the agent arm the in-session heartbeat when a playbook calls for `/loop`.
+- A background worker that nobody collected reports its result to the parent once the parent is idle, which starts a turn. A result that `wait` collects never wakes the parent.
+- `pstack_delegate` accepts an optional `model` for one worker. An unavailable model falls back to the role's model, and a judge from the parent's vendor falls back to the judge pool.
+- `/setup-pstack` applies the upstream rules for settings from older setups and names each replaced value.
+- Added `npm run replay`, which replays scripted playbook branches through the packed Pi extension and the pinned Claude Code adaptor and compares their effects, and `scripts/compare-instructions.mjs`, which compares the instructions each host delivers.
+- Setup and delegation accept model IDs with colons, including IDs from older role settings.
+- Delegation uses a Fable model explicitly chosen for a non-panel role.
+- Read-only worker transcripts stay reachable after cloning or forking a Pi session.
+- Removed the 32-turn cutoff for delegates. The 15-minute execution deadline still applies.
+- Settings from earlier releases load again, including an empty cross-judge pool, one model string per role, and an `unlimited` budget, which reads as `large`. An unreadable settings file produces an error that names it, and `/setup-pstack` still opens from defaults so the file can be replaced.
+- After a validation error, `/setup-pstack` reopens the editor with the submitted text.
+- Setup no longer drafts or accepts `inherit-parent` or `auto` as a cross-judge. When no available model can judge, it leaves the pool empty and says so.
+- Bedrock-style Claude IDs count as Anthropic, so a Claude parent no longer gets a Claude judge.
+- Workers use the parent's runtime API key, such as `--api-key`. A worker failure includes the provider error with the key redacted.
+- Esc on a turn, an interrupted `wait`, and `/tree` no longer cancel background workers. Pi shows a notice when workers finish or when they are cancelled at session end.
+- Writable workers start in the same subdirectory of the checkout that Pi was opened in.
+- Writable delegation outside a Git repository with a commit fails before the approval dialog and leaves no directories.
+- Pstack command messages appear on stderr in print mode (`pi -p`).
+- `/pstack-loop resume` re-arms the last schedule after a stop. Heartbeat intervals accept any value from 1 second to 24 hours, such as `14400s`.
+- `/pstack-mode on|off` says when the session is not saved yet, so the setting may not be kept.
+
+## [3.0.0-dev.1]
+
+- Rebuilt the native Pi extension against pstack 0.15.51. This prerelease is for branch review while parity gaps remain open.
+- Replaced the delegate, checklist, and loop interfaces. The [Pi adaptor guide](docs/harness/pi.md) documents the new commands and tools.
+- Added branch-scoped mode and checklist state, native model setup, local SDK delegates, and a Pi-session heartbeat.
+- Native model settings use `pstack/role-settings.json`; earlier Markdown and JSON settings remain readable and are left intact.
+- Added packed replay and Claude Code fixture comparison. See `docs/atlas-coverage.md` for parity verdicts and open gaps.
+
 ## [2.0.0] - Unreleased
 
 BREAKING CHANGES:

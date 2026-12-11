@@ -1,264 +1,107 @@
-#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { atlasBranches } from './atlas-branches.mjs'
+import { loadModules } from './scenarios/index.mjs'
 
-// Verifies parity/claude-code-parity.json and parity/pi-doc-compliance.json against evidence:
-// reference quotes at their cited lines, adapter phrases, pinned Pi doc quotes, implementation files, tagged tests
-// that passed in the last Vitest run, and repository checks. Renders parity/PARITY.md and parity/DOC-COMPLIANCE.md.
-//
-//   node scripts/verify-parity.mjs            check, and fail if the committed matrices are stale
-//   node scripts/verify-parity.mjs --write    check, and rewrite the matrices
-//
-// Run `npm run test:coverage` first; it writes reports/vitest-results.json.
-
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const PI_PACKAGE = join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent");
-const PARITY = join(ROOT, "parity", "claude-code-parity.json");
-const COMPLIANCE = join(ROOT, "parity", "pi-doc-compliance.json");
-const RESULTS = join(ROOT, "reports", "vitest-results.json");
-const ADAPTER_DOC = readFileSync(join(ROOT, "docs", "harness", "pi.md"), "utf8");
-const REFERENCES = {
-  adapter: "upstream/reference/claude-code.md",
-  generator: "upstream/reference/generate-pstack-harness-trees.mjs",
-};
-const TAG = /\[([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\]/g;
-const write = process.argv.includes("--write");
-
-function readJson(path) {
-  return JSON.parse(readFileSync(path, "utf8"));
+const base = new URL('../', import.meta.url)
+const table = readFileSync(new URL('docs/atlas-coverage.md', base), 'utf8')
+const rows = [...table.matchAll(/^\| `([^`]+)`[^|]* \|.*\*\*(Verified|Approved difference|Blocked)\*\*/gm)]
+const counts = { Verified: 0, 'Approved difference': 0, Blocked: 0 }
+const [atlas, flag, ledgerPath] = process.argv.slice(2)
+if (atlas) {
+  const html = readFileSync(atlas, 'utf8')
+  const sections = [...html.matchAll(/<section id="([^"]+)"/g)].map((match) => match[1])
+  assert.deepEqual([...new Set(rows.map((row) => row[1]))], sections)
+  const playbooks = readdirSync(new URL('skills/poteto-mode/playbooks/', base)).map((file) => file.replace(/\.md$/, ''))
+  for (const name of playbooks) assert.ok(sections.includes(name), `Missing playbook in atlas: ${name}`)
+} else {
+  assert.equal(new Set(rows.map((row) => row[1])).size, 40, 'Atlas section coverage')
+}
+assert.equal(rows.length, 46, 'Includes the default role table and five principle subsections')
+for (const row of rows) counts[row[2]]++
+// Every repository path a verdict cites as evidence must exist, so a verdict cannot point at a missing check.
+const cited = (text) => [...text.matchAll(/`((?:scripts|test|src|docs)\/[^`\s]+?)(?::\d+)?`/g)].map((match) => match[1])
+for (const line of table.split('\n').filter((value) => /\*\*(Verified|Approved difference|Blocked)\*\*/.test(value))) {
+  for (const path of cited(line.split(' | ').at(-1) ?? '')) assert.ok(existsSync(new URL(path, base)), `Cited evidence is missing: ${path}`)
 }
 
-function quoteAt(file, lines, quote) {
-  const path = join(ROOT, REFERENCES[file] ?? file);
-  if (!existsSync(path)) return `reference file ${file} is missing`;
-  const [start, end = start] = lines.split("-").map(Number);
-  const text = readFileSync(path, "utf8").split("\n").slice(start - 1, end).join("\n");
-  return text.includes(quote) ? undefined : `quote not found at ${REFERENCES[file] ?? file}:${lines}: ${quote}`;
+// Branch accounting. Every branch the atlas draws must be replayed by a scenario that `covers` it, or listed in its
+// module's `accounted` entries. A blocked branch, or a difference the operator has not approved, keeps the row from
+// counting as parity.
+// `replay` in an accounted entry names scenarios in other rows that drive this branch, such as a route into a playbook.
+const statuses = ['replay', 'test', 'reference', 'blocked', 'difference']
+const rank = { Blocked: 0, 'Approved difference': 1, Verified: 2 }
+// An approval names a decision the operator made, recorded in docs/approved-differences.md.
+const decisions = new Set(
+  [...readFileSync(new URL('docs/approved-differences.md', base), 'utf8').matchAll(/^\| (D\d+) \| Approved /gm)].map((match) => match[1])
+)
+function checkEntry(where, entry, scenarioIds) {
+  assert.ok(statuses.includes(entry.status), `${where}: unknown status ${entry.status}.`)
+  assert.ok(entry.evidence, `${where}: give the evidence.`)
+  for (const path of cited(entry.evidence)) assert.ok(existsSync(new URL(path, base)), `Cited evidence is missing: ${path}`)
+  if (entry.status === 'test') assert.ok(cited(entry.evidence).length, `${where}: name the test file.`)
+  if (entry.status === 'replay')
+    for (const id of entry.evidence.split(/,\s*/)) assert.ok(scenarioIds.has(id), `${where}: no scenario ${id}.`)
+  if (entry.approved) assert.ok(decisions.has(entry.approved), `${where}: no recorded decision ${entry.approved}.`)
+  assert.ok(!entry.approved || entry.status === 'difference', `${where}: only a difference is approved.`)
 }
-
-function piDocHas(file, quote) {
-  const path = join(PI_PACKAGE, file);
-  if (!existsSync(path)) return `pinned Pi doc ${file} is missing`;
-  return readFileSync(path, "utf8").includes(quote) ? undefined : `pinned Pi ${file} does not contain: ${quote}`;
+const earns = (status, entry, earned) => {
+  if (status === 'blocked' || (status === 'difference' && !entry.approved)) return 'Blocked'
+  if (status === 'difference' && earned === 'Verified') return 'Approved difference'
+  return earned
 }
-
-function loadTestResults() {
-  if (!existsSync(RESULTS)) throw new Error(`${RESULTS} is missing. Run npm run test:coverage first.`);
-  const report = readJson(RESULTS);
-  const passed = new Map();
-  const failed = new Set();
-  for (const file of report.testResults ?? []) {
-    for (const test of file.assertionResults ?? []) {
-      for (const [, tag] of test.title.matchAll(TAG)) {
-        if (test.status === "passed") passed.set(tag, [...(passed.get(tag) ?? []), test.title]);
-        else failed.add(tag);
+if (atlas) {
+  const branches = Object.groupBy(atlasBranches(readFileSync(atlas, 'utf8')), (branch) => branch.section)
+  const modules = await loadModules()
+  const scenarioIds = new Set([...modules.values()].flatMap(({ scenarios }) => scenarios.map((item) => `${item.row}/${item.branch}`)))
+  const ledger = []
+  const mismatches = []
+  for (const [section, list] of Object.entries(branches)) {
+    const module = modules.get(section)
+    const known = new Set(list.map((branch) => branch.id))
+    const replayed = new Map()
+    for (const scenario of module?.scenarios ?? []) {
+      for (const id of scenario.covers ?? []) {
+        assert.ok(known.has(id), `${section}/${scenario.branch} covers ${id}, which the atlas does not draw.`)
+        replayed.set(id, [...(replayed.get(id) ?? []), `${section}/${scenario.branch}`])
       }
     }
+    const accounted = new Map()
+    for (const entry of module?.accounted ?? []) {
+      assert.ok(known.has(entry.branch), `${section} accounts for ${entry.branch}, which the atlas does not draw.`)
+      checkEntry(`${section} ${entry.branch}`, entry, scenarioIds)
+      accounted.set(entry.branch, entry)
+    }
+    let earned = 'Verified'
+    for (const branch of list) {
+      const entry = accounted.get(branch.id)
+      const how = replayed.get(branch.id)
+      assert.ok(how || entry, `${section}: atlas branch ${branch.id} "${branch.text}" is not replayed or accounted for.`)
+      const status = how ? 'replay' : entry.status
+      earned = earns(status, entry, earned)
+      ledger.push({ section, branch, status, evidence: how ? how.join(', ') : entry.evidence, approved: entry?.approved })
+    }
+    // Source-level steps the atlas does not draw as branches still count toward the row's verdict.
+    for (const entry of module?.sourceLevel ?? []) {
+      checkEntry(`${section} source "${entry.branch}"`, entry, scenarioIds)
+      earned = earns(entry.status, entry, earned)
+      ledger.push({ section, branch: { id: 'source', text: entry.branch }, status: entry.status, evidence: entry.evidence, approved: entry.approved })
+    }
+    for (const row of rows.filter((item) => item[1] === section))
+      if (rank[row[2]] > rank[earned]) mismatches.push(`${section} is marked ${row[2]}, but its branches earn ${earned}.`)
   }
-  return { passed, failed, total: report.numTotalTests, failures: report.numFailedTests, success: report.success };
+  const tally = Object.groupBy(ledger, (item) => item.status)
+  console.log(JSON.stringify(Object.fromEntries(Object.entries(tally).map(([key, value]) => [key, value.length]))))
+  if (flag === '--ledger' && ledgerPath) {
+    const lines = ledger.map(
+      ({ section, branch, status, evidence, approved }) =>
+        `| \`${section}\` | \`${branch.id}\` | ${branch.text.replaceAll('|', '\\|')} | ${status}${approved ? ` (approved ${approved})` : ''} | ${evidence.replaceAll('|', '\\|')} |`
+    )
+    writeFileSync(
+      new URL(ledgerPath, base),
+      `# Atlas branch ledger\n\nGenerated by \`npm run parity:verify -- <atlas> --ledger docs/branch-ledger.md\`. Each row is one branch the atlas draws: an exit from a decision node, or an end node. A \`replay\` branch is compared on Pi and the Claude Code reference by the named scenarios. Every other status cites its evidence.\n\n| Row | Branch | Atlas | Status | Evidence |\n| --- | --- | --- | --- | --- |\n${lines.join('\n')}\n`
+    )
+  }
+  assert.deepEqual(mismatches, [], 'Row verdicts claim more than their branches earn.')
 }
-
-const checkCache = new Map();
-function runCheck(name) {
-  if (checkCache.has(name)) return checkCache.get(name);
-  const scripts = {
-    "generate-check": ["scripts/generate-pstack-pi-adaptor.mjs", "--check"],
-    "pack-smoke": ["scripts/smoke-package.mjs"],
-  };
-  let outcome;
-  try {
-    execFileSync(process.execPath, scripts[name], { cwd: ROOT, stdio: "pipe" });
-    outcome = undefined;
-  } catch (error) {
-    outcome = `check ${name} failed: ${String(error.stderr ?? error.message).trim().split("\n")[0]}`;
-  }
-  checkCache.set(name, outcome);
-  return outcome;
-}
-
-function evidenceProblems(tests, checks, results) {
-  const problems = [];
-  for (const tag of tests) {
-    if (results.failed.has(tag)) problems.push(`a test tagged [${tag}] failed`);
-    else if (!results.passed.has(tag)) problems.push(`no passing test tagged [${tag}]`);
-  }
-  for (const check of checks) {
-    const problem = runCheck(check);
-    if (problem) problems.push(problem);
-  }
-  return problems;
-}
-
-function verifyParity(entry, results) {
-  const problems = [];
-  for (const field of ["id", "area", "reference", "claudeCode", "pi", "mechanism", "implementation"]) {
-    if (entry[field] === undefined) problems.push(`missing field ${field}`);
-  }
-  const { file, lines, quote } = entry.reference ?? {};
-  const quoteProblem = quoteAt(file, lines, quote);
-  if (quoteProblem) problems.push(quoteProblem);
-  for (const phrase of entry.adapterPhrases ?? []) {
-    if (!ADAPTER_DOC.includes(phrase)) problems.push(`docs/harness/pi.md lacks: ${phrase}`);
-  }
-  for (const { file: docFile, quote: docQuote } of entry.piDocQuotes ?? []) {
-    const problem = piDocHas(docFile, docQuote);
-    if (problem) problems.push(problem);
-  }
-  for (const doc of entry.piDocs ?? []) {
-    if (!existsSync(join(PI_PACKAGE, doc.split("#")[0]))) problems.push(`pinned Pi doc ${doc} is missing`);
-  }
-  for (const path of entry.implementation ?? []) {
-    if (!existsSync(join(ROOT, path))) problems.push(`implementation ${path} is missing`);
-  }
-  const tests = entry.tests ?? [];
-  const checks = entry.checks ?? [];
-  if (entry.kind === "contract") {
-    if ((entry.adapterPhrases ?? []).length === 0) problems.push("a contract requirement needs adapter phrases");
-  } else if (tests.length + checks.length === 0) {
-    problems.push("no test or check verifies this requirement");
-  }
-  problems.push(...evidenceProblems(tests, checks, results));
-  return problems;
-}
-
-function verifyCompliance(entry, results) {
-  const problems = [];
-  const quoteProblem = piDocHas(entry.source.split("#")[0], entry.quote);
-  if (quoteProblem) problems.push(quoteProblem);
-  if (!entry.applicable) {
-    if (!entry.reason) problems.push("a non-applicable requirement needs a reason");
-    return problems;
-  }
-  for (const path of entry.implementation ?? []) {
-    if (!existsSync(join(ROOT, path))) problems.push(`implementation ${path} is missing`);
-  }
-  const tests = entry.evidence?.tests ?? [];
-  const checks = entry.evidence?.checks ?? [];
-  if (tests.length + checks.length === 0) problems.push("no passing test or check is cited as evidence");
-  problems.push(...evidenceProblems(tests, checks, results));
-  return problems;
-}
-
-function percent(verified, total) {
-  return total === 0 ? 0 : Math.round((verified / total) * 10_000) / 100;
-}
-
-function cell(text) {
-  return String(text).replaceAll("|", "\\|").replaceAll("\n", " ");
-}
-
-function renderParity(parity, rows, summary) {
-  const lines = [
-    "# Claude Code adapter parity matrix",
-    "",
-    "Generated by `node scripts/verify-parity.mjs --write` from `parity/claude-code-parity.json`. Do not edit by hand.",
-    "",
-    `Reference: \`${parity.reference.repository}\` at \`${parity.reference.revision}\`, pinned copies in \`upstream/reference/\`. Pi: \`${parity.pi.package}@${parity.pi.version}\`.`,
-    "",
-    `**Parity: ${summary.verified}/${summary.total} requirements verified (${summary.percent}%).**`,
-    "",
-    "| ID | Reference | Claude Code | Pi | Mechanism | Implementation | Pi docs | Verification | Result |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-  ];
-  for (const { entry, problems } of rows) {
-    const evidence = [
-      ...(entry.tests ?? []).map((t) => `tests [${t}]`),
-      ...(entry.checks ?? []).map((c) => `check ${c}`),
-      ...(entry.kind === "contract" ? ["adapter contract"] : []),
-    ];
-    const ref = `${REFERENCES[entry.reference.file] ?? entry.reference.file}:${entry.reference.lines}`;
-    lines.push(
-      `| ${[entry.id, ref, entry.claudeCode, entry.pi, entry.mechanism, entry.implementation.join(", "), (entry.piDocs ?? []).join(", ") || "—", evidence.join("; "), problems.length === 0 ? "PASS" : `FAIL: ${problems.join("; ")}`].map(cell).join(" | ")} |`,
-    );
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-function renderCompliance(compliance, rows, summary) {
-  const lines = [
-    "# Pi documentation compliance matrix",
-    "",
-    "Generated by `node scripts/verify-parity.mjs --write` from `parity/pi-doc-compliance.json`. Do not edit by hand.",
-    "",
-    `Pinned docs: \`@earendil-works/pi-coding-agent@${compliance.piVersion}\` (\`node_modules/@earendil-works/pi-coding-agent/docs/\`).`,
-    "",
-    `**Compliance: ${summary.verified}/${summary.applicable} applicable requirements verified (${summary.percent}%). ${summary.notApplicable} not applicable.**`,
-    "",
-    "| ID | Source | Requirement | Applies | Implementation | Evidence | Result |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
-  ];
-  for (const { entry, problems } of rows) {
-    const evidence = entry.applicable
-      ? [
-          ...(entry.evidence?.tests ?? []).map((t) => `tests [${t}]`),
-          ...(entry.evidence?.checks ?? []).map((c) => `check ${c}`),
-        ].join("; ")
-      : `N/A: ${entry.reason}`;
-    lines.push(
-      `| ${[entry.id, entry.source, entry.requirement, entry.applicable ? "yes" : "no", (entry.implementation ?? []).join(", ") || "—", evidence, problems.length === 0 ? "PASS" : `FAIL: ${problems.join("; ")}`].map(cell).join(" | ")} |`,
-    );
-  }
-  return `${lines.join("\n")}\n`;
-}
-
-function syncMarkdown(path, content, failures) {
-  if (write) {
-    writeFileSync(path, content);
-    return;
-  }
-  if (!existsSync(path) || readFileSync(path, "utf8") !== content) {
-    failures.push(`${path.replace(`${ROOT}/`, "")} is stale. Run node scripts/verify-parity.mjs --write.`);
-  }
-}
-
-function main() {
-  const failures = [];
-  const results = loadTestResults();
-  if (!results.success || results.failures > 0) failures.push(`${results.failures} tests failed in the last run`);
-  const parity = readJson(PARITY);
-  const piVersion = readJson(join(PI_PACKAGE, "package.json")).version;
-  if (piVersion !== parity.pi.version) failures.push(`installed Pi ${piVersion} is not the pinned ${parity.pi.version}`);
-  const upstream = readJson(join(ROOT, "upstream", "manifest.json"));
-  if (upstream.revision !== parity.reference.revision) failures.push("parity reference revision differs from upstream/manifest.json");
-
-  const parityRows = parity.requirements.map((entry) => ({ entry, problems: verifyParity(entry, results) }));
-  const ids = parity.requirements.map((e) => e.id);
-  if (new Set(ids).size !== ids.length) failures.push("duplicate parity requirement IDs");
-  const paritySummary = { total: parityRows.length, verified: parityRows.filter((r) => r.problems.length === 0).length };
-  paritySummary.percent = percent(paritySummary.verified, paritySummary.total);
-
-  const compliance = readJson(COMPLIANCE);
-  if (compliance.piVersion !== parity.pi.version) failures.push("compliance matrix is not for the pinned Pi version");
-  const complianceRows = compliance.requirements.map((entry) => ({ entry, problems: verifyCompliance(entry, results) }));
-  const applicable = complianceRows.filter((r) => r.entry.applicable);
-  const docSummary = {
-    applicable: applicable.length,
-    notApplicable: complianceRows.length - applicable.length,
-    verified: applicable.filter((r) => r.problems.length === 0).length,
-  };
-  docSummary.percent = percent(docSummary.verified, docSummary.applicable);
-  const naProblems = complianceRows.filter((r) => !r.entry.applicable && r.problems.length > 0);
-
-  for (const { entry, problems } of [...parityRows, ...complianceRows]) {
-    for (const problem of problems) failures.push(`${entry.id}: ${problem}`);
-  }
-  syncMarkdown(join(ROOT, "parity", "PARITY.md"), renderParity(parity, parityRows, paritySummary), failures);
-  syncMarkdown(join(ROOT, "parity", "DOC-COMPLIANCE.md"), renderCompliance(compliance, complianceRows, docSummary), failures);
-
-  const report = {
-    upstreamRevision: parity.reference.revision,
-    piVersion,
-    tests: { total: results.total, failed: results.failures },
-    parity: paritySummary,
-    docCompliance: { ...docSummary, notApplicableWithProblems: naProblems.length },
-    status: failures.length === 0 && paritySummary.percent === 100 && docSummary.percent === 100 ? "PASS" : "FAIL",
-    failures,
-  };
-  console.log(JSON.stringify(report, null, 2));
-  if (report.status !== "PASS") process.exit(1);
-}
-
-main();
+console.log(JSON.stringify(counts))
