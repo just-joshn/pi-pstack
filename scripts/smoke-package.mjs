@@ -244,7 +244,8 @@ async function checkDelegation(pi, fx, packageRoot, answer) {
   assert.ok(initial?.id)
   const transcript = await readFile(initial.file, 'utf8')
   assert.match(transcript, /Read .*worker\.md before anything else\./)
-  assert.ok(transcript.includes(packageRoot))
+  // The transcript is JSON lines, so a Windows path appears with each backslash escaped.
+  assert.ok(transcript.includes(JSON.stringify(packageRoot).slice(1, -1)))
   const { sessionFile } = await pi.command('get_state')
   await pi.command('new_session')
   await pi.command('switch_session', { sessionPath: sessionFile })
