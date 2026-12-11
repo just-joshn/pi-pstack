@@ -42,7 +42,7 @@ function openai(request: FixtureRequest, result: FixtureReply, response: ServerR
   )
 }
 
-function anthropic(request: FixtureRequest, result: FixtureReply, response: ServerResponse) {
+function anthropic(request: FixtureRequest, result: FixtureReply, response: ServerResponse, id: number) {
   const usage = {
     ['input_tokens']: 1,
     ['output_tokens']: 1,
@@ -50,7 +50,7 @@ function anthropic(request: FixtureRequest, result: FixtureReply, response: Serv
     ['cache_read_input_tokens']: 0
   }
   const message = {
-    id: 'msg_fixture',
+    id: `msg_fixture_${id}`,
     type: 'message',
     model: request.model,
     role: 'assistant',
@@ -60,7 +60,7 @@ function anthropic(request: FixtureRequest, result: FixtureReply, response: Serv
   }
   const content = result.calls?.map(({ name, args }, index) => ({
     type: 'tool_use',
-    id: `toolu_fixture_${index}`,
+    id: `toolu_fixture_${id}_${index}`,
     name,
     input: args
   })) ?? [{ type: 'text', text: result.text }]
@@ -146,7 +146,7 @@ function fixtureServer(reply: Reply, requests: FixtureRequest[], events: EventEm
         .end(JSON.stringify({ error: { message: result.error } }))
       return
     }
-    if (route === '/v1/messages') anthropic(payload, result, response)
+    if (route === '/v1/messages') anthropic(payload, result, response, requests.length)
     else openai(payload, result, response, requests.length)
   }
   return createServer((request, response) => {
