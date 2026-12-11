@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
-import { access, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 import { fixture, piArgs, rpc, run } from './pi-fixture.mjs'
 
 const role = 'swarm workers'
@@ -9,7 +12,13 @@ const denied = 'PSTACK_PRIVATE_FILE_MUST_NOT_ESCAPE'
 const workerPath = 'probe.txt'
 const ancestor = process.cwd()
 const installedVersion = JSON.parse(await readFile('node_modules/@earendil-works/pi-coding-agent/package.json')).version
-const requiredVersion = process.argv[2] ?? installedVersion
+// Usage: test:package -- [--tarball <tgz>] [--tarball-out <tgz>] [version ...]. Several versions share one packed
+// tarball, which --tarball-out keeps for publishing.
+const { values: options, positionals: versions } = parseArgs({
+  allowPositionals: true,
+  options: { tarball: { type: 'string' }, 'tarball-out': { type: 'string' } }
+})
+const requiredVersion = versions[0] ?? installedVersion
 const npmArgs = process.env.npm_execpath
 let installedRoot
 const tools = (name, args) => ({ calls: [{ name, args }] })
@@ -83,18 +92,24 @@ function toolEvents(records, tool) {
 }
 const toolText = (records, tool) => JSON.stringify(toolEvents(records, tool))
 
+async function pack(npm, directory) {
+  const packed = await npm(['pack', '--ignore-scripts', '--pack-destination', directory], ancestor)
+  assert.equal(packed.code, 0, packed.stderr)
+  const archives = (await readdir(directory)).filter((file) => file.endsWith('.tgz'))
+  assert.equal(archives.length, 1, 'Expected exactly one tarball in the pack directory.')
+  return join(directory, archives[0])
+}
+
 async function installPacked(fx) {
   assert.ok(npmArgs, 'Run through npm run test:package so the npm CLI path is available.')
   const npm = (args, cwd) => run(process.execPath, [npmArgs, ...args], { cwd, env: fx.env })
-  const packed = await npm(['pack', '--ignore-scripts', '--pack-destination', fx.root], ancestor)
-  assert.equal(packed.code, 0, packed.stderr)
-  const archives = (await readdir(fx.root)).filter((file) => file.endsWith('.tgz'))
-  assert.equal(archives.length, 1, 'Expected exactly one tarball in the fixture directory.')
+  const archive = options.tarball ?? (await pack(npm, fx.root))
+  if (options['tarball-out']) await copyFile(archive, resolve(options['tarball-out']))
   const { name } = JSON.parse(await readFile(join(ancestor, 'package.json'), 'utf8'))
   const install = join(fx.root, 'installed')
   await mkdir(install)
   await writeFile(join(install, 'package.json'), '{"name":"pstack-package-test","private":true}\n')
-  const installed = await npm(['install', '--ignore-scripts', '--omit=peer', '--no-audit', '--no-fund', join(fx.root, archives[0])], install)
+  const installed = await npm(['install', '--ignore-scripts', '--omit=peer', '--no-audit', '--no-fund', archive], install)
   assert.equal(installed.code, 0, installed.stderr)
   if (requiredVersion !== installedVersion) {
     const host = join(fx.root, 'pi-host')
@@ -322,4 +337,20 @@ async function main() {
   }
 }
 
-await main()
+if (versions.length > 1) {
+  assert.ok(npmArgs, 'Run through npm run test:package so the npm CLI path is available.')
+  const directory = await mkdtemp(join(tmpdir(), 'pstack-pack-'))
+  try {
+    const npm = (args, cwd) => run(process.execPath, [npmArgs, ...args], { cwd, env: process.env })
+    const archive = options.tarball ? resolve(options.tarball) : await pack(npm, directory)
+    if (options['tarball-out']) await copyFile(archive, resolve(options['tarball-out']))
+    for (const version of versions) {
+      const child = spawnSync(process.execPath, [process.argv[1], '--tarball', archive, version], { stdio: 'inherit' })
+      assert.equal(child.status, 0, `The packed replay failed on Pi ${version}.`)
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+} else {
+  await main()
+}

@@ -4,6 +4,8 @@
 
 ## [3.0.0-dev.3]
 
+- All 46 atlas rows now count toward parity: 28 verified and 18 approved differences, with none blocked.
+- Fixed `npm run test:package -- --tarball-out <path> <version>...`, which the npm staging workflow runs. It treated `--tarball-out` as a Pi version and failed. It now packs once, keeps the tarball at the given path, and replays that tarball on each Pi version.
 - The coverage table now rests on a branch ledger, `docs/branch-ledger.md`. It lists all 301 branches the atlas draws and 17 source-level steps, each with a replay on Pi and the Claude Code reference, a named test, or an approved difference. `npm run parity:verify -- <atlas>` fails when a branch is missing or a row claims more than its branches earn.
 - `docs/approved-differences.md` records the nine differences from the reference that the operator approved: D1 to D9.
 - The replay runner adds a stateful fake forge with `replies`, extra fake CLIs, worker transcript search, panel seats, and calls compared in any order for parallel owners.
