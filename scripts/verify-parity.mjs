@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 
 const base = new URL('../', import.meta.url)
 const table = readFileSync(new URL('docs/atlas-coverage.md', base), 'utf8')
@@ -17,4 +17,11 @@ if (atlas) {
 }
 assert.equal(rows.length, 46, 'Includes the default role table and five principle subsections')
 for (const row of rows) counts[row[2]]++
+// Every repository path a verdict cites as evidence must exist, so a verdict cannot point at a missing check.
+for (const line of table.split('\n').filter((value) => /\*\*(Verified|Approved difference|Blocked)\*\*/.test(value))) {
+  const verdict = line.split(' | ').at(-1) ?? ''
+  for (const [, path] of verdict.matchAll(/`((?:scripts|test|src|docs)\/[^`\s]+?)(?::\d+)?`/g)) {
+    assert.ok(existsSync(new URL(path, base)), `Cited evidence is missing: ${path}`)
+  }
+}
 console.log(JSON.stringify(counts))
