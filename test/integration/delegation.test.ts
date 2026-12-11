@@ -192,6 +192,29 @@ it('cancels a delegate without losing its identity on the parent branch', async 
   }
 })
 
+it('returns a delegate result after 40 successful tool calls', async () => {
+  const fileCount = 40
+  const files = Array.from({ length: fileCount }, (_, index) => `input-${index}.txt`)
+  const fx = await fixture((request) => {
+    const { user } = messages(request)
+    if (!user.includes('WORKER_RESEARCH')) return respond(request)
+    const results = request.messages.filter((message) => message.role === 'tool')
+    const next = files[results.length]
+    if (next) return call('read', { path: next })
+    return { text: `Read all ${fileCount} files. Last result: ${JSON.stringify(results.at(-1)?.content)}` }
+  })
+  const { session } = await createFixtureSession(fx)
+  try {
+    await Promise.all(files.map((file) => writeFile(join(fx.cwd, file), `Contents of ${file}`)))
+    await session.prompt('PARENT_RESEARCH')
+    expect(session.getLastAssistantText()).toContain(`Read all ${fileCount} files.`)
+    expect(session.getLastAssistantText()).toContain(`Contents of ${files.at(-1)}`)
+  } finally {
+    session.dispose()
+    await fx.close()
+  }
+})
+
 it('starts two isolated worker sessions before either is allowed to finish', async () => {
   const lanes = ['A', 'B']
   const arrived = new Set<string>()

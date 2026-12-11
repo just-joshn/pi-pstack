@@ -1,32 +1,30 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
-import { lstat, mkdir, realpath } from 'node:fs/promises'
+import { mkdir, realpath, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import {
-  type ExtensionAPI,
-  type ExtensionContext,
-  getAgentDir,
-  SessionManager,
-  truncateHead
-} from '@earendil-works/pi-coding-agent'
+import { type ExtensionAPI, type ExtensionContext, SessionManager, truncateHead } from '@earendil-works/pi-coding-agent'
 import { type Static, Type } from 'typebox'
-import { Value } from 'typebox/value'
 import { availableModels, modelDefaultsVersion, modelId, readModels, roles, selectModel } from './models.ts'
-import { isWithin, type Outcome, runWorker, workerWorktree } from './worker-session.ts'
+import { type Outcome, runWorker, workerWorktree, worktreeSource } from './worker-session.ts'
+import {
+  accessModes,
+  kinds,
+  type StoredWorkerRef,
+  transcriptLocator,
+  type WorkerRef,
+  workerEntry,
+  workerIdPattern,
+  workerRefs,
+  workerRoot
+} from './worker-refs.ts'
 import { enumSchema, safeDisplay, textResult } from './workflow.ts'
 
-const workerEntry = 'pstack.worker.v1'
 const maxActive = 6
 const maxSessionWorkers = 64
-const maxWorkerFileBytes = 16_000_000
 const workerDeadlineMs = 900_000
 const startDeadlineMs = 150_000
 const shutdownGraceMs = 3000
-const identifier = /^[a-f0-9-]{36}$/
-const fileName = /^[0-9TZ_a-f.-]{10,95}\.jsonl$/
-const accessModes = ['read', 'worktree'] as const
-const kinds = ['poteto-agent', 'general', 'comment-sicko'] as const
 const delegates = Type.Object(
   {
     brief: Type.String({ minLength: 1, maxLength: 16_000 }),
@@ -38,18 +36,10 @@ const delegates = Type.Object(
     kind: Type.Optional(enumSchema(kinds)),
     access: Type.Optional(enumSchema(accessModes)),
     base: Type.Optional(Type.String({ pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$' })),
-    resume: Type.Optional(Type.String({ pattern: identifier.source }))
+    resume: Type.Optional(Type.String({ pattern: workerIdPattern.source }))
   },
   { additionalProperties: false }
 )
-
-const workerRef = Type.Object({
-  id: Type.String({ pattern: identifier.source }),
-  access: enumSchema(accessModes),
-  kind: enumSchema(kinds),
-  file: Type.String({ pattern: fileName.source })
-})
-type WorkerRef = Static<typeof workerRef>
 
 interface Job {
   controller: AbortController
@@ -58,39 +48,20 @@ interface Job {
   outcome?: Outcome
 }
 
-function workerRefs(ctx: ExtensionContext): WorkerRef[] {
-  return ctx.sessionManager.getBranch().flatMap((entry) => {
-    if (entry.type !== 'custom' || entry.customType !== workerEntry) return []
-    return Value.Check(workerRef, entry.data) ? [entry.data] : []
-  })
-}
-
-function workerRoot(ctx: ExtensionContext): string {
-  const owner = createHash('sha256')
-    .update(ctx.cwd)
-    .update('\0')
-    .update(ctx.sessionManager.getSessionId())
-    .digest('hex')
-  return join(getAgentDir(), 'pstack', 'delegates', owner)
-}
-
 async function resumeReadWorker(
   ctx: ExtensionContext,
   ref: WorkerRef,
   cwd: string,
-  destination: string
+  destination: string,
+  signal: AbortSignal
 ): Promise<SessionManager> {
-  const home = await realpath(workerRoot(ctx))
-  const path = await realpath(join(home, ref.id, ref.file))
-  if (!isWithin(home, path)) throw new Error('Worker session escaped its storage directory.')
-  const info = await lstat(path)
-  if (!info.isFile() || info.size > maxWorkerFileBytes) throw new Error('Worker session is not a bounded regular file.')
+  const path = await transcriptLocator(ctx, signal)(ref)
+  signal.throwIfAborted()
+  if (!path) throw new Error('The worker transcript is not reachable from this session or its clone and fork parents.')
   return SessionManager.forkFrom(path, cwd, destination)
 }
 
 async function approveWorktree(ctx: ExtensionContext, signal: AbortSignal): Promise<void> {
-  if (!ctx.hasUI || !ctx.isProjectTrusted())
-    throw new Error('Writable delegation requires a trusted project and an operator dialog.')
   const approved = await ctx.ui.confirm(
     'Allow a writable local delegate?',
     'The delegate will run in a detached Git worktree. Its shell has the same OS permissions as Pi.',
@@ -135,21 +106,27 @@ async function prepareWorker(
       'No fallback delegate model remains after provider rejection. Choose another model in /setup-pstack.'
     )
   }
-  if (access === 'worktree') await approveWorktree(ctx, signal)
+  if (access === 'worktree' && (!ctx.hasUI || !ctx.isProjectTrusted()))
+    throw new Error('Writable delegation requires a trusted project and an operator dialog.')
+  const source = access === 'worktree' ? await worktreeSource(ctx.cwd, args.base ?? 'HEAD', signal) : undefined
+  if (source) await approveWorktree(ctx, signal)
   signal.throwIfAborted()
   const id = randomUUID()
-  const directory = join(workerRoot(ctx), id)
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  const cwd =
-    access === 'worktree'
-      ? await workerWorktree(ctx.cwd, directory, args.base ?? 'HEAD', signal)
-      : await realpath(ctx.cwd)
-  const session = previous
-    ? await resumeReadWorker(ctx, previous, cwd, directory)
-    : SessionManager.create(cwd, directory)
-  const file = session.getSessionFile()
-  if (!file) throw new Error('Pi did not allocate a persistent worker session.')
-  return { id, access, kind, cwd, session, file, selection, settings }
+  const parentSession = ctx.sessionManager.getSessionId()
+  const directory = join(workerRoot(ctx.cwd, parentSession), id)
+  const created = await mkdir(directory, { recursive: true, mode: 0o700 })
+  try {
+    const cwd = source ? await workerWorktree(ctx.cwd, directory, source, signal) : await realpath(ctx.cwd)
+    const session = previous
+      ? await resumeReadWorker(ctx, previous, cwd, directory, signal)
+      : SessionManager.create(cwd, directory)
+    const file = session.getSessionFile()
+    if (!file) throw new Error('Pi did not allocate a persistent worker session.')
+    return { id, access, kind, cwd, session, parentSession, file, selection, settings }
+  } catch (error) {
+    await rm(created ?? directory, { recursive: true, force: true })
+    throw error
+  }
 }
 
 async function startWorker(
@@ -158,10 +135,22 @@ async function startWorker(
   ctx: ExtensionContext,
   signal: AbortSignal,
   jobs: Map<string, Job>,
-  warnOnOldSettings: () => string
+  warnOnOldSettings: () => string,
+  closed: () => boolean
 ) {
-  const { id, access, kind, cwd, session, file, selection, settings } = await prepareWorker(args, ctx, signal, jobs)
-  pi.appendEntry(workerEntry, { id, access, kind, file: basename(file) } satisfies WorkerRef)
+  const { id, access, kind, cwd, session, parentSession, file, selection, settings } = await prepareWorker(
+    args,
+    ctx,
+    signal,
+    jobs
+  )
+  pi.appendEntry(workerEntry, {
+    id,
+    access,
+    kind,
+    file: basename(file),
+    session: parentSession
+  } satisfies StoredWorkerRef)
   const controller = new AbortController()
   const deadline = AbortSignal.timeout(workerDeadlineMs)
   const result = runWorker(
@@ -186,7 +175,7 @@ async function startWorker(
   jobs.set(id, job)
   void result.then((outcome) => {
     job.outcome = outcome
-    if (ctx.hasUI && !controller.signal.aborted) ctx.ui.notify(`Pstack worker ${id}: ${outcome.state}.`)
+    if (!closed() && ctx.hasUI) ctx.ui.notify(`Pstack worker ${id}: ${outcome.state}.`)
   })
   const details = { id, cwd, file, model: modelId(selection.model), effort: selection.effort }
   const notice = selection.notice ? ` ${selection.notice}` : ''
@@ -195,37 +184,36 @@ async function startWorker(
 }
 
 async function waitForJobs(jobs: Job[], signal: AbortSignal | undefined): Promise<Outcome[]> {
-  const cancellation =
-    signal &&
-    addAbortListener(signal, () => {
-      for (const job of jobs) job.controller.abort()
-    })
+  const stopped = Promise.withResolvers<never>()
+  const listener = signal && addAbortListener(signal, () => stopped.reject(signal.reason))
   try {
-    return await Promise.all(jobs.map((job) => job.result))
+    return await Promise.race([Promise.all(jobs.map((job) => job.result)), stopped.promise])
   } finally {
-    cancellation?.[Symbol.dispose]()
+    listener?.[Symbol.dispose]()
   }
 }
 
+// Workers are background jobs, as in Claude Code: interrupting a turn or moving in /tree leaves them running.
+// Only an explicit cancel, the deadline, or the end of the Pi session stops them.
 export function registerDelegation(pi: ExtensionAPI): void {
   const jobs = new Map<string, Job>()
-  const cancelAll = async () => {
-    for (const job of jobs.values()) job.controller.abort()
+  let closed = false
+  pi.on('session_shutdown', async (_event, ctx) => {
+    closed = true
+    const active = [...jobs.values()].filter(({ outcome }) => !outcome)
+    if (active.length && ctx.hasUI)
+      ctx.ui.notify(`Pstack is cancelling ${active.length} running worker(s) as the session ends.`)
+    for (const job of active) job.controller.abort()
     await Promise.race([
-      Promise.all([...jobs.values()].map((job) => job.result)),
+      Promise.all(active.map((job) => job.result)),
       delay(shutdownGraceMs, undefined, { ref: false })
     ])
-  }
-  pi.on('session_shutdown', cancelAll)
-  pi.on('session_tree', cancelAll)
-  pi.on('agent_settled', async (event) => {
-    if (event.aborted) await cancelAll()
   })
-  registerWorkerStart(pi, jobs)
+  registerWorkerStart(pi, jobs, () => closed)
   registerWorkerQueue(pi, jobs)
 }
 
-function registerWorkerStart(pi: ExtensionAPI, jobs: Map<string, Job>): void {
+function registerWorkerStart(pi: ExtensionAPI, jobs: Map<string, Job>, closed: () => boolean): void {
   let warned = false
   const warnOnOldSettings = () => {
     if (warned) return ''
@@ -244,19 +232,22 @@ function registerWorkerStart(pi: ExtensionAPI, jobs: Map<string, Job>): void {
         throw new Error('Worker limit reached. Drain active jobs before starting more, or use a new session.')
       }
       const timeout = AbortSignal.timeout(startDeadlineMs)
-      return startWorker(pi, args, ctx, signal ? AbortSignal.any([signal, timeout]) : timeout, jobs, warnOnOldSettings)
+      const start = signal ? AbortSignal.any([signal, timeout]) : timeout
+      return startWorker(pi, args, ctx, start, jobs, warnOnOldSettings, closed)
     }
   })
 }
 
-function reportWorkers(refs: WorkerRef[], jobs: Map<string, Job>, directory: string) {
-  const lines = refs
-    .slice(-maxSessionWorkers)
-    .map(
-      ({ id, access, file }) =>
-        `${id} ${access}: ${jobs.get(id)?.outcome?.state ?? (jobs.has(id) ? 'running' : 'previous session')} (${join(directory, id, file)})`
-    )
-    .join('\n')
+async function reportWorkers(ctx: ExtensionContext, jobs: Map<string, Job>, signal?: AbortSignal) {
+  const locate = transcriptLocator(ctx, signal)
+  const rows = []
+  for (const ref of workerRefs(ctx).slice(-maxSessionWorkers)) {
+    const state = jobs.get(ref.id)?.outcome?.state ?? (jobs.has(ref.id) ? 'running' : 'previous session')
+    const path = await locate(ref).catch(() => undefined)
+    signal?.throwIfAborted()
+    rows.push(`${ref.id} ${ref.access}: ${state} (${path ?? 'transcript unavailable'})`)
+  }
+  const lines = rows.join('\n')
   const bounded = truncateHead(safeDisplay(lines), { maxBytes: 40_000, maxLines: maxSessionWorkers })
   return textResult(
     (bounded.content || 'No workers on this branch.') +
@@ -273,7 +264,7 @@ function registerWorkerQueue(pi: ExtensionAPI, jobs: Map<string, Job>): void {
       {
         action: enumSchema(['list', 'wait', 'cancel'] as const),
         ids: Type.Optional(
-          Type.Array(Type.String({ pattern: identifier.source }), {
+          Type.Array(Type.String({ pattern: workerIdPattern.source }), {
             minItems: 1,
             maxItems: maxActive,
             uniqueItems: true
@@ -283,9 +274,9 @@ function registerWorkerQueue(pi: ExtensionAPI, jobs: Map<string, Job>): void {
       { additionalProperties: false }
     ),
     async execute(_id, { action, ids }, signal, _update, ctx) {
-      const refs = workerRefs(ctx)
-      if (action === 'list') return reportWorkers(refs, jobs, workerRoot(ctx))
+      if (action === 'list') return reportWorkers(ctx, jobs, signal)
       if (!ids?.length) throw new Error('Provide the worker IDs to wait for or cancel.')
+      const refs = workerRefs(ctx)
       const selected = ids.map((id) => {
         const job = jobs.get(id)
         if (!job || !refs.some((ref) => ref.id === id))

@@ -24,6 +24,10 @@ export interface WorkerLocation {
   cwd: string
   session: SessionManager
 }
+export interface WorktreeSource {
+  commit: string
+  prefix: string
+}
 export type Outcome =
   | { state: 'complete' | 'cancelled'; text: string }
   | { state: 'failed'; text: string; modelRejected?: true }
@@ -33,36 +37,63 @@ const workerFile = new URL('skills/poteto-mode/worker.md', root)
 const modeFile = new URL('skills/poteto-mode/SKILL.md', root)
 const exec = promisify(execFile)
 const maxReadableBytes = 2_000_000
-const maxWorkerTurns = 32
 const modelRejected = /\b(model_not_found|unknown model|model [^.\n]{1,120} (?:not found|does not exist))\b/i
 const bundledSkills = fileURLToPath(new URL('skills/', root))
 const bundledGuide = fileURLToPath(new URL('docs/harness/pi.md', root))
+const maxProviderErrorChars = 2000
+const gitTimeoutMs = 30_000
+const noRepository = 'Writable delegation needs a Git repository with at least one commit.'
 
 export function isWithin(directory: string, path: string): boolean {
   const child = relative(directory, path)
   return child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child)
 }
 
-export async function workerWorktree(
-  cwd: string,
-  directory: string,
-  base: string,
-  signal: AbortSignal
-): Promise<string> {
-  const path = join(directory, 'checkout')
+function gitOptions(cwd: string, signal: AbortSignal) {
   const env = Object.fromEntries(
     ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TMPDIR', 'TEMP', 'TMP'].map((name) => [name, process.env[name]])
   )
-  const opts = { cwd, signal, env, maxBuffer: 32_768, timeout: 30_000 }
-  const { stdout } = await exec('git', ['rev-parse', '--verify', `${base}^{commit}`], opts)
-  const commit = stdout.trim()
+  return { cwd, signal, env, maxBuffer: 32_768, timeout: gitTimeoutMs }
+}
+
+// Runs before the approval dialog so a workspace that cannot host a worktree fails without asking.
+export async function worktreeSource(cwd: string, base: string, signal: AbortSignal): Promise<WorktreeSource> {
+  const opts = gitOptions(cwd, signal)
+  let prefix: string
+  let commit: string
+  try {
+    prefix = (await exec('git', ['rev-parse', '--show-prefix'], opts)).stdout.trim()
+    commit = (await exec('git', ['rev-parse', '--verify', `${base}^{commit}`], opts)).stdout.trim()
+  } catch (error) {
+    signal.throwIfAborted()
+    throw new Error(base === 'HEAD' ? noRepository : 'The base commit is not in this Git repository.', {
+      cause: error
+    })
+  }
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error('Git did not return a commit ID for the worker.')
+  return { commit, prefix }
+}
+
+// The worker starts in the same subdirectory the parent was opened in, so relative paths in a brief agree.
+export async function workerWorktree(
+  cwd: string,
+  directory: string,
+  { commit, prefix }: WorktreeSource,
+  signal: AbortSignal
+): Promise<string> {
+  const path = join(directory, 'checkout')
   await exec(
     'git',
     ['-c', `core.hooksPath=${join(directory, 'no-hooks')}`, 'worktree', 'add', '--detach', '--', path, commit],
-    opts
+    gitOptions(cwd, signal)
   )
-  return realpath(path)
+  const checkout = await realpath(path)
+  const start = await realpath(join(checkout, prefix)).catch(() => undefined)
+  if (start && isWithin(checkout, start)) return start
+  await exec('git', ['worktree', 'remove', '--force', '--', path], gitOptions(cwd, AbortSignal.timeout(gitTimeoutMs)))
+  throw new Error(
+    `The worker cannot start in ${prefix} because the base commit lacks it or links it outside the checkout.`
+  )
 }
 
 async function openWorkerFile(directory: string, candidate: string) {
@@ -146,7 +177,11 @@ async function workerResources(cwd: string, access: Access, instructions: string
   return { resourceLoader, settingsManager }
 }
 
-async function connectModel(ctx: ExtensionContext, selection: Selection, signal: AbortSignal): Promise<ModelRuntime> {
+async function connectModel(
+  ctx: ExtensionContext,
+  selection: Selection,
+  signal: AbortSignal
+): Promise<{ runtime: ModelRuntime; apiKey?: string }> {
   const agentDir = getAgentDir()
   const runtime = await ModelRuntime.create({
     authPath: join(agentDir, 'auth.json'),
@@ -164,7 +199,12 @@ async function connectModel(ctx: ExtensionContext, selection: Selection, signal:
   if (!runtime.getModel(model.provider, model.id)) {
     throw new Error(`Worker cannot use ${modelId(model)} in a separate Pi session.`)
   }
-  return runtime
+  // The parent can hold a key that exists only in memory, such as Pi's --api-key. OAuth stays with auth.json.
+  if (ctx.modelRegistry.isUsingOAuth(model)) return { runtime }
+  const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model)
+  if (!auth.ok || !auth.apiKey) return { runtime }
+  await runtime.setRuntimeApiKey(model.provider, auth.apiKey, { signal })
+  return { runtime, apiKey: auth.apiKey }
 }
 
 export async function runWorker(
@@ -178,7 +218,7 @@ export async function runWorker(
 ): Promise<Outcome> {
   const { cwd, session: sessionManager } = location
   const instructions = await instructionText(kind, signal)
-  const [{ resourceLoader, settingsManager }, modelRuntime] = await Promise.all([
+  const [{ resourceLoader, settingsManager }, { runtime: modelRuntime, apiKey }] = await Promise.all([
     workerResources(cwd, access, instructions),
     connectModel(ctx, selection, signal)
   ])
@@ -195,7 +235,8 @@ export async function runWorker(
   })
   try {
     await session.bindExtensions({})
-    return await promptWorker(session, kind, brief, signal)
+    const outcome = await promptWorker(session, kind, brief, signal)
+    return apiKey ? { ...outcome, text: outcome.text.replaceAll(apiKey, '[redacted]') } : outcome
   } finally {
     session.dispose()
   }
@@ -211,10 +252,6 @@ async function promptWorker(
     void session.abort()
   }
   signal.addEventListener('abort', abort, { once: true })
-  let turns = 0
-  const stopCounting = session.subscribe((event) => {
-    if (event.type === 'turn_end' && ++turns >= maxWorkerTurns) abort()
-  })
   try {
     signal.throwIfAborted()
     const modePath = kind === 'poteto-agent' ? `\nMode file: ${fileURLToPath(modeFile)}\n` : ''
@@ -228,13 +265,14 @@ async function promptWorker(
         text: 'The provider rejected this worker model. A fresh delegate will pick an available fallback.'
       }
     }
-    if (last?.role !== 'assistant' || last.stopReason === 'error' || last.stopReason === 'aborted') {
+    if (last?.role === 'assistant' && last.stopReason === 'error') {
+      const reason = safeDisplay(last.errorMessage ?? 'no error message').slice(0, maxProviderErrorChars)
+      return { state: 'failed', text: `Worker stopped on a provider error: ${reason}` }
+    }
+    if (last?.role !== 'assistant' || last.stopReason === 'aborted') {
       return {
         state: 'failed',
-        text:
-          turns >= maxWorkerTurns
-            ? 'Worker reached its 32-turn limit.'
-            : 'Worker did not finish a response. Check its Pi session.'
+        text: 'Worker did not finish a response. Check its Pi session.'
       }
     }
     const result = safeDisplay(session.getLastAssistantText() ?? '')
@@ -244,7 +282,6 @@ async function promptWorker(
       text: bounded.content + (bounded.truncated ? '\n[Truncated. See the worker session for the full output.]' : '')
     }
   } finally {
-    stopCounting()
     signal.removeEventListener('abort', abort)
   }
 }
