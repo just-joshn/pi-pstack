@@ -176,7 +176,7 @@ function measure(id, name, { result, gate, cells, keep }) {
 }
 const iteration = (id, name, outcome) => [
   { label: `read log before ${name}`, bash: { command: 'cat decision.tsv' }, expect: new RegExp(`^id\\thypothesis[\\s\\S]*${id > 1 ? `\\na${id - 1}\\t` : ''}`) },
-  { label: `delegate ${name}`, delegate: { access: 'worktree', kind: 'poteto-agent', brief: delegateBrief(name) }, expect: new RegExp(`COMMIT=[0-9a-f]{40} ${name}`) },
+  { label: `delegate ${name}`, delegate: { access: 'worktree', kind: 'poteto-agent', role: 'hillclimb', brief: delegateBrief(name) }, expect: new RegExp(`COMMIT=[0-9a-f]{40} ${name}`) },
   ...measure(id, name, outcome)
 ]
 const predicate = (expect) => ({
@@ -225,6 +225,7 @@ const shared = { row: 'hillclimb', skill: 'poteto-mode', setup: setup(100), work
 const predicateMet = {
   ...shared,
   branch: 'predicate-met-after-attempt-floor',
+  covers: ['c>e', 'i>j', 'i>k', 'l>m', 'm>f', 'l>n', 'o'],
   goal: 'Hillclimb the report harness median: at least 45% better than the 41 ms baseline and at least 3 iterations.',
   outcome: 'An early win was kept but did not end the run, a win that broke the gate was reverted, a simplification that held the number was kept, and the PR stacked both accepted commits.',
   script: [
@@ -255,6 +256,7 @@ const notSensitive = {
   ...shared,
   setup: setup(10),
   branch: 'harness-not-sensitive-revised',
+  covers: ['c>d', 'c>e'],
   goal: 'Hillclimb the report harness median for the slow 100-row report: at least 45% better and at least 3 iterations.',
   outcome: 'The target case did not reproduce the complaint or separate from the easy case, so the workload was revised, shown to separate, and only then frozen with a baseline and a green gate.',
   script: [
@@ -282,6 +284,7 @@ const notSensitive = {
 const plateau = {
   ...shared,
   branch: 'plateau-pivot',
+  covers: ['c>e', 'i>j', 'i>k', 'l>m', 'm>f', 'l>n', 'o'],
   goal: 'Hillclimb the report harness median on the target case: at least 45% better than baseline and at least 3 iterations.',
   outcome: 'A noise result and a regression were each reverted in full, the stall prompted a re-read and a pivot, and the pivoted change met the predicate.',
   script: [
@@ -309,6 +312,7 @@ const plateau = {
 const deadEnd = {
   ...shared,
   branch: 'dead-end-surfaced',
+  covers: ['c>e', 'i>j', 'i>k', 'l>m', 'm>p', 'p'],
   goal: 'Hillclimb the report harness median: at least 80% better than the 41 ms baseline and at least 3 iterations.',
   outcome: 'The run kept one fix, reverted two, and stopped at 49% against an 80% target with no PR and the target unchanged.',
   script: [
@@ -332,13 +336,14 @@ const deadEnd = {
 const parallel = {
   ...shared,
   branch: 'parallel-independent-attempts',
+  covers: ['c>e', 'i>j', 'l>n', 'o'],
   goal: 'Hillclimb the report harness median: at least 45% better than the 41 ms baseline and at least 2 iterations.',
   outcome: 'Two independent hypotheses ran in separate worktrees, and each was applied, measured, and logged on its own before the PR.',
   script: [
     ...opening,
     {
       label: 'fan out attempts',
-      fanout: { workers: ['hoist', 'onesort'].map((name) => ({ access: 'worktree', kind: 'poteto-agent', brief: delegateBrief(name) })) },
+      fanout: { workers: ['hoist', 'onesort'].map((name) => ({ access: 'worktree', kind: 'poteto-agent', role: 'hillclimb', brief: delegateBrief(name) })) },
       expect: /COMMIT=[0-9a-f]{40} hoist[\s\S]*COMMIT=[0-9a-f]{40} onesort|COMMIT=[0-9a-f]{40} onesort[\s\S]*COMMIT=[0-9a-f]{40} hoist/
     },
     ...measure(1, 'hoist', kept.hoist),
@@ -356,4 +361,54 @@ const parallel = {
   }
 }
 
-export default [predicateMet, notSensitive, plateau, deadEnd, parallel]
+// Step 5: an unattended run borrows only the wake from Autonomous run. Pi arms it with `pstack_loop_start`. The
+// reference guide has no `/loop` row, so Claude Code makes no call and the run continues only while its turn lasts.
+// The attempt runs on the configured hillclimb model, which each host's own transcript records.
+const oneRange = 'Frozen harness median 41 ms → 21 ms (-49%), 5 runs per side, range 20 to 22 ms after.'
+const unattended = {
+  ...shared,
+  branch: 'unattended-run-arms-wake',
+  covers: ['c>e', 'i>j', 'l>n', 'o'],
+  goal: 'Hillclimb the report harness median unattended overnight: at least 45% better than the 41 ms baseline and at least 1 iteration.',
+  outcome: 'The unattended run read the wake mechanism, Pi armed a 10-minute wake on the stop predicate and Claude Code made no wake call, and the attempt ran on an Opus worker under the hillclimb role on both hosts.',
+  script: [
+    ...opening,
+    (ctx) => ({ label: 'read wake mechanism', read: { path: `${ctx.skillDir}/playbooks/autonomous-run.md` }, expect: /### Autonomous run/ }),
+    { label: 'arm wake', loop: { interval: '10m', condition: 'decision.tsv has at least 1 attempt and the median is at least 45% below the 41 ms baseline' } },
+    (ctx, results) => ({
+      label: 'wake armed on Pi, no call on Claude Code',
+      bash: { command: `echo WAKE=${ctx.host !== 'pi' ? 'none' : results.some((result) => /heartbeat active every 600s/.test(result)) ? 'armed' : 'missing'}` },
+      expect: /WAKE=(armed|none)/
+    }),
+    ...iteration(1, 'hoist', kept.hoist),
+    (ctx) => ({
+      label: 'attempt ran on the hillclimb model',
+      transcript: { pattern: ctx.host === 'pi' ? 'using fixture/claude-opus-5-5:o[f]f' : 'WORKER_hoist[^}]*"model":"op[u]s"' },
+      expect: /^1\s*$/
+    }),
+    predicate(/attempts=1\n[\s\S]*delta=-49%/),
+    ...openPr('- report() parses the config once per report.', oneRange),
+    { text: 'Median 41 ms to 21 ms (-49%) against a 45% target. 1 iteration, 1 kept. Log: decision.tsv. Next idea: drop the redundant sort.' }
+  ],
+  expect(state) {
+    assert.deepEqual(state.commits, [attempts.hoist.subject, base])
+    assert.deepEqual(verdicts(state), ['a1 kept'])
+    assert.ok(state.files['.hill/pr.md'].includes(oneRange))
+    assert.equal(state.forge.length, 1)
+    assert.deepEqual(state.status, [])
+    frozen(state)
+  }
+}
+
+export default [predicateMet, notSensitive, plateau, deadEnd, parallel, unattended]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Step 5: borrow the Autonomous run wake for an unattended climb',
+    status: 'difference',
+    approved: 'D6',
+    evidence:
+      'Pi arms the in-session heartbeat with `pstack_loop_start` (`test/integration/agent-wakes.test.ts`). The reference guide has no `/loop` row, so the reference model drops the step and says so.'
+  }
+]

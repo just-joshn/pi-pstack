@@ -46,6 +46,7 @@ const readOnly = (state) => {
 const mechanism = {
   row: 'investigation',
   branch: 'cited-mechanism',
+  covers: ['c>e'],
   skill: 'poteto-mode',
   goal: 'Explain how upload() in uploader.mjs retries a failed send.',
   outcome: 'The run traced both source files, returned a cited mechanism, and left the repository and forge untouched.',
@@ -68,6 +69,7 @@ const mechanism = {
 const motivation = {
   ...mechanism,
   branch: 'motivation-through-why',
+  covers: ['c>d'],
   goal: 'Why does retry.mjs cap maxAttempts at three and not five?',
   outcome: 'The motivation question routed through the why skill, cited the commit that recorded the reason, and changed nothing.',
   script: [
@@ -95,6 +97,7 @@ const motivation = {
 const recommendation = {
   ...mechanism,
   branch: 'recommendation-tradeoffs',
+  covers: ['c>e'],
   goal: 'Should upload() in uploader.mjs wait a fixed delay or back off exponentially between attempts? Recommend one.',
   outcome: 'The decision question returned a recommendation with a tradeoffs table and no code change.',
   script: [
@@ -121,6 +124,7 @@ const commit = (results) => /COMMIT=([0-9a-f]{40})/.exec(results.at(-1) ?? '')?.
 const precedesChange = {
   row: 'investigation',
   branch: 'hand-back-then-reroute-to-bug-fix',
+  covers: ['c>e', 'j'],
   skill: 'poteto-mode',
   goal: 'Find out why upload() in uploader.mjs gives up after one failed send. We will fix it afterwards.',
   outcome: 'The investigation turn ended with a diagnosis and no change. The requested fix then ran under the Bug fix playbook.',

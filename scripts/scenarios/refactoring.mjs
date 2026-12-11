@@ -88,6 +88,8 @@ const delegate = (name, task, expect = new RegExp(`${name} COMMIT=[0-9a-f]{40}`)
   delegate: {
     access: 'worktree',
     kind: 'poteto-agent',
+    // Step 5 names the configured refactoring model, which is the `feature, refactoring` role line.
+    role: 'feature, refactoring',
     brief: `WORKER_${name} Goal: restructure the totals module with no behavior change. ${task} Behavior to hold: pin.test.mjs stays green. Commit each step and report "${name} COMMIT=<sha>".`
   },
   expect
@@ -121,6 +123,7 @@ const ordered = ['refactor(totals): fold legacyTotal into total', 'refactor(tota
 const crossesBoundary = {
   row: 'refactoring',
   branch: 'crosses-boundary-architect',
+  covers: ['c>e', 'f>g', 'j>l', 'l>n'],
   skill: 'poteto-mode',
   goal: 'Refactor the totals module so callers use one total() function. Behavior must not change.',
   outcome: 'The pin landed first, the subtraction preceded the caller migration, and the report output hash matched its baseline.',
@@ -167,6 +170,7 @@ const probeZero = {
 const splitOut = {
   row: 'refactoring',
   branch: 'discovered-bug-split-out',
+  covers: ['c>d', 'f>h', 'j>l', 'l>n'],
   skill: 'poteto-mode',
   goal: 'Refactor the totals module by removing its dead code. Behavior must not change.',
   outcome: 'A zero quantity billed as one unit was pinned as found and reported open, and only the dead code was deleted.',
@@ -199,6 +203,7 @@ const splitOut = {
 const pinRed = {
   row: 'refactoring',
   branch: 'pin-red-revised',
+  covers: ['c>e', 'j>k'],
   skill: 'poteto-mode',
   goal: 'Refactor the totals module so every caller uses one total() function. Behavior must not change.',
   outcome: 'A missed caller turned the pin red, a fresh delegate migrated it, and the wave was folded into one reshape commit.',
@@ -255,6 +260,7 @@ export const cartTotal = (items) => totals.of(items)
 const noReduction = {
   row: 'refactoring',
   branch: 'no-reader-load-reduction-reverted',
+  covers: ['c>e', 'j>l', 'l>m', 'm'],
   skill: 'poteto-mode',
   goal: 'Refactor the totals module behind a totals object. Behavior must not change.',
   outcome: 'The wrapper kept the pin green but added lines and a layer, so the parent reverted it and kept only the pin.',
@@ -296,6 +302,7 @@ const noReduction = {
 const large = {
   row: 'refactoring',
   branch: 'large-routes-to-figure-it-out',
+  covers: [],
   skill: 'poteto-mode',
   goal: 'Refactor every module in this repository onto a new plugin architecture across all layers.',
   outcome: 'The cross-cutting request was routed to figure-it-out with no pin, edit, or commit under this playbook.',
@@ -313,4 +320,112 @@ const large = {
   }
 }
 
-export default [crossesBoundary, splitOut, pinRed, noReduction, large]
+const prBody = `## Why
+
+\`unusedDiscount\` has no caller, so every reader of \`lib.mjs\` pays for dead code.
+
+## What changed
+
+Deleted \`unusedDiscount\`. \`pin.test.mjs\` pins the cart total and the invoice line.
+
+## Verification
+
+The pin passes, and \`node report.mjs\` prints the same bytes as before the change.
+`
+const inWorktree = (command) => `cd ../totals-wt && ${command}`
+const prLog = /^refactor\(totals\): delete unused discount\ntest\(totals\): pin current totals\n?$/
+
+// Steps 1 to 8 for a change inside one module: no architect, reader load reduced, ordered commits, then Opening a PR.
+const opensPr = {
+  row: 'refactoring',
+  branch: 'in-module-subtraction-opens-pr',
+  covers: ['c>e', 'f>h', 'j>l', 'l>n', 'p'],
+  skill: 'poteto-mode',
+  goal: 'Refactor lib.mjs by deleting its dead code and open a PR for it. Behavior must not change.',
+  outcome: 'The pin and then the subtraction landed in a worktree off trunk, the report bytes matched the baseline, and one ready PR was opened.',
+  async setup(cwd, git) {
+    await setup(cwd, git)
+    await git('branch', '-M', 'main')
+    await git('init', '-q', '--bare', join(cwd, '..', 'origin.git'))
+    await git('remote', 'add', 'origin', join(cwd, '..', 'origin.git'))
+    await git('push', '-q', 'origin', 'main')
+  },
+  forge: [
+    { match: '^pr create ', stdout: 'https://github.com/acme/widgets/pull/22\n' },
+    { match: '^pr view 22 --json isDraft,state,baseRefName', stdout: JSON.stringify({ isDraft: false, state: 'OPEN', baseRefName: 'main' }) }
+  ],
+  script: [
+    playbook(/Run \*\*Opening a PR\*\*/),
+    trace,
+    { label: 'record baseline', bash: { command: artifact }, expect: /^[0-9a-f]{64}/ },
+    {
+      label: 'worktree off trunk',
+      bash: { command: 'git worktree add -q ../totals-wt -b refactor/totals-dead-code main && git -C ../totals-wt branch --show-current' },
+      expect: /^refactor\/totals-dead-code/
+    },
+    (ctx) => ({ label: 'write pin', write: { path: `${ctx.cwd}/../totals-wt/pin.test.mjs`, content: pin() } }),
+    { label: 'pin green', bash: { command: inWorktree(runTests) }, expect: /pass 2[\s\S]*EXIT=0/ },
+    {
+      label: 'commit pin before structure',
+      bash: { command: 'git -C ../totals-wt add pin.test.mjs && git -C ../totals-wt commit -qm "test(totals): pin current totals" && git -C ../totals-wt log -1 --format=%s' },
+      expect: /pin current totals/
+    },
+    todos('Missing structure: none inside one module, so no architect', 'Target: lib.mjs without unusedDiscount'),
+    delegate('trimmer', 'Scope: lib.mjs only. Delete unusedDiscount.'),
+    (_ctx, results) => ({
+      label: 'land trimmer in the worktree',
+      bash: { command: `git -C ../totals-wt cherry-pick ${sha(results, 'trimmer')} >/dev/null && git -C ../totals-wt log --format=%s main..HEAD` },
+      expect: prLog
+    }),
+    { label: 'pin green', bash: { command: inWorktree(runTests) }, expect: /pass 2[\s\S]*EXIT=0/ },
+    (_ctx, results) => ({
+      label: 'equivalence on real artifact',
+      bash: { command: inWorktree(artifact) },
+      expect: new RegExp(`^${/^[0-9a-f]{64}/m.exec(results.join('\n'))?.[0]}`)
+    }),
+    {
+      label: 'reader load',
+      bash: { command: `git -C ../totals-wt diff --numstat main -- lib.mjs | awk '{ print ($2 > $1 ? "LOAD=reduced" : "LOAD=not-reduced") }'` },
+      expect: /LOAD=reduced/
+    },
+    (ctx) => ({ label: 'read opening-a-pr', read: { path: `${ctx.skillDir}/playbooks/opening-a-pr.md` }, expect: /### Opening a PR/ }),
+    {
+      label: 'push branch',
+      bash: { command: 'git -C ../totals-wt push -q -u origin refactor/totals-dead-code && git --git-dir=../origin.git log --format=%s main..refactor/totals-dead-code' },
+      expect: prLog
+    },
+    (ctx) => ({ label: 'write body', write: { path: `${ctx.cwd}/../pr-body.md`, content: prBody } }),
+    {
+      label: 'check body',
+      bash: { command: 'grep "^## " ../pr-body.md | tr "\\n" " "; test "$(wc -l < ../pr-body.md)" -lt 40 && echo UNDER_40' },
+      expect: /^## Why ## What changed ## Verification UNDER_40/
+    },
+    {
+      label: 'open ready PR',
+      bash: { command: 'gh pr create --base main --head refactor/totals-dead-code --title "refactor(totals): delete unusedDiscount" --body-file ../pr-body.md' },
+      expect: /github\.com\/acme\/widgets\/pull\/22/
+    },
+    { label: 'read back', bash: { command: 'gh pr view 22 --json isDraft,state,baseRefName' }, expect: /"isDraft":false,"state":"OPEN","baseRefName":"main"/ },
+    { text: 'Deleted unusedDiscount and opened https://github.com/acme/widgets/pull/22 ready. Pin: pin.test.mjs. Equivalence: report.mjs bytes unchanged. Reader load: 2 lines fewer. Reverted: nothing.' }
+  ],
+  workers: {
+    trimmer: [
+      (ctx) => ({ label: 'subtract dead code', write: { path: `${ctx.cwd}/lib.mjs`, content: lib('item.qty', false) } }),
+      { label: 'subtract verify', bash: { command: 'node report.mjs' }, expect: /^16\.5\nTotal: 16\.50/ },
+      { label: 'subtract commit', bash: { command: 'git commit -qam "refactor(totals): delete unused discount"' } },
+      head,
+      report('trimmer')
+    ]
+  },
+  expect(state) {
+    assert.deepEqual(state.forge, [
+      'pr create --base main --head refactor/totals-dead-code --title refactor(totals): delete unusedDiscount --body-file ../pr-body.md',
+      'pr view 22 --json isDraft,state,baseRefName'
+    ])
+    assert.deepEqual(state.commits, ['chore: add totals'])
+    assert.equal(state.files['lib.mjs'], lib('item.qty'))
+    assert.deepEqual(state.status, [])
+  }
+}
+
+export default [crossesBoundary, splitOut, pinRed, noReduction, large, opensPr]

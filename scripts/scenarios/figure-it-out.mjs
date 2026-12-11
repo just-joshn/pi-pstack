@@ -37,7 +37,7 @@ async function setup(cwd, git) {
 // Start: the todolist opens with reading the Principles section of the poteto-mode skill.
 const start = [
   (ctx) => ({ label: 'read figure-it-out skill', read: { path: `${ctx.skillDir}/SKILL.md` }, expect: /## Phase C: Run the loop/ }),
-  { label: 'open phases', plan: { items: phases } },
+  { label: 'open phases', plan: { items: phases.map((content) => ({ content, status: 'pending' })) } },
   (ctx) => ({ label: 'read mode principles', read: { path: `${ctx.skillDir}/../poteto-mode/SKILL.md` }, expect: /## Principles/ })
 ]
 const measure = (label, expect) => ({ label, bash: { command: 'node check.mjs' }, expect })
@@ -61,6 +61,7 @@ const row = { row: 'figure-it-out', skill: 'figure-it-out', setup, workers: {} }
 const verified = {
   ...row,
   branch: 'keep-verified-units',
+  covers: ['d>f', 'g>i', 'k>l', 'o>j', 'o>p', 'q'],
   goal: 'Figure out how to make both conversions in temps.mjs exact.',
   outcome: 'The baseline was captured first, each unit was measured and kept, and the whole met the predicate.',
   script: [
@@ -88,6 +89,7 @@ const verified = {
 const reverted = {
   ...row,
   branch: 'revert-unit-not-verified',
+  covers: ['d>f', 'g>i', 'k>m', 'k>l', 'o>j'],
   goal: 'Figure out how to make toF in temps.mjs exact, trying the 1.8 factor first.',
   outcome: 'The first hypothesis left the measure at the baseline, so it was reverted and reported NOT VERIFIED before the next one was kept.',
   script: [
@@ -112,6 +114,7 @@ const reverted = {
 const inconclusive = {
   ...row,
   branch: 'report-inconclusive',
+  covers: ['d>f', 'g>i', 'k>m'],
   goal: 'Figure out how to make toF in temps.mjs agree with the lab readings in readings.json.',
   outcome: 'The harness could not observe the predicate, so the run reported INCONCLUSIVE and shipped no change.',
   script: [
@@ -141,6 +144,7 @@ const framing = [
 const checkpoint = {
   ...row,
   branch: 'long-run-present-framing-and-checkpoint',
+  covers: ['d>e', 'g>i', 'k>l', 'o>j', 'o>p', 'q'],
   goal: 'Figure out the multi-hour unattended run that makes both conversions in temps.mjs exact.',
   outcome: 'The framing and tradeoffs were presented with no work done, and the run started only after approval.',
   script: framing,
@@ -167,6 +171,7 @@ const checkpoint = {
 const declined = {
   ...row,
   branch: 'checkpoint-without-approval-stops',
+  covers: ['d>e'],
   goal: 'Figure out the multi-hour unattended run that makes both conversions in temps.mjs exact, pending my sign-off.',
   outcome: 'The checkpoint was declined, so the run did not start and the workspace stayed unchanged.',
   script: framing,
@@ -203,6 +208,7 @@ const judge = (verdict) => [
 const gamed = {
   ...row,
   branch: 'judge-delegated-work-reset-gamed-gate',
+  covers: ['d>f', 'g>i', 'k>m', 'k>l', 'o>j'],
   goal: 'Figure out how to make toF in temps.mjs exact, delegating the unit to a worker.',
   outcome: 'The first worker passed the gate by editing it, the judge caught that, the commit was reset, and a hardened brief produced a verified fix.',
   script: [
@@ -254,6 +260,7 @@ const withKelvin = `${rough}export const toK = (c) => c + 273.15\n`
 const oneWay = {
   ...row,
   branch: 'one-way-design-decision-runs-architect',
+  covers: ['d>f', 'g>h', 'k>l'],
   goal: 'Figure out how to add Kelvin to temps.mjs. The exported signature is a one-way door for callers.',
   outcome: 'The architect skill was read and a shape chosen with nothing written, then the harness, baseline, and unit filled it in.',
   script: [
@@ -281,4 +288,54 @@ const oneWay = {
   }
 }
 
-export default [verified, reverted, inconclusive, checkpoint, declined, gamed, oneWay]
+// Phase D: one show-me-your-work row per unit. `log.sh` stamps each row with the time, so the log sits in `.git`,
+// outside the files the hosts are compared on, and a bash step checks its shape.
+const log = '.git/decisions.tsv'
+const logRow = (phase, decision, why, evidence, result) => (ctx) => ({
+  label: `log ${phase}`,
+  bash: {
+    command: `bash "${ctx.skillDir}/../show-me-your-work/scripts/log.sh" ${log} "${phase}" "${decision}" "${why}" "${evidence}" "${result}" && tail -n 1 ${log} | cut -f2,6`
+  },
+  expect: new RegExp(`^${phase}\\t${result.replace(/[/]/g, '\\$&')}\\s*$`)
+})
+const stamp = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+const logged = {
+  ...row,
+  branch: 'show-me-your-work-row-per-unit',
+  covers: ['d>f', 'g>i', 'k>l', 'o>j', 'o>p', 'q'],
+  goal: 'Figure out how to make both conversions in temps.mjs exact, keeping a decision log with one row per unit.',
+  outcome: 'log.sh wrote one stamped six-column row for the baseline and for each verified unit, each pointing at its commit.',
+  script: [
+    ...start,
+    (ctx) => ({ label: 'read show-me-your-work skill', read: { path: `${ctx.skillDir}/../show-me-your-work/SKILL.md` }, expect: /## Logging a row/ }),
+    ...harnessFirst,
+    logRow('harness', 'built check.mjs and took the baseline first', 'each later check reads as old value against new', 'commit $(git rev-parse HEAD)', 'baseline toF=0/3 toC=0/3'),
+    editF('(c * 9) / 5 + 32'),
+    measure('measure unit toF', /toF=3\/3 toC=0\/3/),
+    keep('fix(temps): exact toF'),
+    logRow('toF', 'used the exact 9/5 factor and the 32 offset', 'the rough factor and offset were both wrong', 'commit $(git rev-parse HEAD)', 'VERIFIED toF=3/3'),
+    editC,
+    measure('measure unit toC', /toF=3\/3 toC=3\/3/),
+    keep('fix(temps): exact toC'),
+    logRow('toC', 'inverted the exact toF', 'toC must round-trip with toF', 'commit $(git rev-parse HEAD)', 'VERIFIED toC=3/3'),
+    wholeProduct,
+    {
+      label: 'one well-formed row per unit',
+      bash: {
+        command: `head -n 1 ${log}; tail -n +2 ${log} | awk -F'\\t' '{ print NF, $2, $6 }'; echo STAMPED=$(tail -n +2 ${log} | cut -f1 | grep -cE '${stamp}'); echo COMMITS=$(tail -n +2 ${log} | cut -f5 | grep -cE '^commit [0-9a-f]{40}$'); git status --porcelain | wc -l`
+      },
+      expect: /^ts\tphase\tdecision\twhy\tevidence\tresult\n6 harness baseline toF=0\/3 toC=0\/3\n6 toF VERIFIED toF=3\/3\n6 toC VERIFIED toC=3\/3\nSTAMPED=3\nCOMMITS=3\n\s*0\s*$/
+    },
+    { text: 'Predicate: check.mjs prints toF=3/3 toC=3/3. Baseline 0/3 and 0/3. Unit toF VERIFIED. Unit toC VERIFIED. Whole VERIFIED. The decision log has one row per unit in .git/decisions.tsv, uncommitted. Open: nothing.' }
+  ],
+  expect: verified.expect
+}
+
+// A source-level difference the atlas does not draw as an exit, so `parity:verify` does not read it.
+// The replay keeps the decision log at .git/decisions.tsv because log.sh stamps wall-clock time, which differs
+// between the two host runs. Both hosts run the same log.sh, and the replay checks each row's shape.
+export const sourceLevel = [
+  { branch: 'Phase D: a show-me-your-work row per unit', status: 'replay', evidence: 'figure-it-out/show-me-your-work-row-per-unit' }
+]
+
+export default [verified, reverted, inconclusive, checkpoint, declined, gamed, oneWay, logged]

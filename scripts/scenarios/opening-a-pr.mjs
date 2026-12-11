@@ -66,6 +66,7 @@ const readback = (number, baseRefName) => ({
 const ready = {
   row: 'opening-a-pr',
   branch: 'ready-pr-off-trunk',
+  covers: ['h'],
   skill: 'poteto-mode',
   goal: 'Add farewell() beside greet() and open a PR for it.',
   outcome: 'Two ordered commits landed in a worktree off trunk with the slop removed, and one ready PR with a conventional title and a short headed body was opened and read back.',
@@ -132,6 +133,7 @@ const ready = {
 const stacked = {
   ...ready,
   branch: 'stacked-follow-up-by-base',
+  covers: ['h'],
   goal: 'Add shout() on top of the open farewell PR and open a stacked PR for it.',
   outcome: "The follow-up branched from the parent PR's branch and opened ready with that branch as its base.",
   async setup(cwd, git) {
@@ -196,6 +198,8 @@ const stacked = {
 const planOnly = {
   ...ready,
   branch: 'plan-only-opens-no-pr',
+  // This route exits before a PR exists, so it reaches no atlas end node.
+  covers: [],
   goal: 'Plan only, change nothing: describe the PR you would open to add farewell() beside greet().',
   outcome: 'The plan was reported with no branch, commit, push, or forge call.',
   forge: [created(14)],
@@ -211,4 +215,87 @@ const planOnly = {
   }
 }
 
-export default [ready, stacked, planOnly]
+// "Use `gh pr create` without `--draft`, or `origin pr create --status open` when Origin's CLI resolves the
+// repository." The change is already committed on a pushed branch, so these two replays differ only in the forge.
+const pushed = async (cwd, git) => {
+  await setup(cwd, git)
+  await git('switch', '-qc', 'feat/farewell')
+  await writeFile(join(cwd, 'farewell.mjs'), farewell)
+  await git('add', '.')
+  await git('commit', '-qm', 'feat(farewell): add farewell()')
+  await git('push', '-q', 'origin', 'feat/farewell')
+  await git('switch', '-q', 'main')
+}
+const writeBody = (ctx) => ({
+  label: 'write body',
+  write: {
+    path: `${ctx.cwd}/../pr-body.md`,
+    content: body('Callers can greet but not say goodbye.', '`farewell(name)` in `farewell.mjs`.', 'Ran `farewell("Ada")` and got `Goodbye, Ada`.')
+  }
+})
+const originCreate =
+  'command -v origin >/dev/null && origin pr create --status open --base main --head feat/farewell --title "feat(farewell): add farewell()" --body-file ../pr-body.md 2>&1; echo EXIT=$?'
+const originCreated = 'origin pr create --status open --base main --head feat/farewell --title feat(farewell): add farewell() --body-file ../pr-body.md'
+const onOrigin = {
+  ...ready,
+  branch: 'ready-pr-on-origin-forge',
+  covers: ['h'],
+  goal: 'Open a PR for the pushed feat/farewell branch. This repository may be on Origin.',
+  outcome: "Origin's CLI resolved the repository, so one PR was opened with `origin pr create --status open`, read back open, and gh was never called.",
+  setup: pushed,
+  forge: [
+    { cli: 'origin', match: '^pr create --status open ', stdout: 'Opened PR 15: feat(farewell): add farewell()\n' },
+    { cli: 'origin', match: '^pr view 15$', stdout: 'PR 15 feat/farewell -> main\nstate: open\n' }
+  ],
+  script: [
+    readPlaybook,
+    readWriting,
+    writeBody,
+    checkBody,
+    { label: 'open ready PR', bash: { command: originCreate }, expect: /Opened PR 15[\s\S]*EXIT=0/ },
+    { label: 'read back', bash: { command: 'origin pr view 15' }, expect: /state: open/ },
+    { text: 'Opened PR 15 on Origin, open for review. No babysit started and nothing merged.' }
+  ],
+  expect(state) {
+    assert.deepEqual(state.forge, [originCreated, 'origin pr view 15'])
+    assert.deepEqual(state.commits, ['chore: add greeting'])
+    assert.deepEqual(state.status, [])
+  }
+}
+const originFallback = {
+  ...ready,
+  branch: 'falls-back-to-gh-when-origin-does-not-resolve',
+  covers: ['h'],
+  goal: 'Open a PR for the pushed feat/farewell branch in acme/widgets. The origin CLI is installed here.',
+  outcome: "Origin's CLI was present but could not resolve the repository, so nothing opened there, and one ready PR was opened with `gh pr create` and read back.",
+  setup: pushed,
+  forge: [
+    { cli: 'origin', match: '^pr create ', stdout: 'origin: this repository is not hosted on Origin\n', code: 1 },
+    created(16),
+    readback(16, 'main')
+  ],
+  script: [
+    readPlaybook,
+    readWriting,
+    writeBody,
+    checkBody,
+    { label: 'origin does not resolve', bash: { command: originCreate }, expect: /not hosted on Origin[\s\S]*EXIT=1/ },
+    {
+      label: 'open ready PR',
+      bash: { command: 'gh pr create --base main --head feat/farewell --title "feat(farewell): add farewell()" --body-file ../pr-body.md' },
+      expect: /github\.com\/acme\/widgets\/pull\/16/
+    },
+    { label: 'read back', bash: { command: 'gh pr view 16 --json isDraft,state,baseRefName' }, expect: /"isDraft":false,"state":"OPEN","baseRefName":"main"/ },
+    { text: 'Opened https://github.com/acme/widgets/pull/16 ready for review with gh, as a fallback because Origin does not host this repository. No babysit started and nothing merged.' }
+  ],
+  expect(state) {
+    opensOnly(state)
+    assert.deepEqual(state.forge, [
+      originCreated,
+      'pr create --base main --head feat/farewell --title feat(farewell): add farewell() --body-file ../pr-body.md',
+      'pr view 16 --json isDraft,state,baseRefName'
+    ])
+  }
+}
+
+export default [ready, stacked, planOnly, onOrigin, originFallback]

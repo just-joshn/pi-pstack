@@ -46,6 +46,7 @@ function fixedWithTest(state) {
 const redGreen = {
   row: 'tdd',
   branch: 'red-then-green',
+  covers: ['c>e', 'f>h', 'i>k', 'k'],
   skill: 'tdd',
   goal: 'Use TDD to fix clamp() returning the lower bound for values above the upper bound.',
   outcome: 'The focused test failed with 0 !== 10 before the fix and passed on the same command after it.',
@@ -59,6 +60,7 @@ const redGreen = {
 const unrelatedRed = {
   row: 'tdd',
   branch: 'unrelated-red-corrects-test',
+  covers: ['c>e', 'f>g', 'f>h', 'i>k', 'k'],
   skill: 'tdd',
   goal: 'Write a failing test, then fix clamp() returning the lower bound above the upper bound.',
   outcome: 'The first red was a missing module, so the test was corrected to fail with 0 !== 10 before the fix went in.',
@@ -83,6 +85,7 @@ const unrelatedRed = {
 const passingTest = {
   row: 'tdd',
   branch: 'passing-test-corrects-test',
+  covers: ['c>e', 'f>g', 'f>h', 'i>k', 'k'],
   skill: 'tdd',
   goal: 'Add a regression test first, then fix clamp() returning the lower bound above the upper bound.',
   outcome: 'The first test passed against the bug, so it was corrected to fail with 0 !== 10 before the fix went in.',
@@ -106,6 +109,7 @@ const passingTest = {
 const failedGreen = {
   row: 'tdd',
   branch: 'failed-green-revises-fix',
+  covers: ['c>e', 'f>h', 'i>j', 'i>k', 'k'],
   skill: 'tdd',
   goal: 'Use TDD to repair clamp() returning the lower bound for a value above the upper bound.',
   outcome: 'The first fix left the test red at 11 !== 10, so the fix was revised and the test stayed unchanged.',
@@ -134,6 +138,7 @@ const check = `echo "OUT=[$(sh release/version.sh)]"`
 const impractical = {
   row: 'tdd',
   branch: 'impractical-nearest-check',
+  covers: ['c>d', 'i>k', 'k'],
   skill: 'tdd',
   goal: 'Fix release/version.sh printing v1.2 when VERSION holds 1.2.0. This repository has no shell test harness.',
   outcome: 'A targeted command printed v1.2 before the fix and v1.2.0 after it, and no test file was added.',

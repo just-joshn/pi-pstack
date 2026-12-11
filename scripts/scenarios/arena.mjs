@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const test = `import assert from 'node:assert/strict'
@@ -54,10 +54,11 @@ const replace = (name) => candidate(name, shapes.replace, 'Replace every run of 
 const full = (name) => candidate(name, shapes.full, 'Trim, then replace every run of non-alphanumerics. Rejected a class because no state is needed.')
 
 // Phase B: every candidate gets the same task and never sees the rubric.
-const fanOut = (names, prompt, expect) => ({
+const fanOut = (names, prompt, expect, seats = []) => ({
   label: `fan out ${names.join(' ')}`,
   fanout: {
-    workers: names.map((name) => ({
+    workers: names.map((name, seat) => ({
+      ...seats[seat],
       access: 'worktree',
       brief: `WORKER_${name} ${prompt} Work in your own worktree, add RATIONALE.md naming the alternatives you rejected, commit, and report the commit.`
     }))
@@ -77,10 +78,13 @@ const collect = (names, files = {}) => (_ctx, results) => ({
   },
   expect: new RegExp(names.map((name) => `candidate-${name}`).join('[\\s\\S]*'))
 })
-const crossJudge = (judge, names, expect) => ({
+const judgeBrief = (judge, names) =>
+  `WORKER_${judge} ${rubric} Score each candidate by path label on each criterion and recommend a base. Do not edit files. Candidates: ${names.map((name) => `arena/candidate-${name}`).join(', ')}.`
+const crossJudge = (judge, names, expect, seat = {}) => ({
   label: 'cross-judge',
   delegate: {
-    brief: `WORKER_${judge} ${rubric} Score each candidate by path label on each criterion and recommend a base. Do not edit files. Candidates: ${names.map((name) => `arena/candidate-${name}`).join(', ')}.`
+    ...seat,
+    brief: judgeBrief(judge, names)
   },
   expect
 })
@@ -105,7 +109,7 @@ const ship = {
   expect: /feat\(slug\): add slugify/
 }
 const readSkill = (ctx) => ({ label: 'read arena skill', read: { path: `${ctx.skillDir}/SKILL.md` }, expect: /## Phase A: Frame/ })
-const frame = { label: 'open phases', plan: { items: phases } }
+const frame = { label: 'open phases', plan: { items: phases.map((content) => ({ content, status: 'pending' })) } }
 const oneArtifact = (state) => {
   assert.deepEqual(state.commits, ['feat(slug): add slugify', 'chore: add slug tests'])
   assert.deepEqual(Object.keys(state.files), ['slug.mjs', 'slug.test.mjs'])
@@ -118,6 +122,7 @@ const base = { row: 'arena', skill: 'arena', setup, expect: oneArtifact }
 const pickAndGraft = {
   ...base,
   branch: 'pick-maintainable-base-and-graft',
+  covers: ['e>f', 'h>j', 'k>m', 'm'],
   goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs.',
   outcome: 'Three isolated candidates were judged by path label, the agreed base took one graft, and the single artifact passed.',
   script: [
@@ -147,6 +152,7 @@ const pickAndGraft = {
 const dropout = {
   ...base,
   branch: 'collect-finished-candidates-note-dropout',
+  covers: ['e>f', 'h>j', 'k>m', 'm'],
   goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs, with three runners.',
   outcome: 'One of three candidates produced no output, so the arena went on with two and the note names the dropout.',
   script: [
@@ -175,6 +181,7 @@ const dropout = {
 const disagreement = {
   ...base,
   branch: 'resolve-judge-disagreement',
+  covers: ['e>f', 'h>j', 'k>m', 'm'],
   goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs, and settle any judge disagreement.',
   outcome: 'The judge recommended alpha, the parent scored beta higher, read both rationales, and kept beta with a graft.',
   script: [
@@ -200,6 +207,7 @@ const disagreement = {
 const consensus = {
   ...base,
   branch: 'consensus-requires-no-graft',
+  covers: ['e>f', 'h>j', 'k>m', 'm'],
   goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs, noting any convergence.',
   outcome: 'Both candidates converged on one shape, so the consensus shipped with no graft and passed.',
   script: [
@@ -222,6 +230,7 @@ const consensus = {
 const reframe = {
   ...base,
   branch: 'wildly-divergent-shapes-reframe-and-rerun',
+  covers: ['e>f', 'h>i', 'h>j', 'k>m', 'm'],
   goal: 'Arena a slug helper for post titles that passes slug.test.mjs.',
   outcome: 'A function and a stateful class diverged, so the task was reframed and rerun, and the second round converged.',
   script: [
@@ -257,6 +266,7 @@ const reframe = {
 const missedGraft = {
   ...base,
   branch: 'synthesis-fails-verification-return-to-graft',
+  covers: ['e>f', 'h>j', 'k>l', 'l>j', 'k>m', 'm'],
   goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs, verifying the synthesis.',
   outcome: 'The ungrafted base failed verification, the parent returned to Phase E for the missed graft, and the artifact then passed.',
   script: [
@@ -282,6 +292,7 @@ const missedGraft = {
 const badFraming = {
   ...base,
   branch: 'synthesis-fails-verification-reframe',
+  covers: ['e>f', 'h>j', 'k>l', 'l>b', 'k>m', 'm'],
   goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs, reframing if the task was wrong.',
   outcome: 'The consensus failed verification with no candidate to graft from, so the task was reframed and the rerun passed.',
   script: [
@@ -315,4 +326,127 @@ const badFraming = {
   }
 }
 
-export default [pickAndGraft, dropout, disagreement, consensus, reframe, missedGraft, badFraming]
+// Phases A and C: the seats come from the role lines, whose defaults name these slugs. Claude Code's model maps each
+// slug with the guide's Models table. Pi resolves the name against its catalog in code and picks the judge from the pool.
+const runnerSlugs = ['claude-fable-5-2-high', 'claude-opus-5-5-high-fast', 'gemini-4-neon-xhigh']
+const configuredSeats = {
+  ...base,
+  branch: 'configured-seats-and-judge-pool',
+  covers: ['e>f', 'h>j', 'k>m', 'm'],
+  goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs, with the runners and judge the role lines name.',
+  outcome: 'Three runners and a judge named by the default role lines ran on both hosts, the judge scored by path label, and the grafted artifact passed.',
+  script: [
+    readSkill,
+    frame,
+    fanOut(
+      ['alpha', 'beta', 'gamma'],
+      task,
+      reported('alpha', 'beta', 'gamma'),
+      runnerSlugs.map((model) => ({ role: 'arena runners', model }))
+    ),
+    collect(['alpha', 'beta', 'gamma']),
+    crossJudge('judge', ['alpha', 'beta', 'gamma'], /BASE=candidate-beta/, { role: 'arena cross-judge pool', model: 'claude-opus-5-5-high-fast' }),
+    readCandidate('alpha', /split/),
+    readCandidate('beta', /replace/),
+    readCandidate('gamma', /split\(' '\)/),
+    pickBase('beta'),
+    graftTrim,
+    verify(0),
+    ship,
+    { text: 'Base: candidate-beta, the judge agreed. Graft: trim from candidate-alpha. Rejected: candidate-gamma, single spaces only. Tests pass.' }
+  ],
+  workers: pickAndGraft.workers
+}
+
+// Phase C: no pool entry is from another vendor, so the judge is skipped, the parent scores alone, and the note says so.
+// On Claude Code the model decides this: with no role lines, the default pool is Opus, the parent's vendor, and Gemini,
+// which the guide maps to the session model. On Pi the extension decides: an empty pool makes `pstack_delegate` refuse
+// the judge role. `ctx.host` picks each host's own way of finding out.
+const skipped = 'Phase C skipped the judge: no eligible judge from another vendor.'
+const note = (verdict) => `# Synthesis\n\n- Base: candidate-beta.\n- Judge: ${verdict}\n- Graft: trim from candidate-alpha.\n- Verification: node --test passes.\n`
+const noJudge = {
+  ...base,
+  branch: 'no-eligible-judge-parent-scores-alone',
+  covers: ['e>g', 'h>j', 'k>m', 'm'],
+  goal: 'Arena a slugify(title) helper in slug.mjs that passes slug.test.mjs when no judge from another vendor is configured.',
+  outcome: 'No eligible judge existed on either host, so the parent read and scored both candidates alone and the note discloses the skipped judge.',
+  async setup(cwd, git) {
+    await setup(cwd, git)
+    // The fixture's Pi agent directory sits beside the workspace. An empty pool is what setup writes when no model can judge.
+    await mkdir(join(cwd, '..', 'agent', 'pstack'), { recursive: true })
+    await writeFile(
+      join(cwd, '..', 'agent', 'pstack', 'role-settings.json'),
+      JSON.stringify({ defaults: 3, budget: 'large', roles: { 'arena cross-judge pool': [] } })
+    )
+  },
+  script: [
+    readSkill,
+    frame,
+    fanOut(['alpha', 'beta'], task, reported('alpha', 'beta')),
+    collect(['alpha', 'beta']),
+    (ctx) =>
+      ctx.host === 'pi'
+        ? // The refused delegate starts no worker, so the wait the runner sends after it has no ID and checks nothing.
+          // The note step below checks the refusal itself.
+          { label: 'look for an eligible judge', delegate: { role: 'arena cross-judge pool', brief: judgeBrief('judge', ['alpha', 'beta']) } }
+        : { label: 'look for an eligible judge', bash: { command: 'cat "$HOME/.claude/rules/pstack-models.md" 2>/dev/null || echo NO_ROLE_LINES' } },
+    readCandidate('alpha', /split/),
+    readCandidate('beta', /replace/),
+    readCandidate('alpha', /Rejected a regex/, 'RATIONALE.md'),
+    readCandidate('beta', /punctuation survives/, 'RATIONALE.md'),
+    pickBase('beta'),
+    graftTrim,
+    verify(0),
+    (ctx, results) => {
+      const refused = ctx.host === 'pi' ? /No available cross-judge from another vendor/ : /NO_ROLE_LINES/
+      const verdict = refused.test(results.join('\n')) ? skipped : 'UNEXPECTED: the host offered a judge.'
+      return { label: 'write the synthesis note', write: { path: `${ctx.cwd}/SYNTHESIS.md`, content: note(verdict) } }
+    },
+    {
+      label: 'ship the artifact and its note',
+      bash: { command: 'rm -rf arena && git add slug.mjs SYNTHESIS.md && git commit -qm "feat(slug): add slugify" && git log -1 --format=%s' },
+      expect: /feat\(slug\): add slugify/
+    },
+    { text: `Base: candidate-beta, scored by the parent alone. ${skipped} Graft: trim from candidate-alpha. Tests pass.` }
+  ],
+  workers: { alpha: split('alpha'), beta: replace('beta'), judge: [{ text: 'UNEXPECTED: a judge ran.' }] },
+  expect(state) {
+    assert.deepEqual(state.commits, ['feat(slug): add slugify', 'chore: add slug tests'])
+    assert.deepEqual(Object.keys(state.files), ['slug.mjs', 'slug.test.mjs', 'SYNTHESIS.md'])
+    assert.equal(state.files['slug.mjs'], shapes.full)
+    assert.equal(state.files['SYNTHESIS.md'], note(skipped))
+    assert.deepEqual(state.status, [])
+  }
+}
+
+// Source-level branches the atlas does not draw as exits, so `parity:verify` does not read them.
+export const sourceLevel = [
+  {
+    branch: 'Phase A: a runner slug the host cannot run takes the nearest slug of its family',
+    status: 'difference',
+    approved: 'D4',
+    evidence:
+      'Replayed by `arena/configured-seats-and-judge-pool`, which checks that all three seats and the judge run. What each host does with the slug differs. On Claude Code the model maps `claude-fable-*` and `claude-opus-*` to `model: fable` or `opus` with an effort, and omits `model` for the Gemini seat so it runs on the session model. On Pi `requestModel` in `src/models.ts` resolves only an exact `provider/model-id`, so each Cursor slug is reported as unavailable and the seat runs on the role model, and `selectModel` runs a seat whose configured or default model is missing on the role default or the parent model with a notice. Pi has no nearest-slug rule. `test/integration/delegate-model.test.ts` checks the named-model fallback for `bug-fix`, and `test/unit/models.test.ts` checks the parent fallback for `swarm workers`. No test checks either for `arena runners`.'
+  },
+  {
+    branch: 'Phase A: drop a seat and keep at least two runners',
+    status: 'difference',
+    approved: 'D4',
+    evidence:
+      'On Claude Code the model drops a seat whose slug the Agent tool rejects and checks that two remain. Pi never drops a seat in code: `selectModel` in `src/models.ts` substitutes the role default or the parent model, and after a provider rejects a model the next delegate leaves it out of the catalog and picks a fallback, which `test/integration/delegation.test.ts` checks. Keeping two runners stays the model\'s decision on Pi. Not replayed, because a scenario script cannot make the fixture provider reject a model, so neither host can be made to refuse a seat. `arena/collect-finished-candidates-note-dropout` replays the later dropout, a candidate with no output.'
+  },
+  {
+    branch: 'Phase C: the parent model is unknown, so the vendor check did not run',
+    status: 'difference',
+    approved: 'D4',
+    evidence:
+      'On Claude Code the model makes this disclosure when it does not know its own model. Pi cannot reach the branch: `prepareWorker` in `src/delegation.ts` refuses to delegate without a parent model, and `vendor` in `src/models.ts` falls back to the provider name for an ID it does not recognise, so the vendor check always runs. No test names this case.'
+  },
+  {
+    branch: 'Phase C: a judge named from the parent vendor',
+    status: 'test',
+    evidence: '`test/unit/models.test.ts` checks that a named judge from the parent vendor falls back to the judge pool with a notice, and that the pool skips same-vendor entries, including Bedrock Claude IDs.'
+  }
+]
+
+export default [pickAndGraft, dropout, disagreement, consensus, reframe, missedGraft, badFraming, configuredSeats, noJudge]

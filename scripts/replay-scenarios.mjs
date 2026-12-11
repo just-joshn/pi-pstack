@@ -73,9 +73,16 @@ const agent = ({ brief, access, kind, model }) => {
     }
   ]
 }
-const piDelegate = ({ brief, access, kind, role, model }) => [
+const piDelegate = ({ brief, access, kind, role, model, seat }) => [
   'pstack_delegate',
-  { role: role ?? 'swarm workers', brief, kind: kind ?? 'general', access: access ?? 'read', ...(model ? { model } : {}) }
+  {
+    role: role ?? 'swarm workers',
+    brief,
+    kind: kind ?? 'general',
+    access: access ?? 'read',
+    ...(model ? { model } : {}),
+    ...(seat ? { seat } : {})
+  }
 ]
 // Pi-only actions. The reference has no checklist tool in -p mode and no /loop row, so Claude Code makes no call.
 const hostOnly = new Set(['plan', 'loop'])
@@ -98,6 +105,14 @@ const hosts = {
         return [['bash', { command: `grep -l '${pattern}' "$(dirname '${file}')"/*.jsonl | wc -l | tr -d ' '` }]]
       }
     ],
+    // pstack_workers list names each worker transcript on this branch.
+    workerTranscript: ({ pattern }) => [
+      [['pstack_workers', { action: 'list' }]],
+      (results) => {
+        const paths = [...(results.at(-1) ?? '').matchAll(/\((\/[^)]+\.jsonl)\)/g)].map((match) => `'${match[1]}'`)
+        return [['bash', { command: `grep -l '${pattern}' ${paths.join(' ') || '/dev/null'} | wc -l | tr -d ' '` }]]
+      }
+    ],
     delegate: (args) => [[piDelegate(args)], (results) => [['pstack_workers', { action: 'wait', ids: started(results.slice(-1)) }]]],
     fanout: ({ workers }) => [
       ...workers.map((args) => [piDelegate(args)]),
@@ -115,6 +130,10 @@ const hosts = {
     // Paths table: this workspace's sessions are the .jsonl files in its ~/.claude/projects folder.
     transcript: ({ pattern }) => [
       [['Bash', { command: `grep -l '${pattern}' "$HOME"/.claude/projects/*/*.jsonl | wc -l | tr -d ' '` }]]
+    ],
+    // Paths table: subagent transcripts live in <session>/subagents/ beside the session file.
+    workerTranscript: ({ pattern }) => [
+      [['Bash', { command: `grep -l '${pattern}' "$HOME"/.claude/projects/*/*/subagents/*.jsonl | wc -l | tr -d ' '` }]]
     ],
     delegate: (args) => [[agent(args)]],
     fanout: ({ workers }) => [workers.map(agent)]
@@ -183,16 +202,45 @@ function reply(scenario, host, trace, where) {
   }
 }
 
+// Fake command-line services on PATH. A `gh` call logs its arguments; any other CLI logs its name first. An entry
+// with `replies` answers successive matching calls in order and repeats its last reply, so a poll can see a change.
+const shim = (cli, root, log) => `#!${process.execPath}
+const fs = require('node:fs')
+const args = process.argv.slice(2).join(' ')
+const line = ${JSON.stringify(cli)} === 'gh' ? args : ${JSON.stringify(cli)} + ' ' + args
+fs.appendFileSync(${JSON.stringify(log)}, line + '\\n')
+const entries = JSON.parse(fs.readFileSync(${JSON.stringify(join(root, 'forge.json'))}, 'utf8'))
+const index = entries.findIndex((item) => (item.cli ?? 'gh') === ${JSON.stringify(cli)} && new RegExp(item.match).test(args))
+// Parallel workers can call at once, so the reply counter is read and written under a directory lock.
+const lock = ${JSON.stringify(join(root, 'forge.lock'))}
+const pause = new Int32Array(new SharedArrayBuffer(4))
+for (;;) { try { fs.mkdirSync(lock); break } catch { Atomics.wait(pause, 0, 0, 5) } }
+let seen
+try {
+  const state = ${JSON.stringify(join(root, 'forge-state.json'))}
+  const counts = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : {}
+  seen = counts[index] ?? 0
+  counts[index] = seen + 1
+  fs.writeFileSync(state, JSON.stringify(counts))
+} finally {
+  fs.rmdirSync(lock)
+}
+const entry = entries[index]
+const hit = entry?.replies ? entry.replies[Math.min(seen, entry.replies.length - 1)] : entry
+process.stdout.write(hit?.stdout ?? '')
+process.stderr.write(hit?.stderr ?? '')
+process.exit(hit?.code ?? 0)
+`
+
 async function forgeShim(fx, scenario) {
   const bin = join(fx.root, 'bin')
   const log = join(fx.root, 'forge.log')
   await mkdir(bin)
   await writeFile(join(fx.root, 'forge.json'), JSON.stringify(scenario.forge ?? []))
-  await writeFile(
-    join(bin, 'gh'),
-    `#!${process.execPath}\nconst fs = require('node:fs')\nconst args = process.argv.slice(2).join(' ')\nfs.appendFileSync(${JSON.stringify(log)}, args + '\\n')\nconst hit = JSON.parse(fs.readFileSync(${JSON.stringify(join(fx.root, 'forge.json'))}, 'utf8')).find((item) => new RegExp(item.match).test(args))\nprocess.stdout.write(hit?.stdout ?? '')\nprocess.exit(hit?.code ?? 0)\n`
-  )
-  await chmod(join(bin, 'gh'), 0o755)
+  for (const cli of new Set(['gh', ...(scenario.forge ?? []).map((item) => item.cli ?? 'gh')])) {
+    await writeFile(join(bin, cli), shim(cli, fx.root, log))
+    await chmod(join(bin, cli), 0o755)
+  }
   return { bin, log }
 }
 
@@ -294,6 +342,13 @@ const { stdout: head } = await run('git', ['-C', resolve(checkout), 'rev-parse',
 assert.equal(head.trim(), revision)
 const scratch = await mkdtemp(join(tmpdir(), 'pstack-replay-'))
 const packageRoot = await installPacked(scratch, process.env)
+// The PR watcher installs its dependencies on first use. Scenarios run in parallel against one installed copy per
+// host, so install them once here instead of letting the first runs race.
+for (const root of [packageRoot, plugin]) {
+  const scripts = join(root, 'skills/poteto-mode/scripts')
+  const installed = await spawnText('bun', ['install', '--frozen-lockfile'], { cwd: scripts, env: process.env })
+  assert.equal(installed.code, 0, `bun install failed in ${scripts}: ${installed.stderr}`)
+}
 const selected = (await loadScenarios(only)).filter((scenario) => only.length === 0 || only.includes(scenario.row) || only.includes(`${scenario.row}/${scenario.branch}`))
 assert.ok(selected.length, `No scenario matches ${only.join(', ')}`)
 let failures = 0
@@ -305,7 +360,9 @@ async function replay(scenario) {
     const byOwner = (trace) => Object.groupBy(trace, (step) => step.owner)
     assert.deepEqual(byOwner(pi.trace), byOwner(reference.trace), 'Pi and Claude Code took different scripted steps or results.')
     assert.ok(pi.trace.every((step) => step.ok), `A step returned an unexpected result: ${JSON.stringify(pi.trace)}`)
-    assert.deepEqual(pi.state, reference.state, 'Pi and Claude Code left different workspace, Git, or forge state.')
+    // Parallel workers that each call the forge interleave differently, so a scenario can compare its calls as a set.
+    const forgeSet = (state) => (scenario.forgeOrder === 'any' ? { ...state, forge: [...state.forge].sort() } : state)
+    assert.deepEqual(forgeSet(pi.state), forgeSet(reference.state), 'Pi and Claude Code left different workspace, Git, or forge state.')
     await scenario.expect(pi.state)
     console.log(`${scenario.row}/${scenario.branch}: ${pi.trace.length} matching steps on Pi and Claude Code. ${scenario.outcome}`)
   } catch (error) {

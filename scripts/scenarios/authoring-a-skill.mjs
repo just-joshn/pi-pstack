@@ -83,6 +83,7 @@ const ready = (state, title) => {
 const structural = {
   row: 'authoring-a-skill',
   branch: 'structural-test-cases',
+  covers: ['d>e', 'h'],
   skill: 'poteto-mode',
   goal: 'Write a skill named changelog-entry that formats a CHANGELOG.md line with a bundled script.',
   outcome: 'The new skill validated, its bundled script got a passing test case, and one ready PR was opened.',
@@ -117,6 +118,7 @@ const structural = {
 const subjective = {
   ...structural,
   branch: 'subjective-prose-only',
+  covers: ['d>f', 'h'],
   goal: 'Tighten the review-tone skill.',
   outcome: 'The reason-giving sentence was deleted, the skill validated, no test case was added, and one ready PR was opened.',
   script: [
@@ -153,6 +155,7 @@ const subjective = {
 const invalid = {
   ...structural,
   branch: 'bad-structure-broken-links-stop',
+  covers: [],
   goal: 'Tighten the release-notes skill.',
   outcome: 'Validation named the missing description and both unresolved links. After the description fix the links still failed, so no commit or PR was made.',
   script: [
@@ -192,6 +195,7 @@ const hostSkills = (ctx) => `${ctx.cwd}/${ctx.host === 'claude' ? '.claude' : '.
 const discovery = {
   ...structural,
   branch: 'discovered-by-host',
+  covers: [],
   goal: 'Write a project skill named replay-greeting that I can invoke in this workspace.',
   outcome: 'Each host loaded the new skill from its own project skills directory in a new session.',
   script: [
@@ -216,4 +220,60 @@ const discovery = {
   }
 }
 
-export default [structural, subjective, invalid, discovery]
+// Host rejection of an invalid skill. A fresh-session probe that invoked a project skill with no `description`
+// showed the hosts differ: Pi does not load it, so `/skill:<name> <prompt>` reaches the model as plain text with no
+// skill body, while Claude Code loads the body. No frontmatter and malformed YAML behave the same way. The playbook's
+// step 2 is therefore the only check both hosts share, and this replay runs it before the host sees the skill.
+const fixedMarker = 'DESCRIBED_MARKER_2c9e'
+const undescribed = skill('replay-described', '', `# Replay described\n\nReply with ${fixedMarker}.\n`)
+const hostCheck = (expect) => (ctx) => ({
+  label: 'validate',
+  bash: { command: `node -e '(${validate.toString()})(process.argv[1])' "${hostSkills(ctx)}/replay-described/SKILL.md"` },
+  expect
+})
+const fixedBeforeLoad = {
+  ...discovery,
+  branch: 'missing-description-fixed-before-host-loads',
+  covers: [],
+  goal: 'Write a project skill named replay-described that I can invoke in this workspace.',
+  outcome: 'Validation caught the missing description that Pi refuses and Claude Code accepts. After the fix, both hosts loaded the skill in a new session.',
+  script: [
+    playbook(/frontmatter has `name` and `description`/),
+    (ctx) => ({ label: 'write skill', write: { path: `${hostSkills(ctx)}/replay-described/SKILL.md`, content: undescribed } }),
+    hostCheck(/^INVALID missing description\s*$/),
+    (ctx) => ({
+      label: 'add description',
+      edit: {
+        path: `${hostSkills(ctx)}/replay-described/SKILL.md`,
+        old: 'name: replay-described\n',
+        replacement: 'name: replay-described\ndescription: Use when the operator asks for the described replay.\n'
+      }
+    }),
+    hostCheck(/^VALID/),
+    { text: 'Wrote replay-described. Validation first failed on a missing description. With it added, the frontmatter validates.' }
+  ],
+  followUps: [
+    {
+      fresh: true,
+      projectSkill: 'replay-described',
+      prompt: 'Give me the described replay now.',
+      script: [
+        (ctx) => ({ label: 'read discovered skill', read: { path: `${ctx.skillDir}/SKILL.md` }, expect: new RegExp(fixedMarker) }),
+        { text: fixedMarker }
+      ]
+    }
+  ]
+}
+
+export default [structural, subjective, invalid, discovery, fixedBeforeLoad]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Host loading of an invalid project skill',
+    status: 'difference',
+    approved: 'D8',
+    evidence:
+      "Pi's loader refuses a project skill with no description, no frontmatter, malformed YAML, or an empty file, so `/skill:<name>` reaches the model as plain text (Pi docs/skills.md). Claude Code loads the body of each. Measured with a probe, see the comment above the discovery scenario in `scripts/scenarios/authoring-a-skill.mjs`. Both hosts load a valid skill: authoring-a-skill/discovered-by-host."
+  }
+]

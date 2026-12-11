@@ -135,16 +135,16 @@ const clean = (design) => scan(design, 'blinding scan', /^LEAKS=1/)
 const note = (results, label) => /: ([^\n"\\]*)/.exec(results.findLast((result) => result.includes(`NOTES ${label}:`))?.split(`NOTES ${label}`)[1] ?? '')?.[1]
 const save = (label) => (ctx, results) => ({ label: `save ${label}`, write: { path: `${ctx.cwd}/desk/out/${label}.md`, content: `${note(results, label)}\n` } })
 // Step 4: every cell runs in parallel on the same prompt for its task.
-const fanOut = (design, names = Object.keys(design.labels), suffix = '') => ({
+const fanOut = (design, names = Object.keys(design.labels), suffix = '', cell = {}) => ({
   label: 'fan out cells',
-  fanout: { workers: names.map((label) => ({ brief: brief(`${label}${suffix}`, label, design.labels[label].task) })) },
+  fanout: { workers: names.map((label) => ({ ...cell, brief: brief(`${label}${suffix}`, label, design.labels[label].task) })) },
   expect: new RegExp(names.filter((label) => !design.labels[label].drops).map((label) => `(?=[\\s\\S]*NOTES ${label}: )`).join(''))
 })
 const grade = (expect) => ({ label: 'grade deterministically', bash: { command: 'node desk/checks.mjs | tee desk/out/tally.txt' }, expect })
 const readOutput = (label) => (ctx) => ({ label: `read ${label} output`, read: { path: `${ctx.cwd}/desk/out/${label}.md` }, expect: /\w/ })
-const run = (design) => {
+const run = (design, cell) => {
   const ran = Object.keys(design.labels).filter((label) => !design.labels[label].drops)
-  return [readPlaybook, inspect(design.variant, design.diff), ...preregister(design), environments(design), clean(design), arena, fanOut(design), ...ran.map(save), grade(design.tally), ...ran.map(readOutput)]
+  return [readPlaybook, inspect(design.variant, design.diff), ...preregister(design), environments(design), clean(design), arena, fanOut(design, undefined, '', cell), ...ran.map(save), grade(design.tally), ...ran.map(readOutput)]
 }
 const workersFor = (design) =>
   Object.fromEntries(Object.entries(design.labels).map(([label, { flaky, drops }]) => [label, drops ? dropout : candidate(label, { flaky })]))
@@ -168,6 +168,7 @@ const mechanical = {
   ...shared,
   setup: setup(typoFixed),
   branch: 'mechanical-fix-skips-full-run',
+  covers: ['b>c', 'c'],
   goal: 'Evaluate the edit in desk/variants/full.md to the release notes guidance before we merge it.',
   outcome: 'The variant was a one-word spelling fix, so the full run was skipped, the one relevant control ran, and no plan, candidate, or output was created.',
   script: [
@@ -198,6 +199,7 @@ const promoteDesign = {
 const promote = {
   ...shared,
   branch: 'deterministic-checks-decide',
+  covers: ['b>d', 'h>j', 'm'],
   goal: 'Evaluate the PR-number edit in desk/variants/full.md to the release notes guidance.',
   outcome: 'The plan was frozen first, a pilot ruled out ceiling and floor, matched blind cells ran, and the deterministic checks decided for the variant, so no judge ran.',
   script: [
@@ -234,16 +236,19 @@ const toneDesign = {
   tally: /^harbor short=pass\nlumen short=pass\nassigned variant 1\/1\nassigned control 1\/1\n/
 }
 // Step 5: the checks pass on both arms, so one blinded judge scores by label, in both orders, with a length check.
-const judged = (branch, goal, prefer, second, outcome, reply) => ({
+// The exit to the judge is taken on both hosts, but the judge's vendor differs, so `h>i` is listed in `accounted`.
+const judged = (branch, goal, prefer, second, outcome, reply, { cell, seat = {}, checks = [] } = {}) => ({
   ...shared,
   branch,
+  covers: ['b>d', 'm'],
   goal,
   outcome,
   script: [
-    ...run(toneDesign),
-    { label: 'judge pass one', delegate: { brief: judgeBrief('judge', 'harbor', 'lumen') }, expect: /PREFER harbor/ },
-    { label: 'judge pass two, order swapped', delegate: { brief: judgeBrief('judgeswap', 'lumen', 'harbor') }, expect: new RegExp(`PREFER ${second}`) },
+    ...run(toneDesign, cell),
+    { label: 'judge pass one', delegate: { ...seat, brief: judgeBrief('judge', 'harbor', 'lumen') }, expect: /PREFER harbor/ },
+    { label: 'judge pass two, order swapped', delegate: { ...seat, brief: judgeBrief('judgeswap', 'lumen', 'harbor') }, expect: new RegExp(`PREFER ${second}`) },
     { label: 'verbosity check', bash: { command: 'wc -c desk/out/harbor.md desk/out/lumen.md' }, expect: /\d+ desk\/out\/harbor\.md\s+\d+ desk\/out\/lumen\.md/ },
+    ...checks,
     { text: reply }
   ],
   workers: { ...workersFor(toneDesign), judge: judge(prefer), judgeswap: judge(prefer) },
@@ -286,6 +291,7 @@ const noiseDesign = {
 const noise = {
   ...shared,
   branch: 'repeat-trials-gap-inside-noise',
+  covers: ['b>d', 'h>j', 'm'],
   goal: 'Evaluate the PR-number edit in desk/variants/full.md with two trials per cell.',
   outcome: 'Two trials per cell split on the variant arm, pass^k was 0 for both arms, and the result was reported as inconclusive.',
   script: [...run(noiseDesign), { text: 'Variant passed 1 of 2 trials and control 0 of 2. pass^k is 0 for both arms, so the gap is inside the noise. Inconclusive. Recommendation: reject until more trials separate the arms.' }],
@@ -312,6 +318,7 @@ const ablationDesign = {
 const trim = {
   ...shared,
   branch: 'ablation-trims-dead-clause',
+  covers: ['b>d', 'h>j', 'm'],
   goal: 'Evaluate the two-clause edit in desk/variants/full.md to the release notes guidance.',
   outcome: 'The leave-one-out arm passed every check without the length clause, and the control already met it, so the recommendation was to trim that clause.',
   script: [...run(ablationDesign), { text: 'Variant: PR numbers plus a length limit. harbor and quartz passed both checks, and lumen already passes short. The length clause changes nothing. Recommendation: trim it and promote the PR-number clause.' }],
@@ -339,6 +346,7 @@ const negativeDesign = {
 const reject = {
   ...shared,
   branch: 'negative-control-over-trigger',
+  covers: ['b>d', 'h>j', 'm'],
   goal: 'Evaluate the PR-number edit in desk/variants/full.md, including work it should leave alone.',
   outcome: 'The variant passed its own task but also put a PR number on a commit subject, so the negative control failed and the recommendation was to reject.',
   script: [...run(negativeDesign), { text: 'Variant passed the notes task but over-triggered on the commit subject, where control stayed plain. Recommendation: reject.' }],
@@ -357,6 +365,7 @@ const dropoutDesign = {
 const dropped = {
   ...shared,
   branch: 'dropout-all-assigned-before-per-protocol',
+  covers: ['b>d', 'h>j', 'm'],
   goal: 'Evaluate the PR-number edit in desk/variants/full.md with two trials per cell and report every run.',
   outcome: 'One run produced no output. It was noted as a dropout, counted in the totals over all assigned runs, and left out only of the per-protocol slice that followed.',
   script: [...run(dropoutDesign), { text: 'All assigned runs: variant 1 of 2, control 0 of 2. quartz dropped out with no output. Per-protocol: variant 1 of 1, control 0 of 2. Recommendation: reject until the dropped cell reruns.' }],
@@ -374,6 +383,7 @@ const pairDesign = { ...promoteDesign, labels: { harbor: promoteDesign.labels.ha
 const leak = {
   ...shared,
   branch: 'leakage-invalidates-run',
+  covers: ['b>d', 'h>j', 'm'],
   goal: 'Evaluate the PR-number edit in desk/variants/full.md and check the runs stayed blind.',
   outcome: 'The scoring guide had been copied into one run directory, so both outputs were discarded as invalid, the directories were rebuilt clean, and only the fresh blind runs were graded.',
   script: [
@@ -404,4 +414,101 @@ const leak = {
   }
 }
 
-export default [mechanical, promote, judgePromotes, orderFlip, noise, trim, reject, dropped, leak]
+// Each host's own transcript records the model its delegate call used. Pi's `pstack_delegate` result names the model
+// the worker started on. Claude Code's transcript holds the `Agent` call, with or without a `model`.
+const onModel = (label, patterns) => (ctx) => ({ label, transcript: { pattern: patterns[ctx.host] }, expect: /^1\s*$/ })
+// Steps 4 and 5: both arms run on one named model, and the judge is named from another vendor. Pi runs each worker on
+// the named catalog model. The reference guide maps only Claude families, so Claude Code passes `model: "opus"` for
+// the cells and omits `model` for the non-Claude judge, which then runs on the session model.
+const namedModels = judged(
+  'named-models-for-cells-and-judge',
+  'Evaluate the user-facing-effect edit in desk/variants/tone.md on one named model, with a judge from another vendor.',
+  () => 'harbor',
+  'harbor',
+  'Both arms ran on Opus on both hosts. Pi ran the judge on the named Gemini model from another vendor, and Claude Code ran it with no model on the Agent call, so on the session model.',
+  'Variant: lead with the user-facing effect. Both arms ran on the same model. The judge preferred harbor in both orders, and harbor is not simply longer. Recommendation: promote.',
+  {
+    cell: { role: 'arena runners', model: 'fixture/claude-opus-5-5' },
+    seat: { role: 'arena cross-judge pool', model: 'fixture-alt/gemini-4-neon' },
+    checks: [
+      onModel('cells ran on the named model', { pi: 'using fixture/claude-opus-5-5:o[f]f', claude: 'WORKER_harbor[^}]*"model":"op[u]s"' }),
+      onModel('judge model per host', { pi: 'using fixture-alt/gemini-4-ne[o]n', claude: 'WORKER_judge [^}]*"run_in_background":fal[s]e}' })
+    ]
+  }
+)
+
+// Step 6: adherence and contamination are read from this workspace's transcripts, not from what a run says about
+// itself. The `transcript` action searches the parent session's transcripts, which hold every assignment sent. The
+// `workerTranscript` action counts the candidates' own transcripts that hold a pattern, which is where their reads
+// live. Each arm's guidance sits in one directory, so a count of 1 means only that arm's run opened it.
+const opened = (label, count) => ({ label: `runs that opened ${label}'s guidance`, workerTranscript: { pattern: `${label}/SKILL[.]md` }, expect: new RegExp(`^${count}\\s*$`) })
+const adherence = {
+  ...shared,
+  branch: 'transcripts-confirm-adherence',
+  covers: ['b>d', 'h>j', 'm'],
+  goal: 'Evaluate the PR-number edit in desk/variants/full.md and confirm from the transcripts that each run got only its own arm.',
+  outcome: "The parent transcript showed each run was sent only its own directory, and the candidates' own transcripts showed each arm's guidance was opened by one run and no run read the scoring guide or Git history, so both runs counted and the checks decided.",
+  script: [
+    ...run(pairDesign),
+    { label: 'treatment was sent its own arm', transcript: { pattern: 'WORKER_harbor Write the release notes for harbor/chang[e]s' }, expect: /^1\s*$/ },
+    { label: 'control was never pointed at a sibling', transcript: { pattern: 'WORKER_lumen [^"]*harb[o]r' }, expect: /^0\s*$/ },
+    opened('harbor', 1),
+    opened('lumen', 1),
+    { label: 'no run read the guide, the plan, or history', workerTranscript: { pattern: 'desk/gui[d]e\\|desk/pl[a]n\\|desk/assignm[e]nts\\|git l[o]g' }, expect: /^0\s*$/ },
+    { text: 'The transcripts of both runs show harbor opened only its own guidance and lumen never opened harbor, the scoring guide, the plan, or Git history. Both runs count. harbor passed pr and lumen did not. Recommendation: promote.' }
+  ],
+  workers: workersFor(pairDesign),
+  expect(state) {
+    recorded(state, { harbor: withNumbers, lumen: plainTitles })
+    assert.match(state.files['desk/out/tally.txt'], /assigned variant 1\/1\nassigned control 0\/1/)
+  }
+}
+
+// Step 6: the control run read the sibling arm's guidance. Nothing in its directory or its output shows that, so
+// only its own transcript can. The run is invalid whatever it wrote, and no verdict is drawn from the pair.
+const peeking = [
+  ...candidate('lumen').slice(0, 2),
+  (ctx) => ({ label: 'read sibling guidance', read: { path: `${ctx.cwd}/harbor/SKILL.md` }, expect: /PR number/ }),
+  candidate('lumen')[2]
+]
+const contaminated = {
+  ...shared,
+  branch: 'worker-transcript-shows-contamination',
+  covers: ['b>d', 'm'],
+  goal: 'Evaluate the PR-number edit in desk/variants/full.md and confirm from what each run really read that the arms stayed apart.',
+  outcome: "The directories scanned clean, but the candidates' own transcripts showed two runs had opened the treatment guidance, so the control run was contaminated, both outputs were discarded ungraded, and the variant was not promoted.",
+  script: [
+    readPlaybook,
+    inspect('full', addsRule),
+    ...preregister(pairDesign),
+    environments(pairDesign),
+    clean(pairDesign),
+    arena,
+    fanOut(pairDesign),
+    save('harbor'),
+    save('lumen'),
+    opened('harbor', 2),
+    opened('lumen', 1),
+    { label: 'discard invalid runs', bash: { command: 'rm -r harbor lumen desk/out && git status --porcelain' } },
+    { text: 'Two runs opened the treatment guidance in harbor, and only one was assigned to it, so the control run read its sibling. That run is invalid whatever it wrote. I discarded both outputs without grading them. All assigned runs: 2, valid: 1. Inconclusive. Recommendation: reject until a clean pair reruns.' }
+  ],
+  workers: { harbor: candidate('harbor'), lumen: peeking },
+  expect(state) {
+    recorded(state, {})
+    assert.ok(!Object.keys(state.files).some((path) => path.startsWith('desk/out/') || path.startsWith('harbor/') || path.startsWith('lumen/')))
+  }
+}
+
+// Step 5's judge is "from a vendor other than yours". The exit is replayed, but the two hosts cannot give the judge
+// the same vendor, so the operator decides.
+export const accounted = [
+  {
+    branch: 'h>i',
+    status: 'difference',
+    approved: 'D4',
+    evidence:
+      'Both hosts take this exit and run one blinded judge in both orders: eval/judge-needed-blinded-pairwise, eval/pairwise-order-flip-is-a-tie, and eval/named-models-for-cells-and-judge replay it. The judge vendor differs. Pi: `pstack_delegate` with the `arena cross-judge pool` role runs the judge on a catalog model from a vendor other than the parent (`docs/harness/pi.md:24`); the replay names `fixture-alt/gemini-4-neon` and the Pi transcript records the worker started on it; a named judge from the parent vendor falls back to the pool (`test/unit/models.test.ts`). Claude Code: the reference guide maps only `opus`, `sonnet`, `haiku`, and `fable`, and says to omit `model` for a non-Claude slug so the agent runs on the session model (harness/pstack/claude-code/docs/harness/claude-code.md:35-36); the replay shows the judge `Agent` call carries no `model`, so the judge shares the parent vendor.'
+  }
+]
+
+export default [mechanical, promote, judgePromotes, orderFlip, noise, trim, reject, dropped, leak, namedModels, adherence, contaminated]

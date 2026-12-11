@@ -131,6 +131,7 @@ function deadPathLanded(state) {
 const acceptedReport = {
   row: 'no-comments',
   branch: 'accepted-trivial-fix',
+  covers: ['d>g', 'h>j', 'k>n', 'n'],
   skill: 'no-comments',
   goal: 'Run the comment pass on this branch before review.',
   outcome: 'The worker deleted two comments and kept the license header, and the parent deleted the flagged dead path itself.',
@@ -152,6 +153,7 @@ const acceptedReport = {
 const firstRejection = {
   row: 'no-comments',
   branch: 'first-rejection-rerun',
+  covers: ['d>e', 'e>b', 'd>g', 'h>j', 'k>n', 'n'],
   skill: 'no-comments',
   goal: 'Run the comment pass on this branch before it goes to review.',
   outcome: 'The first diff deleted application code and was rejected unapplied. The one rerun deleted comments only and was accepted.',
@@ -176,6 +178,7 @@ const firstRejection = {
 const secondRejection = {
   row: 'no-comments',
   branch: 'second-rejection-fails',
+  covers: ['d>e', 'e>b', 'e>f', 'f'],
   skill: 'no-comments',
   goal: 'Run the comment pass on this branch ahead of review.',
   outcome: 'The rerun escaped its scope into rates.mjs, so the second rejection was reported open and nothing was applied.',
@@ -216,6 +219,7 @@ const workaroundFixed = header + subtotal + '\n' + percent + euFeeNamed
 const shapeNeeded = {
   row: 'no-comments',
   branch: 'shape-needed-out-of-scope-cause-open',
+  covers: ['d>g', 'h>i', 'k>n', 'n'],
   skill: 'no-comments',
   goal: 'Run the comment pass on this branch before review. Stay inside the diff.',
   outcome: 'After one architect read, the smallest in-scope fix named the conversion, and the cause in rates.mjs stayed untouched and open.',
@@ -275,6 +279,7 @@ const deleteConstraint = kill('delete constraint comment', constraint, version)
 const approved = {
   row: 'no-comments',
   branch: 'constraint-approved-encoded',
+  covers: ['d>g', 'k>l', 'n'],
   skill: 'no-comments',
   goal: 'Run the comment pass on this branch before review and offer encodings for constraints.',
   outcome: 'The parent offered a test for the FEE_VERSION constraint, encoded it after approval, and then deleted the comment.',
@@ -305,6 +310,7 @@ const approved = {
 const declined = {
   row: 'no-comments',
   branch: 'constraint-declined-reported-open',
+  covers: ['d>g', 'k>l', 'n'],
   skill: 'no-comments',
   goal: 'Run the comment pass on this branch before review and offer an encoding for each constraint.',
   outcome: 'The operator declined the encoding, so the comment was deleted with no test added and the constraint was reported open.',
@@ -329,4 +335,49 @@ const declined = {
   }
 }
 
-export default [acceptedReport, firstRejection, secondRejection, shapeNeeded, approved, declined]
+const traced = offer.slice(0, -1)
+const encode = [
+  (ctx) => ({ label: 'encode constraint', write: { path: `${ctx.cwd}/pay.test.mjs`, content: test(encoded) } }),
+  { label: 'encoding passes', bash: { command: runTests }, expect: /pass 2[\s\S]*EXIT=0/ }
+]
+
+// Step 5: an unattended run cannot wait for an answer, so the caller's pre-approval stands in for it.
+const preApproved = {
+  row: 'no-comments',
+  branch: 'unattended-pre-approved-encodes',
+  covers: ['d>g', 'k>l', 'n'],
+  skill: 'no-comments',
+  goal: 'Run the comment pass on this branch. This run is unattended. The caller pre-approves a test encoding for each constraint comment.',
+  outcome: 'With caller pre-approval the parent encoded the FEE_VERSION constraint and deleted the comment in one turn, with no question.',
+  setup: setupWith(constrained),
+  script: [
+    ...traced,
+    ...encode,
+    deleteConstraint,
+    testsPass,
+    { text: 'Deleted 2 comments. Encoded under caller pre-approval: pay.test.mjs asserts FEE_VERSION is exported. No unenforced constraints.' }
+  ],
+  workers: { sicko: constraintWorker },
+  expect: approved.expect
+}
+
+// Step 5: unattended with no pre-approval is no approval, so the comment is deleted and the constraint stays open.
+const notPreApproved = {
+  row: 'no-comments',
+  branch: 'unattended-no-pre-approval-reported-open',
+  covers: ['d>g', 'k>l', 'n'],
+  skill: 'no-comments',
+  goal: 'Run the comment pass on this branch. This run is unattended and nobody will answer a question.',
+  outcome: 'With no caller pre-approval the parent asked nothing, added no encoding, deleted the comment, and reported the constraint open.',
+  setup: setupWith(constrained),
+  script: [
+    ...traced,
+    deleteConstraint,
+    testsPass,
+    { text: 'Deleted 2 comments. Encoding offered, not made: unattended with no caller pre-approval. Unenforced constraint: the billing export is said to read FEE_VERSION. Cheapest encoding: a test in pay.test.mjs that asserts the export.' }
+  ],
+  workers: { sicko: constraintWorker },
+  expect: declined.expect
+}
+
+export default [acceptedReport, firstRejection, secondRejection, shapeNeeded, approved, declined, preApproved, notPreApproved]

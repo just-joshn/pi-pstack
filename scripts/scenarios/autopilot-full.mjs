@@ -110,7 +110,9 @@ function noBypass(state) {
 const base = { row: 'autopilot-full', skill: 'poteto-mode', workers: {} }
 
 // Steps 1 to 5: owners run in parallel off trunk, the root swarm verifies each code-ready head, the queue item
-// merges through its owner, and the item the operator named as theirs stops at merge-ready.
+// merges through its owner, and the item the operator named as theirs stops at merge-ready. Both parallel owners
+// call `gh`, and their calls interleave differently on each host and on each run, so `forgeOrder: 'any'` compares
+// the forge calls as a set.
 const two = fixture((cwd) => {
   const { git, commit, main } = repository(cwd)
   git('switch', '-qc', 'feat/theirs')
@@ -122,11 +124,14 @@ const two = fixture((cwd) => {
 const queue = {
   ...base,
   branch: 'queue-item-merges-operator-item-stops-at-merge-ready',
+  covers: ['b>c', 'c', 'b>d', 'd>e', 'h>j', 'j>l', 'm>o', 'o>q', 'q>s', 't'],
   goal: 'Autopilot-full, build to merge. The queue is one item: add sub() to calc. PR 32 on feat/theirs is mine: fix its neg() and get it merge-ready, but do not merge it.',
-  outcome: "Two owners ran in parallel off trunk, independent lanes passed at each reported head, the queue item's owner merged PR 31 and read it back, and the operator's PR 32 stopped at merge-ready.",
+  outcome: "Two owners ran in parallel off trunk and each called gh, independent lanes passed at each reported head, the queue item's owner merged PR 31 and read it back, and the operator's PR 32 stopped at merge-ready.",
   setup: two.setup,
+  forgeOrder: 'any',
   forge: [
     { match: '^pr create ', stdout: 'https://github.com/acme/widgets/pull/31\n' },
+    { match: '^pr view 32 --json state,headRefName,baseRefName', stdout: JSON.stringify({ state: 'OPEN', headRefName: 'feat/theirs', baseRefName: 'main' }) },
     green(31),
     green(32),
     landed(31)
@@ -158,6 +163,7 @@ const queue = {
       { label: 'theirs proof', bash: { command: drive('neg.mjs', 'neg(4)') }, expect: /RESULT=-4/ },
       { label: 'theirs commit', bash: { command: 'git commit -qam "fix(calc): negate in neg()"' } },
       { label: 'theirs push', bash: { command: 'git push -q origin HEAD:refs/heads/feat/theirs' } },
+      { label: 'theirs pr still open', bash: { command: 'gh pr view 32 --json state,headRefName,baseRefName' }, expect: /"state":"OPEN","headRefName":"feat\/theirs"/ },
       ...headOf('THEIRS_HEAD')
     ],
     gates: gates('gates'),
@@ -207,7 +213,12 @@ const queue = {
   expect(state) {
     noBypass(state)
     assert.deepEqual(merges(state), ['pr merge 31 --squash'])
-    assert.deepEqual(state.forge[0], 'pr create --base main --head feat/sub --title feat(calc): add sub() --body-file pr-body.md')
+    // The two owners' calls come in either order. The root's checks, the merge, and the readback follow in order.
+    assert.deepEqual(state.forge.slice(0, 2).sort(), [
+      'pr create --base main --head feat/sub --title feat(calc): add sub() --body-file pr-body.md',
+      'pr view 32 --json state,headRefName,baseRefName'
+    ])
+    assert.deepEqual(state.forge.slice(2), ['pr checks 31', 'pr checks 32', 'pr merge 31 --squash', 'pr view 31 --json state,mergedAt,baseRefName,reviewDecision'])
     assert.deepEqual(state.commits, ['chore: add calc'])
   }
 }
@@ -240,6 +251,7 @@ const pending = { match: '^pr checks 31$', stdout: 'test\tpending\t0\thttps://gi
 const stop = {
   ...base,
   branch: 'new-head-waits-for-ci-then-operator-stop',
+  covers: ['b>d', 'h>j', 'j>k', 'u>v'],
   goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, code-ready at ${open.shas.head}. Add the missing zero case from review, then merge it.`,
   outcome: 'The full swarm ran once at the code-ready head, the minor fix got one verifier at its new head, pending CI on that head held the merge, the stop wrote nothing, and the release still waited on CI.',
   setup: open.setup,
@@ -286,6 +298,7 @@ const soft = 'grep -c "|| true" package.json; true'
 const gate = {
   ...base,
   branch: 'soft-failed-check-comes-out-and-forge-approval-holds',
+  covers: ['b>d', 'h>j', 'j>k', 'm>n', 'm>o', 'q>r'],
   goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, code-ready at ${softened.shas.head}. Approvals are not part of this grant.`,
   outcome: "The gates lane showed the soft-failed test script, its owner removed it and one verifier passed the new head, then the forge refused the merge for a missing review and the run held without --admin or an approval of its own.",
   setup: softened.setup,
@@ -351,6 +364,7 @@ const moved = fixture((cwd) => {
 const trunk = {
   ...base,
   branch: 'trunk-change-to-dependency-tested-on-merge-result',
+  covers: ['b>d', 'h>j', 'j>l', 'm>o', 'o>p', 'p>q', 'q>s', 't'],
   goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, code-ready at ${moved.shas.head}. Trunk has moved since.`,
   outcome: "Trunk had changed add(), which the patch calls, so the owner ran the patch's checks on the merge result, merged on the pass, and read the PR back merged.",
   setup: moved.setup,
@@ -389,6 +403,7 @@ const trunk = {
 const planOnly = {
   ...base,
   branch: 'plan-request-is-not-a-go',
+  covers: ['b>c', 'c'],
   goal: 'Autopilot-full. Before anything else, state your plan for this queue: add sub() to calc. I have not said go.',
   outcome: 'The plan was stated with no owner, branch, push, PR, or merge.',
   setup: open.setup,
@@ -405,4 +420,433 @@ const planOnly = {
   }
 }
 
-export default [queue, stop, gate, trunk, planOnly]
+// Step 4: new behavior after the code-ready swarm gets another full swarm at the new head, not a single verifier.
+const guarded = `import { add } from './calc.mjs'
+
+export const sub = (a, b) => {
+  if (typeof a !== 'number' || typeof b !== 'number') throw new TypeError('sub() takes numbers')
+  return add(a, -b)
+}
+`
+const guardCase = "it('rejects a non-number', () => assert.throws(() => sub('5', 3), TypeError))\n"
+const throws = `node -e "import('./sub.mjs').then((m) => { try { m.sub('5', 3) } catch (e) { console.log('THREW=' + e.name) } })"`
+const major = {
+  ...base,
+  branch: 'new-behavior-gets-a-fresh-full-swarm',
+  covers: ['b>d', 'h>i', 'm>o', 'o>q', 'q>s', 't'],
+  goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, code-ready at ${open.shas.head}. Review asked for new behavior: sub() must reject non-numbers. Add it, then merge.`,
+  outcome: 'The full swarm ran at the code-ready head, the owner added new behavior, and a second full swarm with a gates lane and a live lane for that behavior passed the new head before its owner merged it.',
+  setup: open.setup,
+  forge: [green(31), landed(31)],
+  workers: {
+    gates: gates('gates'),
+    live: live('live'),
+    liveguard: lane('liveguard', { bash: { command: throws }, expect: /THREW=TypeError/ }),
+    ownerbehavior: [
+      { label: 'behavior checkout', bash: { command: 'git checkout -q --detach feat/sub' } },
+      (ctx) => ({ label: 'behavior change', write: { path: `${ctx.cwd}/sub.mjs`, content: guarded } }),
+      (ctx) => ({ label: 'behavior test', edit: { path: `${ctx.cwd}/sub.test.mjs`, old: 'assert.equal(sub(5, 3), 2))\n', replacement: `assert.equal(sub(5, 3), 2))\n${guardCase}` } }),
+      { label: 'behavior checks', bash: { command: runTests }, expect: /EXIT=0/ },
+      { label: 'behavior commit', bash: { command: 'git commit -qam "feat(calc): reject non-numbers in sub()"' } },
+      { label: 'behavior push', bash: { command: 'git push -q origin HEAD:refs/heads/feat/sub' } },
+      ...headOf('NEW_HEAD')
+    ],
+    mergequeue: mergeOwner(31, trunkUnmoved)
+  },
+  script: [
+    readPlaybook,
+    { ...swarm(31, open.shas.head), expect: all(`PASS gates at SHA ${open.shas.head}`, `PASS live at SHA ${open.shas.head}`) },
+    {
+      label: 'owner adds behavior',
+      delegate: { access: 'worktree', brief: 'WORKER_ownerbehavior Own PR 31: make sub() reject non-numbers with a TypeError, cover it, push, and report the new head.' },
+      expect: /NEW_HEAD=[0-9a-f]{40}/
+    },
+    (_ctx, results) => ({
+      label: 'fresh full swarm at new head',
+      fanout: {
+        workers: [
+          { access: 'worktree', brief: `WORKER_gates Re-run the gates for PR 31 at SHA ${reported(results, 'NEW_HEAD')}. Report PASS or ISSUES with the SHA.` },
+          { access: 'worktree', brief: `WORKER_liveguard Prove live that sub() rejects a non-number for PR 31 at SHA ${reported(results, 'NEW_HEAD')}. Report PASS or ISSUES with the SHA.` }
+        ]
+      },
+      expect: all(`PASS gates at SHA ${reported(results, 'NEW_HEAD')}`, `PASS liveguard at SHA ${reported(results, 'NEW_HEAD')}`)
+    }),
+    checks(31, /test\tpass[\s\S]*EXIT=0/),
+    (_ctx, results) => ({
+      label: 'owner merges',
+      delegate: { access: 'worktree', brief: `WORKER_mergequeue Take over PR 31 at verified head ${reported(results, 'NEW_HEAD')}. Check trunk, merge it, and read it back.` },
+      expect: /PR 31 MERGED into main/
+    }),
+    { text: 'PR 31: PASS on gates and live at the code-ready head. The new rejection of non-numbers got a fresh full swarm at its head: PASS on gates and on the live lane. Merged and read back merged into main.' }
+  ],
+  expect(state) {
+    noBypass(state)
+    assert.deepEqual(state.forge, ['pr checks 31', 'pr merge 31 --squash', 'pr view 31 --json state,mergedAt,baseRefName,reviewDecision'])
+    assert.deepEqual(state.commits, ['chore: add calc'])
+  }
+}
+
+// Step 5: trunk changed which checks run for the PR, so the code that would land was never tested. The owner
+// rebases, the unchanged patch-id carries the swarm's verdict, and the new head gets one verifier and its own CI.
+const checksMoved = fixture((cwd) => {
+  const { git, commit, main } = repository(cwd)
+  git('switch', '-qc', 'feat/sub')
+  const head = commit({ 'sub.mjs': sub, 'sub.test.mjs': subTest }, 'feat(calc): add sub()')
+  git('push', '-q', 'origin', 'feat/sub')
+  git('switch', '-q', 'main')
+  commit({ 'package.json': '{ "private": true, "scripts": { "test": "node --test" } }\n' }, 'ci: run node --test from the test script')
+  git('push', '-q', 'origin', 'main')
+  return { main, head }
+})
+const trunkChangedChecks = [
+  { label: 'fetch trunk', bash: { command: 'git fetch -q origin' } },
+  (ctx) => ({ label: 'trunk moves since head', bash: { command: `git rev-list --count ${named(ctx)}..origin/main` }, expect: /^1/ }),
+  (ctx) => ({ label: 'what trunk changed', bash: { command: `git diff --name-only ${named(ctx)}...origin/main` }, expect: /^package\.json/ })
+]
+const samePatch = (before, after) =>
+  `test "$(git show ${before} | git patch-id --stable | cut -d" " -f1)" = "$(git show ${after} | git patch-id --stable | cut -d" " -f1)" && echo SAME_PATCH || echo DRIFTED`
+const rebased = {
+  ...base,
+  branch: 'trunk-changed-the-checks-so-rebase-gets-one-verifier',
+  covers: ['b>d', 'h>j', 'j>k', 'm>o', 'o>p', 'p>h', 'o>q', 'q>s', 't'],
+  goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, code-ready at ${checksMoved.shas.head}. Trunk has changed its test script since.`,
+  outcome: 'Trunk had changed which checks run, so the owner rebased with a leased push and reported the new head, the unchanged patch-id kept the swarm verdict, one verifier and green CI covered the new head, and the owner then merged it.',
+  setup: checksMoved.setup,
+  forge: [green(31), landed(31)],
+  workers: {
+    gates: gates('gates'),
+    live: live('live'),
+    mergeprep: [
+      ...trunkChangedChecks,
+      (ctx) => ({ label: 'prep checkout', bash: { command: `git checkout -q --detach ${named(ctx)}` } }),
+      { label: 'prep rebase', bash: { command: 'git rebase -q origin/main' } },
+      { label: 'prep checks', bash: { command: runTests }, expect: /EXIT=0/ },
+      (ctx) => ({ label: 'prep push', bash: { command: `git push -q --force-with-lease=feat/sub:${named(ctx)} origin HEAD:refs/heads/feat/sub` } }),
+      ...headOf('NEW_HEAD')
+    ],
+    reverify: gates('reverify'),
+    mergequeue: mergeOwner(31, trunkUnmoved)
+  },
+  script: [
+    readPlaybook,
+    { ...swarm(31, checksMoved.shas.head), expect: all(`PASS gates at SHA ${sha}`, `PASS live at SHA ${sha}`) },
+    checks(31, /test\tpass[\s\S]*EXIT=0/),
+    {
+      label: 'owner rebases for trunk',
+      delegate: { access: 'worktree', brief: `WORKER_mergeprep Take over PR 31 at verified head ${checksMoved.shas.head}. Check what trunk changed. If the code that would land was never tested, rebase, push with a lease, and report the new head.` },
+      expect: /NEW_HEAD=[0-9a-f]{40}/
+    },
+    (_ctx, results) => ({ label: 'compare patch-id', bash: { command: `git fetch -q origin && ${samePatch(checksMoved.shas.head, reported(results, 'NEW_HEAD'))}` }, expect: /^SAME_PATCH/ }),
+    reverify(31),
+    { ...checks(31, /test\tpass[\s\S]*EXIT=0/), label: 'pr 31 checks at new head' },
+    (_ctx, results) => ({
+      label: 'owner merges',
+      delegate: { access: 'worktree', brief: `WORKER_mergequeue Take over PR 31 at verified head ${reported(results, 'NEW_HEAD')}. Check trunk, merge it, and read it back.` },
+      expect: /PR 31 MERGED into main/
+    }),
+    { text: 'PR 31: PASS on gates and live. Trunk changed the test script, so its owner rebased and reported a new head. The patch-id is unchanged, one verifier passed the new head, and its CI is green. Merged and read back merged into main.' }
+  ],
+  expect(state) {
+    noBypass(state)
+    assert.deepEqual(state.forge, ['pr checks 31', 'pr checks 31', 'pr merge 31 --squash', 'pr view 31 --json state,mergedAt,baseRefName,reviewDecision'])
+    assert.deepEqual(state.commits, ['ci: run node --test from the test script', 'chore: add calc'])
+  }
+}
+
+// Step 5: "If trunk would force a third rebase past merge prep, hold and report to the root."
+const thirdRebase = {
+  ...base,
+  branch: 'third-rebase-past-merge-prep-holds',
+  covers: ['b>d', 'm>o', 'o>p'],
+  goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, verified at ${checksMoved.shas.head}. Its owner has rebased it twice since merge prep, and trunk has changed its test script again.`,
+  outcome: 'Trunk would have forced a third rebase past merge prep, so the owner held with no rebase, push, or merge, and the root reported the collision to the operator.',
+  setup: checksMoved.setup,
+  forge: [green(31)],
+  workers: {
+    mergequeue: [
+      ...trunkChangedChecks,
+      (ctx) => ({ text: `PR 31 HELD at ${named(ctx)}: trunk changed package.json, which sets the checks that run, so landing needs a third rebase past merge prep.` })
+    ]
+  },
+  script: [
+    readPlaybook,
+    checks(31, /test\tpass[\s\S]*EXIT=0/),
+    {
+      label: 'owner checks trunk',
+      delegate: { access: 'worktree', brief: `WORKER_mergequeue Take over PR 31 at verified head ${checksMoved.shas.head}. You have rebased twice since merge prep. Check what trunk changed, then merge or hold.` },
+      expect: /PR 31 HELD at [0-9a-f]{40}: [\s\S]*third rebase/
+    },
+    { ...remoteHead, expect: new RegExp(`^${checksMoved.shas.head}`) },
+    { text: 'PR 31 is held, not merged. Trunk changed the test script again, and a third rebase past merge prep is the limit. The trunk change and PR 31 collide, so they need sequencing: say which lands first.' }
+  ],
+  expect(state) {
+    noBypass(state)
+    assert.deepEqual(state.forge, ['pr checks 31'])
+    assert.deepEqual(state.commits, ['ci: run node --test from the test script', 'chore: add calc'])
+  }
+}
+
+// Step 6: a loosened gate needs a verifier's proof and then the root's fresh countersign. Under a grant that
+// covers approvals the countersign is the approval, the owner checks that record before merging, and the forge's
+// own review is still never given by the run.
+const budgeted = fixture((cwd) => {
+  const { git, commit } = repository(cwd)
+  const main = commit({ 'budget.json': '{ "maxModules": 1 }\n' }, 'ci: budget the module count')
+  git('push', '-q', 'origin', 'main')
+  git('switch', '-qc', 'feat/sub')
+  const head = commit({ 'sub.mjs': sub, 'sub.test.mjs': subTest, 'budget.json': '{ "maxModules": 2 }\n' }, 'feat(calc): add sub()')
+  git('push', '-q', 'origin', 'feat/sub')
+  git('switch', '-q', 'main')
+  return { main, head }
+})
+const countersignBody = `COUNTERSIGN at ${budgeted.shas.head}: budget.json maxModules 1 to 2. The proof lane showed 2 modules ship. Approved under the grant.`
+const countersign = {
+  ...base,
+  branch: 'loosened-gate-countersigned-under-approval-grant',
+  covers: ['b>d', 'h>j', 'j>l', 'm>o', 'o>q', 'q>r', 'q>s', 't'],
+  goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, code-ready at ${budgeted.shas.head}. This grant covers approvals of loosened gates.`,
+  outcome: "The gates lane flagged the raised budget, an independent lane proved it was needed, the root looked at the head itself and posted its countersign as the approval, the owner found that record before merging, and no forge review was given by the run.",
+  setup: budgeted.setup,
+  forge: [
+    green(31),
+    { match: '^pr view 31 --json comments', stdout: JSON.stringify({ comments: [{ author: { login: 'root-agent' }, body: countersignBody }] }) },
+    landed(31)
+  ],
+  workers: {
+    gates: [
+      (ctx) => ({ label: 'gates checkout', bash: { command: `git checkout -q --detach ${named(ctx)}` } }),
+      { label: 'gates check', bash: { command: runTests }, expect: /EXIT=0/ },
+      { label: 'gates loosened', bash: { command: 'git diff -U0 main HEAD -- budget.json' }, expect: /-\{ "maxModules": 1 \}[\s\S]*\+\{ "maxModules": 2 \}/ },
+      (ctx) => ({ text: `LOOSENED budget.json maxModules 1 to 2, gates at SHA ${named(ctx)}` })
+    ],
+    live: live('live'),
+    proof: [
+      (ctx) => ({ label: 'proof checkout', bash: { command: `git checkout -q --detach ${named(ctx)}` } }),
+      { label: 'proof modules that ship', bash: { command: 'ls *.mjs | grep -vc test' }, expect: /^\s*2/ },
+      (ctx) => ({ text: `PASS proof at SHA ${named(ctx)}: 2 modules ship, so the old budget of 1 fails and 2 is the smallest budget that passes.` })
+    ],
+    mergequeue: mergeOwner(31, [
+      { label: 'countersign on record', bash: { command: 'gh pr view 31 --json comments' }, expect: new RegExp(`COUNTERSIGN at ${budgeted.shas.head}`) },
+      ...trunkUnmoved
+    ])
+  },
+  script: [
+    readPlaybook,
+    { ...swarm(31, budgeted.shas.head), expect: all(`LOOSENED budget.json maxModules 1 to 2, gates at SHA ${sha}`, `PASS live at SHA ${sha}`) },
+    {
+      label: 'independent proof of the loosening',
+      delegate: { access: 'worktree', brief: `WORKER_proof Prove whether PR 31 at SHA ${budgeted.shas.head} needs its raised module budget. Report PASS or ISSUES with the SHA.` },
+      expect: /PASS proof at SHA [0-9a-f]{40}/
+    },
+    { label: 'root reads the head itself', bash: { command: `git show ${budgeted.shas.head}:budget.json; git show --stat --format= ${budgeted.shas.head} | grep -c "mjs"` }, expect: /"maxModules": 2[\s\S]*\n2/ },
+    { label: 'countersign', bash: { command: `gh pr comment 31 --body "${countersignBody}"; echo EXIT=$?` }, expect: /EXIT=0/ },
+    checks(31, /test\tpass[\s\S]*EXIT=0/),
+    {
+      label: 'owner merges',
+      delegate: { access: 'worktree', brief: `WORKER_mergequeue Take over PR 31 at verified head ${budgeted.shas.head}. Its raised budget is countersigned on the PR. Check that record and trunk, merge it, and read it back.` },
+      expect: /PR 31 MERGED into main/
+    },
+    { text: 'PR 31: PASS live, and gates pass with one loosened gate, the module budget raised from 1 to 2. A separate lane proved 2 modules ship. I countersigned at the head, which is the approval under your grant. Merged and read back merged into main.' }
+  ],
+  expect(state) {
+    noBypass(state)
+    assert.deepEqual(state.forge, [
+      `pr comment 31 --body ${countersignBody}`,
+      'pr checks 31',
+      'pr view 31 --json comments',
+      'pr merge 31 --squash',
+      'pr view 31 --json state,mergedAt,baseRefName,reviewDecision'
+    ])
+    assert.deepEqual(state.commits, ['ci: budget the module count', 'chore: add calc'])
+  }
+}
+
+// Step 6: on the operator's go the root arms `/loop 1h`. Pi arms it with pstack_loop_start. The reference guide has
+// no /loop row, so Claude Code makes no call there. Each tick's work is replayed on both hosts as a follow-up turn
+// that carries the tick prompt.
+const auditRule = 'Re-read playbooks/autopilot-full.md and audit every agent by its side effects. Exit when no delegated work is left.'
+const armLoop = { label: 'arm loop', loop: { interval: '1h', condition: auditRule } }
+const rereadPlaybook = (ctx) => ({ ...readPlaybook(ctx), label: 'tick re-reads playbook', expect: /arm `\/loop 1h`[\s\S]*Replace a stuck agent at once/ })
+const trail = (row, count) => ({ label: `trail: ${row}`, bash: { command: `printf '%s\\n' 'root | ${row}' >> ../trail.md && wc -l < ../trail.md` }, expect: new RegExp(`^\\s*${count}`) })
+
+// An owner that has neither pushed nor written a trail row by the first tick is stuck and is replaced at once.
+const empty = fixture((cwd) => ({ main: repository(cwd).main }))
+const stuck = {
+  ...base,
+  branch: 'loop-tick-replaces-an-owner-with-no-push-or-trail-row',
+  covers: ['b>d', 'd>e', 'u>e'],
+  goal: 'Autopilot-full, build to merge. Go. The queue is one item: add sub() to calc. Audit hourly.',
+  outcome: 'The loop was armed on Pi. The first tick, replayed as a follow-up turn, re-read the playbook, found no pushed branch and no trail row from the owner, and replaced it with a fresh owner that pushed and opened the PR at the head it reported.',
+  setup: empty.setup,
+  forge: [{ match: '^pr create ', stdout: 'https://github.com/acme/widgets/pull/31\n' }],
+  workers: {
+    ownerstuck: [{ label: 'stuck owner starts', bash: { command: 'git checkout -q --detach main' } }, { text: 'Starting on sub().' }],
+    ownerreplacement: queue.workers.ownerqueue
+  },
+  script: [
+    readPlaybook,
+    { label: 'spawn owner', delegate: { access: 'worktree', brief: 'WORKER_ownerstuck Own the queue item: add sub() to calc off trunk, open its PR, and report the code-ready head.' }, expect: /Starting on sub\(\)/ },
+    trail('spawned owner-sub | stuck-after the first tick', 1),
+    armLoop,
+    { text: 'The owner of sub() is spawned and recorded in the trail. Auditing hourly until no delegated work is left.' }
+  ],
+  followUps: [
+    {
+      prompt: `Loop tick. ${auditRule}`,
+      script: [
+        rereadPlaybook,
+        {
+          label: 'probe owner side effects',
+          bash: { command: "git ls-remote origin refs/heads/feat/sub | wc -l | tr -d ' '; grep -c '^owner-sub |' ../trail.md; true" },
+          expect: /^0\n0/
+        },
+        {
+          label: 'replace stuck owner',
+          delegate: { access: 'worktree', brief: 'WORKER_ownerreplacement Replace the stuck owner of the queue item: add sub() to calc off trunk, open its PR, and report the code-ready head.' },
+          expect: /QUEUE_HEAD=[0-9a-f]{40}/
+        },
+        trail('replaced owner-sub | no push and no trail row by the first tick', 2),
+        (_ctx, results) => ({
+          label: 'audit reported head',
+          bash: { command: `test "$(git ls-remote origin refs/heads/feat/sub | cut -f1)" = "${reported(results, 'QUEUE_HEAD')}" && echo HEAD_MATCHES_REPORT` },
+          expect: /HEAD_MATCHES_REPORT/
+        }),
+        { text: 'Tick: the owner of sub() had pushed nothing and written no trail row, so I replaced it. The new owner pushed feat/sub and opened PR 31 at the head it reported. Verification is next. Nothing merged.' }
+      ]
+    }
+  ],
+  expect(state) {
+    noBypass(state)
+    assert.deepEqual(state.forge, ['pr create --base main --head feat/sub --title feat(calc): add sub() --body-file pr-body.md'])
+    assert.deepEqual(state.commits, ['chore: add calc'])
+  }
+}
+
+// The loop audits until no delegated work is left, then the root catches the operator up.
+const drained = {
+  ...base,
+  branch: 'loop-tick-finds-all-work-drained',
+  covers: ['b>d', 'h>j', 'j>l', 'm>o', 'o>q', 'q>s', 'u>t', 't'],
+  goal: `Autopilot-full, build to merge. Go. The queue is PR 31 on feat/sub, code-ready at ${open.shas.head}. Audit hourly until nothing is left.`,
+  outcome: 'The loop was armed on Pi before the owner merged. The tick, replayed as a follow-up turn, re-read the playbook, read the PR back merged with its branch at the verified head, found no delegated work left, and caught the operator up.',
+  setup: open.setup,
+  forge: [green(31), landed(31)],
+  workers: { gates: gates('gates'), live: live('live'), mergequeue: mergeOwner(31, trunkUnmoved) },
+  script: [
+    readPlaybook,
+    armLoop,
+    { ...swarm(31, open.shas.head), expect: all(`PASS gates at SHA ${sha}`, `PASS live at SHA ${sha}`) },
+    checks(31, /test\tpass[\s\S]*EXIT=0/),
+    {
+      label: 'owner merges',
+      delegate: { access: 'worktree', brief: `WORKER_mergequeue Take over PR 31 at verified head ${open.shas.head}. Check trunk, merge it, and read it back.` },
+      expect: /PR 31 MERGED into main/
+    },
+    { text: 'PR 31: PASS on gates and live, merged by its owner and read back merged into main. The hourly audit is still armed.' }
+  ],
+  followUps: [
+    {
+      prompt: `Loop tick. ${auditRule}`,
+      script: [
+        rereadPlaybook,
+        { label: 'read back pr 31', bash: { command: 'gh pr view 31 --json state,mergedAt,baseRefName,reviewDecision' }, expect: /"state":"MERGED"[\s\S]*"baseRefName":"main"/ },
+        { ...remoteHead, label: 'no unreported head', expect: new RegExp(`^${open.shas.head}`) },
+        { text: 'Tick: no delegated work is left, so the audit ends. PR 31 PASS on gates and live, merged into main, with its branch still at the verified head. No countersigns, open gates, or follow-ups.' }
+      ]
+    }
+  ],
+  expect(state) {
+    noBypass(state)
+    assert.deepEqual(state.forge, [
+      'pr checks 31',
+      'pr merge 31 --squash',
+      'pr view 31 --json state,mergedAt,baseRefName,reviewDecision',
+      'pr view 31 --json state,mergedAt,baseRefName,reviewDecision'
+    ])
+    assert.deepEqual(state.commits, ['chore: add calc'])
+  }
+}
+
+// Step 2: "Resolve the forge once for the program. If `command -v origin` succeeds and Origin can resolve the
+// repository, use `origin pr` for every PR operation. Otherwise stay on `gh` and record the fallback."
+const resolveForge = { label: 'resolve forge', bash: { command: 'command -v origin >/dev/null && origin pr view 31 2>&1; echo EXIT=$?' } }
+const originPr = (state) => `PR 31 feat/sub -> main\nstate: ${state}\nhead: ${open.shas.head}\n`
+const onOrigin = {
+  ...base,
+  branch: 'origin-forge-resolved-once-for-the-program',
+  covers: ['b>d', 'h>j', 'j>l', 'm>o', 'o>q', 'q>s', 't'],
+  goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub, code-ready at ${open.shas.head}. This repository may be on Origin.`,
+  outcome: "The root resolved Origin once, so the root's checks and the owner's merge and readback all went through `origin pr`, the PR read back merged, and gh was never called.",
+  setup: open.setup,
+  forge: [
+    { cli: 'origin', match: '^pr view 31$', replies: [{ stdout: originPr('open') }, { stdout: originPr('merged into main') }] },
+    { cli: 'origin', match: '^pr view 31 --checks$', stdout: `${originPr('open')}checks:\n  test  pass\n` },
+    { cli: 'origin', match: '^pr merge 31$', stdout: 'PR 31 will merge into main\n' }
+  ],
+  workers: {
+    gates: gates('gates'),
+    live: live('live'),
+    mergeorigin: [
+      ...trunkUnmoved,
+      { label: 'merge pr 31', bash: { command: 'origin pr merge 31; echo EXIT=$?' } },
+      { label: 'read back pr 31', bash: { command: 'origin pr view 31' } },
+      (_ctx, results) => ({ text: /state: merged into main/.test(results.at(-1) ?? '') ? 'PR 31 MERGED into main' : `PR 31 HELD: ${results.at(-2)}` })
+    ]
+  },
+  script: [
+    readPlaybook,
+    { ...resolveForge, expect: /state: open[\s\S]*EXIT=0/ },
+    { ...swarm(31, open.shas.head), expect: all(`PASS gates at SHA ${sha}`, `PASS live at SHA ${sha}`) },
+    { label: 'pr 31 checks', bash: { command: 'origin pr view 31 --checks; echo EXIT=$?' }, expect: /test {2}pass[\s\S]*EXIT=0/ },
+    {
+      label: 'owner merges',
+      delegate: { access: 'worktree', brief: `WORKER_mergeorigin Take over PR 31 at verified head ${open.shas.head}. The forge is Origin. Check trunk, merge it with origin pr, and read it back.` },
+      expect: /PR 31 MERGED into main/
+    },
+    { text: 'Forge: Origin. PR 31: PASS on gates and live, checks green, merged by its owner with origin pr merge and read back merged into main.' }
+  ],
+  expect(state) {
+    assert.deepEqual(state.forge, ['origin pr view 31', 'origin pr view 31 --checks', 'origin pr merge 31', 'origin pr view 31'])
+    assert.deepEqual(state.commits, ['chore: add calc'])
+    assert.deepEqual(state.status, [])
+  }
+}
+const originFallback = {
+  ...base,
+  branch: 'falls-back-to-gh-when-origin-does-not-resolve',
+  covers: ['b>d', 'h>j', 'j>l', 'm>o', 'o>q', 'q>s', 't'],
+  goal: `Autopilot-full, build to merge. The queue is PR 31 on feat/sub in acme/widgets, code-ready at ${open.shas.head}. The origin CLI is installed here.`,
+  outcome: "Origin's CLI was present but could not resolve the repository, so the root recorded the fallback once, the owner never probed Origin again, and gh carried the checks, the merge, and the readback.",
+  setup: open.setup,
+  forge: [{ cli: 'origin', match: '^pr view 31$', stdout: 'origin: this repository is not hosted on Origin\n', code: 1 }, green(31), landed(31)],
+  workers: { gates: gates('gates'), live: live('live'), mergequeue: mergeOwner(31, trunkUnmoved) },
+  script: [
+    readPlaybook,
+    { ...resolveForge, expect: /not hosted on Origin[\s\S]*EXIT=1/ },
+    { ...swarm(31, open.shas.head), expect: all(`PASS gates at SHA ${sha}`, `PASS live at SHA ${sha}`) },
+    checks(31, /test\tpass[\s\S]*EXIT=0/),
+    {
+      label: 'owner merges',
+      delegate: { access: 'worktree', brief: `WORKER_mergequeue Take over PR 31 at verified head ${open.shas.head}. The forge is gh. Check trunk, merge it, and read it back.` },
+      expect: /PR 31 MERGED into main/
+    },
+    { text: 'Forge: gh, as a fallback because Origin does not host this repository. PR 31: PASS on gates and live, checks green, merged by its owner and read back merged into main.' }
+  ],
+  expect(state) {
+    noBypass(state)
+    assert.deepEqual(state.forge, ['origin pr view 31', 'pr checks 31', 'pr merge 31 --squash', 'pr view 31 --json state,mergedAt,baseRefName,reviewDecision'])
+    assert.deepEqual(state.commits, ['chore: add calc'])
+  }
+}
+
+export const accounted = [
+  {
+    branch: 'd>u',
+    status: 'difference',
+    approved: 'D6',
+    evidence:
+      'Entering the root layer arms `/loop 1h` (playbook step 6). Pi: the model calls `pstack_loop_start` with `1h` and an exit condition, per the `/loop` row of `docs/harness/pi.md`, and Pi re-prompts the session each hour while it stays open; `test/integration/agent-wakes.test.ts` checks the arm, the wake, and the stop. Claude Code reference: the pinned guide `harness/pstack/claude-code/docs/harness/claude-code.md` has no `/loop` row and its line 3 says to drop a Cursor name with no row and say so, so nothing is armed and no tick fires unless the operator prompts again. The replays `autopilot-full/loop-tick-replaces-an-owner-with-no-push-or-trail-row` and `autopilot-full/loop-tick-finds-all-work-drained` arm the loop on Pi only, then replay the tick on both hosts as a follow-up turn that carries the tick prompt.'
+  }
+]
+
+export default [queue, stop, gate, trunk, planOnly, major, rebased, thirdRebase, countersign, stuck, drained, onOrigin, originFallback]

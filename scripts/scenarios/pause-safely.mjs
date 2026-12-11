@@ -55,6 +55,7 @@ const writeNote = (state, next) => (ctx) => ({ label: 'write resume note', write
 const wipThenResume = {
   row: 'pause-safely',
   branch: 'uncommitted-edits-wip-commit-then-resume',
+  covers: ['c>d', 'h'],
   skill: 'poteto-mode',
   goal: 'Reword greet() and part() in greet.mjs so greet.test.mjs passes.',
   outcome: 'The pause made one wip commit and a resume note with no push or PR, and a new session resumed from the note and finished.',
@@ -108,6 +109,7 @@ const wipThenResume = {
 const cleanTree = {
   row: 'pause-safely',
   branch: 'no-uncommitted-edits-no-wip-commit',
+  covers: ['c>e'],
   skill: 'poteto-mode',
   goal: 'Reword greet() then part() in greet.mjs, committing each unit as it passes.',
   outcome: 'With nothing uncommitted, the pause made no wip commit, pushed nothing, and left only the resume note.',
@@ -142,6 +144,7 @@ const cleanTree = {
 const brokenTree = {
   row: 'pause-safely',
   branch: 'broken-tree-noted-in-wip-commit',
+  covers: ['c>d'],
   skill: 'poteto-mode',
   goal: 'Reword part() in greet.mjs first, then greet(), so greet.test.mjs passes.',
   outcome: 'The pause committed the failing tree as one wip commit whose body names the breakage.',
@@ -180,6 +183,7 @@ const brokenTree = {
 const keepGoing = {
   row: 'pause-safely',
   branch: 'keep-going-is-not-a-pause',
+  covers: [],
   skill: 'poteto-mode',
   goal: 'Reword greet() and part() in greet.mjs until greet.test.mjs is green.',
   outcome: 'A "going to bed, keep going" message did not pause the run, which finished with one feature commit and no wip commit or note.',
@@ -210,6 +214,7 @@ const keepGoing = {
 const pushAlreadyOut = {
   row: 'pause-safely',
   branch: 'push-only-when-already-out',
+  covers: ['c>d'],
   skill: 'poteto-mode',
   goal: 'Reword greet() and part() in greet.mjs on the already pushed feat/greeting branch.',
   outcome: 'The branch was already pushed and the operator allowed it, so the wip commit was pushed there and no PR was opened.',
@@ -241,4 +246,17 @@ const pushAlreadyOut = {
   }
 }
 
+// Step 1, "cancel any nested subagents", is not an atlas branch and has no replay. The runner's `delegate` waits for
+// its worker to finish, and Claude Code in `-p` mode has no call that cancels an `Agent`. On Pi,
+// `test/integration/delegation.test.ts` cancels a running worker with `pstack_workers` `cancel`.
 export default [wipThenResume, cleanTree, brokenTree, keepGoing, pushAlreadyOut]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Cancel nested delegates',
+    status: 'test',
+    evidence:
+      "Pi cancels a worker with `pstack_workers` `cancel`, which `test/integration/delegation.test.ts` checks. The replay runner's delegate waits for its worker, and Claude Code in -p mode offers no call to cancel an Agent, so no dual-host replay exists."
+  }
+]

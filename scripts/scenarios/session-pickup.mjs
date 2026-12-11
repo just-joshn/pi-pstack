@@ -48,6 +48,7 @@ const inherited = (source, rows, extra) =>
 const continueFromPushedBranch = {
   row: 'session-pickup',
   branch: 'pushed-branch-continue-remaining-execution',
+  covers: ['f>g', 'i'],
   skill: 'poteto-mode',
   goal: 'Work through PLAN.md for the greeting wording and push each finished unit to origin.',
   outcome: 'A new session rebuilt state from the pushed branch, redid nothing, finished the open todo, and proved both units on the real tests.',
@@ -120,6 +121,7 @@ const longTrail = [
 const ratify = {
   row: 'session-pickup',
   branch: 'delegate-bulk-trail-parse-then-ratify',
+  covers: ['f>h', 'i'],
   skill: 'poteto-mode',
   goal: 'Pick up the finished greeting wording run from its trail in .audit/greeting.tsv and say whether its conclusion stands.',
   outcome: 'A read-only worker reduced the long trail, the inherited "tests green" claim held on the real tests, and nothing was redone or changed.',
@@ -152,6 +154,7 @@ const ratify = {
 const override = {
   row: 'session-pickup',
   branch: 'override-prior-self-report',
+  covers: ['f>h', 'i'],
   skill: 'poteto-mode',
   goal: 'Pick up the greeting wording run that reported success in .audit/greeting.tsv and confirm or overrule it.',
   outcome: 'The inherited "tests green" self-report failed on the real tests, so the pickup overrode it without redoing or changing the work.',
@@ -175,6 +178,7 @@ const override = {
 const postmortem = {
   row: 'session-pickup',
   branch: 'postmortem-failed-run',
+  covers: ['f>h', 'i'],
   skill: 'poteto-mode',
   goal: 'Pick up the failed greeting wording run recorded in .audit/greeting.tsv and say why it failed.',
   outcome: 'The pickup read the failed run from its trail and history, confirmed the revert on the real tree, and re-ran none of it.',
@@ -203,6 +207,7 @@ const postmortem = {
 const recommend = {
   row: 'session-pickup',
   branch: 'ship-finished-recommendation',
+  covers: ['f>h', 'i'],
   skill: 'poteto-mode',
   goal: 'Pick up the greeting wording investigation and hand back the recommendation it finished in .audit/recommendation.md.',
   outcome: 'The pickup shipped the inherited recommendation after its cited evidence resolved in the real test file, with no new work.',
@@ -227,6 +232,7 @@ const recommend = {
 const locateTranscript = {
   row: 'session-pickup',
   branch: 'locate-active-workspace-transcript',
+  covers: [],
   skill: 'poteto-mode',
   goal: 'Record the prior session marker for a later pickup.',
   outcome: "The new session found exactly one transcript in this workspace with the prior session's marker.",

@@ -44,6 +44,7 @@ const repo = (files) =>
 const predicateMet = {
   row: 'autonomous-run',
   branch: 'commit-advance-discard-plateau-pivot-to-predicate',
+  covers: ['g>h', 'g>i', 'k>l', 'l>n', 'k>o', 'o'],
   skill: 'poteto-mode',
   goal: 'Run autonomously until node --test exits 0 for the greeting module.',
   outcome: 'Two iterations advanced the predicate and were committed, one did not and was discarded, each was logged, and the run stopped only when the tests were green.',
@@ -94,6 +95,7 @@ it('parts with the word the product chose', () => {
 const operatorCall = {
   row: 'autonomous-run',
   branch: 'surface-operator-call-then-continue-to-predicate',
+  covers: ['g>h', 'k>l', 'l>m', 'm', 'k>o', 'o'],
   skill: 'poteto-mode',
   goal: 'Run autonomously until node --test exits 0 for the greeting module and its product wording.',
   outcome: 'The run landed what it could, surfaced the one product call without relaxing the predicate, and reached green after the answer.',
@@ -143,6 +145,7 @@ it('greets briefly', () => assert.equal(greet('Ada'), 'Hi, Ada!'))
 const deadEnd = {
   row: 'autonomous-run',
   branch: 'genuine-dead-end-surfaced-predicate-not-relaxed',
+  covers: ['g>h', 'g>i', 'k>l', 'l>n', 'l>m', 'm'],
   skill: 'poteto-mode',
   goal: 'Run autonomously until node --test exits 0 for the greet() wording tests.',
   outcome: 'After one landed unit and one discarded pivot, the run surfaced two tests that contradict each other and left the predicate untouched and unmet.',
@@ -181,6 +184,7 @@ const prBody = 'Side fix found during the autonomous greeting run.'
 const sideFix = {
   row: 'autonomous-run',
   branch: 'side-fix-in-own-pr-then-return-to-predicate',
+  covers: ['g>h', 'k>o', 'o'],
   skill: 'poteto-mode',
   goal: 'Run autonomously until sh check.sh fails on no greeting test. You may push branches and open PRs for side fixes.',
   outcome: 'The verifier bug found mid-run went out on its own branch and PR, and the run then returned to the predicate and met it.',
@@ -227,4 +231,91 @@ const sideFix = {
   }
 }
 
-export default [predicateMet, operatorCall, deadEnd, sideFix]
+// Step 2, atlas "External event to watch? no": the run sizes a fixed heartbeat and arms it. `loop` is
+// `pstack_loop_start` on Pi and no call on Claude Code, whose guide has no `/loop` row, so this scenario does not
+// count as a replay of `c>e`. It shows that the rest of the run matches on both hosts once Pi has armed its wake.
+const fixedHeartbeat = {
+  row: 'autonomous-run',
+  branch: 'no-event-fixed-heartbeat-then-predicate',
+  covers: ['g>h', 'k>o', 'o'],
+  skill: 'poteto-mode',
+  goal: 'Run autonomously on a fixed heartbeat, with no event to watch, until node --test exits 0 for the greeting module.',
+  outcome: 'With no event to watch, Pi armed a fixed heartbeat and Claude Code made no call, and both drove the same iteration to green tests.',
+  setup: repo({ 'greet.mjs': greetSource, 'greet.test.mjs': greetTest }),
+  script: [
+    readPlaybook(/No event gets a fixed-interval heartbeat sized to when the result is worth re-checking/),
+    { label: 'predicate baseline', bash: { command: predicate }, expect: /EXIT=1\s+# pass 0\s+# fail 2/ },
+    { label: 'no event to watch', bash: { command: 'git remote; echo REMOTES_END' }, expect: /^REMOTES_END/ },
+    { label: 'arm fixed heartbeat', loop: { interval: '30m', condition: 'node --test exits 0 for the greeting module' } },
+    edit('iteration 1', 'greet.mjs', '`Hi ${name}`', '`Hello, ${name}!`'),
+    edit('iteration 1 part', 'greet.mjs', '`Bye ${name}`', '`Goodbye, ${name}!`'),
+    { label: 'predicate met', bash: { command: predicate }, expect: /EXIT=0\s+# pass 2\s+# fail 0/ },
+    commit('feat(greet): reword greeting'),
+    log('iteration-1', 'reworded greet and part', 'the tests name the wording', 'greet.mjs', 'tests green'),
+    { text: 'Exit condition: node --test exits 0. One iteration landed, none discarded. Predicate met.' }
+  ],
+  workers: {},
+  expect(state) {
+    assert.deepEqual(state.commits, ['feat(greet): reword greeting', 'chore: add greeting module'])
+    assert.equal(state.files['greet.test.mjs'], greetTest)
+    assert.deepEqual(state.status, [])
+    assert.deepEqual(state.forge, [])
+  }
+}
+
+const checks = 'gh pr checks 7; echo EXIT=$?'
+const pending = { stdout: 'test\tpending\t0\thttps://example.invalid/run/1\n', code: 8 }
+const passed = { stdout: 'test\tpass\t41s\thttps://example.invalid/run/1\n' }
+
+// Step 2, atlas "External event to watch? yes": CI on PR 7 is the event, so a watcher worker polls it and reports
+// when it turns green. The replay waits on the worker. A worker the parent is not waiting on wakes it when it ends,
+// which `test/integration/agent-wakes.test.ts` checks on Pi and the Claude Code guide's `run_in_background` row
+// states for the reference. The fallback heartbeat is `loop`, so only Pi arms it.
+const eventWatcher = {
+  row: 'autonomous-run',
+  branch: 'event-watcher-reports-ci-green',
+  covers: ['c>d', 'k>l', 'k>o', 'o'],
+  skill: 'poteto-mode',
+  goal: 'Run autonomously until the CI checks on PR 7 for the greeting branch pass.',
+  outcome: 'CI was the event, so a watcher worker polled it from pending to green and reported back, and the parent confirmed the predicate itself before it stopped.',
+  setup: repo({ 'greet.mjs': greetSource, 'greet.test.mjs': greetTest }),
+  forge: [{ match: '^pr checks 7', replies: [pending, pending, passed] }],
+  script: [
+    readPlaybook(/An event to watch \(CI, a merge, a ref advancing\) gets a watcher subagent that wakes you on the event/),
+    { label: 'predicate baseline', bash: { command: checks }, expect: /test\tpending[\s\S]*EXIT=8/ },
+    {
+      label: 'watcher reports the event',
+      delegate: { access: 'worktree', brief: 'WORKER_watcher Watch the CI checks on PR 7 with `gh pr checks 7`. Report when they stop being pending. Change nothing.' },
+      expect: /EVENT ci checks on PR 7: pass/
+    },
+    { label: 'arm fallback heartbeat', loop: { interval: '2h', condition: 'gh pr checks 7 reports every check as pass' } },
+    { label: 'predicate met', bash: { command: checks }, expect: /test\tpass[\s\S]*EXIT=0/ },
+    log('watch', 'stopped after the watcher reported green CI', 'the parent re-ran the checks itself', 'PR 7 checks', 'checks green'),
+    { label: 'nothing changed', bash: { command: 'git status --porcelain; echo STATUS_END' }, expect: /^STATUS_END/ },
+    { text: 'Exit condition: gh pr checks 7 passes. The watcher reported the event, no iteration changed code, and the predicate is met.' }
+  ],
+  workers: {
+    watcher: [
+      { label: 'poll pending', bash: { command: checks }, expect: /test\tpending[\s\S]*EXIT=8/ },
+      { label: 'poll green', bash: { command: checks }, expect: /test\tpass[\s\S]*EXIT=0/ },
+      (_ctx, results) => ({ text: `EVENT ci checks on PR 7: ${/test\t(\w+)/.exec(results.at(-1) ?? '')?.[1]}` })
+    ]
+  },
+  expect(state) {
+    assert.deepEqual(state.commits, ['chore: add greeting module'])
+    assert.deepEqual(state.status, [])
+    assert.deepEqual(state.forge, ['pr checks 7', 'pr checks 7', 'pr checks 7', 'pr checks 7'])
+  }
+}
+
+export const accounted = [
+  {
+    branch: 'c>e',
+    status: 'difference',
+    approved: 'D6',
+    evidence:
+      'Pi arms the heartbeat and the reference does not. Pi: the `/loop` row in `docs/harness/pi.md` maps the step to `pstack_loop_start` with an interval and a checkable exit condition, Pi re-prompts the session at that interval while it stays open, and `test/integration/agent-wakes.test.ts` checks the arm, the wake, and the stop at the predicate. Claude Code: the reference guide `harness/pstack/claude-code/docs/harness/claude-code.md` has no `/loop` row, and its line 3 says to drop a Cursor name with no row and say so, so the model makes no call and nothing re-prompts the session. autonomous-run/no-event-fixed-heartbeat-then-predicate replays the rest of this exit with identical steps and state on both hosts. The same difference holds for the long fallback heartbeat on `c>d`, whose watcher half autonomous-run/event-watcher-reports-ci-green replays.'
+  }
+]
+
+export default [predicateMet, operatorCall, deadEnd, sideFix, fixedHeartbeat, eventWatcher]

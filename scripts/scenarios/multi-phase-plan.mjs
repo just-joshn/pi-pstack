@@ -69,6 +69,7 @@ const wellFormed = (plan) => {
 const obvious = {
   row: 'multi-phase-plan',
   branch: 'obvious-change-skips-plan-and-stops',
+  covers: ['b>c', 'c'],
   skill: 'poteto-mode',
   goal: 'Write a multi-PR plan for rewording greet() to say Hello.',
   outcome: 'The change touched two files with an obvious approach, so the run skipped the plan and stopped with no file, commit, or forge call.',
@@ -93,6 +94,7 @@ const obvious = {
 const planned = {
   row: 'multi-phase-plan',
   branch: 'prototype-fork-write-plan-and-stop',
+  covers: ['b>d', 'e>g', 'k'],
   skill: 'poteto-mode',
   goal: 'Write a multi-PR plan to reword the greeting cli and join several names on one line.',
   outcome: 'A throwaway probe settled the join fork, the plan file listed three PRs with their gates, and no source, commit, or forge call followed without a go.',
@@ -130,6 +132,7 @@ const planned = {
 const productCall = {
   row: 'multi-phase-plan',
   branch: 'product-call-asked-before-plan',
+  covers: ['b>d', 'e>f', 'k'],
   skill: 'poteto-mode',
   goal: 'Write a multi-PR plan to reword the greeting cli in the tone the product wants.',
   outcome: 'The tone was a product call no run could settle, so the run asked first, wrote the plan from the answer, and stopped.',
@@ -157,6 +160,7 @@ const productCall = {
 const explicitGo = {
   row: 'multi-phase-plan',
   branch: 'execute-only-on-explicit-go',
+  covers: ['b>d', 'e>g', 'k'],
   skill: 'poteto-mode',
   goal: 'Write a multi-PR plan for the greeting cli rewording and the one-line join of names.',
   outcome: 'Nothing was built until the operator said go for PR1, and then only PR1 landed, with its unit check green.',

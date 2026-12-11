@@ -81,7 +81,9 @@ mkdirSync(artifacts, { recursive: true })
 writeFileSync(new URL('app.pid', artifacts), String(process.pid))
 setTimeout(() => process.exit(0), 100_000)
 `
-// Stands in for the control skill, which neither host bundles: it starts, signals, and stops the live process.
+// Stands in for the control skill: it starts, signals, and stops the live process. Pi's package bundles
+// `control-cli` and `control-ui`. The reference pstack plugin does not, and Claude Code gets them only from the
+// separate cursor-team-kit plugin, which a replay does not load. Both hosts therefore capture through this script.
 const ctl = `import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 
@@ -179,6 +181,7 @@ const leakReply = `Signal: heap snapshot at artifacts/heap.json. Finding: 500 cl
 const heapLeak = {
   ...shared,
   branch: 'heap-snapshot-retainer-chain',
+  covers: ['d>f'],
   goal: 'The session service keeps growing in memory while it runs. Find out why.',
   outcome: 'A heap snapshot from the live process was reduced to the retainer chain, the mechanism was proven by a live probe, and the diagnosis cited the source line with no tracked change.',
   script: [...leak, { text: leakReply }],
@@ -189,6 +192,7 @@ const heapLeak = {
 const hotPath = {
   ...shared,
   branch: 'cpu-profile-delegated-parse',
+  covers: ['d>f'],
   goal: 'The session service pins a CPU core while it runs. Find out why.',
   outcome: 'A worker parsed the large CPU profile and returned the hot function, the parent proved the mechanism on the live process, and nothing tracked changed.',
   script: [
@@ -214,6 +218,7 @@ const hotPath = {
 const loop = {
   ...shared,
   branch: 'mechanism-not-yet-proven',
+  covers: ['d>e', 'd>f'],
   goal: 'The session service repaints every frame while idle. Find out why.',
   outcome: 'The first live probe disproved the input hypothesis, a second probe proved that render re-dirties itself, and the diagnosis cited both probes with no tracked change.',
   script: [
@@ -260,6 +265,7 @@ const fixSubject = 'fix(sessions): release a session when it closes'
 const fixRequested = {
   ...shared,
   branch: 'fix-requested-handoff',
+  covers: ['d>f', 'h'],
   goal: 'The session service keeps growing in memory under load. Find out why.',
   outcome: 'The diagnosis turn changed nothing tracked. The fix began only when asked, as a Bug fix with the repro commit before the delegated fix.',
   script: [...leak, { label: 'no fix yet', bash: { command: 'git log --format=%s; git status --porcelain' }, expect: new RegExp(`^${base}\\s*$`) }, { text: leakReply }],
@@ -297,3 +303,14 @@ const fixRequested = {
 }
 
 export default [heapLeak, hotPath, loop, noLiveEvidence, fixRequested]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Step 1: capture through the matching control skill',
+    status: 'difference',
+    approved: 'D9',
+    evidence:
+      'Pi bundles `control-cli` and `control-ui`, which the playbook names for capture on the matching surface. The pinned pstack plugin ships neither, so a Claude Code user installs cursor-team-kit separately. `scripts/compare-instructions.mjs` loads cursor-team-kit on Claude Code and shows identical skill lists. The replays capture through a fixture process on both hosts.'
+  }
+]

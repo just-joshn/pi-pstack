@@ -125,6 +125,7 @@ const diagnosisOnly = (state) => {
 const confirmed = {
   row: 'trace-forensics',
   branch: 'mapped-paired-confirmed-then-fix-requested',
+  covers: ['e>g', 'h>i', 'l'],
   skill: 'poteto-mode',
   goal: 'Diagnose the slow request in before.cpuprofile. after.cpuprofile is the paired capture taken with the body cache on.',
   outcome:
@@ -176,6 +177,7 @@ const confirmed = {
 const hypothesis = {
   ...confirmed,
   branch: 'mapped-unpaired-hypothesis',
+  covers: ['e>g', 'h>j'],
   goal: 'Diagnose the slow request in before.cpuprofile. There is no second capture.',
   outcome: 'The single capture attributed the time to parse.mjs:41 and the finding was reported as a hypothesis, not a confirmed cause.',
   script: [
@@ -195,6 +197,7 @@ const hypothesis = {
 const unmapped = {
   ...hypothesis,
   branch: 'unmapped-symbols-absent',
+  covers: ['e>f'],
   goal: 'Diagnose the slow request in stripped.cpuprofile.',
   outcome: 'The hot frame carried no name, URL, or line, so the run disclosed the missing symbols and named no source location.',
   script: [
@@ -217,6 +220,7 @@ const unmapped = {
 const blockedThread = {
   ...hypothesis,
   branch: 'spindump-blocked-thread',
+  covers: ['h>j'],
   goal: 'Diagnose the hang captured in hang.spindump.txt.',
   outcome: 'The spindump named the main thread blocked on a mutex held by thread 0x1a2c, with symbols but no file or line.',
   script: [
@@ -244,6 +248,7 @@ const blockedThread = {
 const retainerChain = {
   ...hypothesis,
   branch: 'heapsnapshot-retainer-chain',
+  covers: ['h>j'],
   goal: 'Diagnose the memory growth captured in leak.heapsnapshot.',
   outcome: 'sqlite walked the retainer chain from the 8 MB Buffer through uploadCache to the GC roots.',
   script: [

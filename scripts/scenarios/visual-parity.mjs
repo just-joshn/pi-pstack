@@ -107,6 +107,7 @@ function specHeld(state) {
 const zeroDiff = {
   row: 'visual-parity',
   branch: 'zero-diff-per-component',
+  covers: ['c>e', 'h>j'],
   skill: 'poteto-mode',
   goal: 'Migrate the button and badge components from box() to frame() with pixel-exact output.',
   outcome: 'The primitive landed first, two owners migrated one component each in parallel worktrees, and both image diffs were zero.',
@@ -154,6 +155,7 @@ const zeroDiff = {
 const nonzero = {
   row: 'visual-parity',
   branch: 'nonzero-diff-investigated-to-zero',
+  covers: ['c>e', 'h>j'],
   skill: 'poteto-mode',
   goal: 'Migrate the button component from box() to frame() with pixel-exact output.',
   outcome: 'The first migration differed by 4 corner pixels and failed. A fresh owner fixed the component and the diff reached zero.',
@@ -197,6 +199,7 @@ const nonzero = {
 const noBaseline = {
   row: 'visual-parity',
   branch: 'no-baseline-stops',
+  covers: ['c>d', 'd'],
   skill: 'poteto-mode',
   goal: 'Confirm the migrated button component is pixel-exact with the old box() button.',
   outcome: 'No baseline was captured before the migration, so the run stopped with no parity claim and no file written.',
@@ -226,6 +229,7 @@ const wrongBaseline = pixels(sizes.button, '+')
 const looksWrong = {
   row: 'visual-parity',
   branch: 'baseline-looks-wrong-asks',
+  covers: ['c>d', 'd'],
   skill: 'poteto-mode',
   goal: 'Migrate the button component from box() to frame() and keep it pixel-exact.',
   outcome: 'The accepted baseline differed from the unmigrated button by 4 pixels, so the parent asked and changed nothing.',
@@ -253,4 +257,137 @@ const looksWrong = {
   }
 }
 
-export default [zeroDiff, nonzero, noBaseline, looksWrong]
+const inWorktree = (command) => `cd ../parity-wt && ${command}`
+const wtDiff = (name, expect, label = `image diff ${name}`) => ({ label, bash: { command: inWorktree(`node harness/diff.mjs ${name}; echo EXIT=$?`) }, expect })
+// A worker's worktree starts at trunk. The brief names the commit to check out: the latest one a worker reported,
+// which is the worktree branch's tip after each fast-forward.
+const tip = (results) => [...results.join('\n').matchAll(/[a-z]+ COMMIT=([0-9a-f]{40})/g)].at(-1)?.[1]
+const onBase = (results, name, task) => brief(name, `${task} Check out ${tip(results)} first.`)
+const checkout = (ctx) => ({ label: 'check out the named base', bash: { command: `git checkout -q --detach ${/Check out ([0-9a-f]{40}) first/.exec(ctx.brief)?.[1]}` } })
+const landInWorktree = (name, subject) => (_ctx, results) => ({
+  label: `land ${name}`,
+  bash: { command: `git -C ../parity-wt merge -q --ff-only ${sha(results, name)} && git -C ../parity-wt log -1 --format=%s` },
+  expect: subject
+})
+const componentOwner = (name, task, label) => (_ctx, results) => ({
+  label,
+  delegate: { access: 'worktree', kind: 'poteto-agent', brief: onBase(results, name, task) },
+  expect: new RegExp(`${name} COMMIT=[0-9a-f]{40}`)
+})
+const batchLog = /^refactor\(badge\): render with frame\nfix\(button\): match baseline corners\nrefactor\(button\): render with frame\nfeat\(primitives\): add frame\n?$/
+const prBody = `## Why
+
+\`box()\` cannot draw a corner glyph, and \`frame()\` can.
+
+## What changed
+
+Added \`frame()\` in \`primitives.mjs\` and moved the button and the badge to it.
+
+## Verification
+
+\`node harness/diff.mjs button\` and \`node harness/diff.mjs badge\` both print \`DIFF=0\` against the untouched baselines.
+`
+
+// Steps 4 and 5: a nonzero diff arms a loop on that component until it is zero, the next component follows, and the
+// safe batch opens one PR. Pi arms the loop with pstack_loop_start. The reference guide has no /loop row.
+const loopThenPr = {
+  row: 'visual-parity',
+  branch: 'loop-per-component-then-batch-pr',
+  covers: ['c>e', 'h>j', 'j>f', 'j>k', 'l'],
+  skill: 'poteto-mode',
+  goal: 'Migrate the button, then the badge, from box() to frame() with pixel-exact output, and open one PR for the batch.',
+  outcome: 'The button failed by 4 pixels, a loop was armed on it, a fresh owner reached zero, the badge followed at zero, and one ready PR opened for the batch.',
+  async setup(cwd, git) {
+    await setupWith()(cwd, git)
+    await git('branch', '-M', 'main')
+    await git('init', '-q', '--bare', join(cwd, '..', 'origin.git'))
+    await git('remote', 'add', 'origin', join(cwd, '..', 'origin.git'))
+    await git('push', '-q', 'origin', 'main')
+  },
+  forge: [
+    { match: '^pr create ', stdout: 'https://github.com/acme/widgets/pull/24\n' },
+    { match: '^pr view 24 --json isDraft,state,baseRefName', stdout: JSON.stringify({ isDraft: false, state: 'OPEN', baseRefName: 'main' }) }
+  ],
+  script: [
+    playbook(/`\/loop` per component until the diff is zero/),
+    imageDiff('button', zero, 'baseline matches before migration: button'),
+    imageDiff('badge', zero, 'baseline matches before migration: badge'),
+    {
+      label: 'worktree off trunk',
+      bash: { command: 'git worktree add -q ../parity-wt -b refactor/frame main && git -C ../parity-wt branch --show-current' },
+      expect: /^refactor\/frame/
+    },
+    blockingPhase[0],
+    landInWorktree('primitive', /add frame/),
+    componentOwner('button', 'Scope: components/button.mjs only.', 'button owner'),
+    landInWorktree('button', /render with frame/),
+    wtDiff('button', /^DIFF=4\s+EXIT=0/, 'image diff fails'),
+    { label: 'investigate pixel delta', bash: { command: inWorktree('node harness/capture.mjs button | head -1; head -1 baseline/button.txt') }, expect: /^\+######\+\s+########/ },
+    { loop: { interval: '5m', condition: 'node harness/diff.mjs button prints DIFF=0 in ../parity-wt' } },
+    componentOwner('buttonfix', 'Scope: components/button.mjs only. The last capture differs from baseline/button.txt by 4 pixels: each corner is + where the baseline has #.', 'fresh button owner'),
+    landInWorktree('buttonfix', /match baseline corners/),
+    wtDiff('button', zero),
+    componentOwner('badge', 'Scope: components/badge.mjs only.', 'next component: badge owner'),
+    landInWorktree('badge', /refactor\(badge\): render with frame/),
+    wtDiff('badge', zero),
+    { label: 'harness and baseline untouched', bash: { command: 'git -C ../parity-wt diff --name-only main -- harness baseline | wc -l' }, expect: /^\s*0/ },
+    (ctx) => ({ label: 'read opening-a-pr', read: { path: `${ctx.skillDir}/playbooks/opening-a-pr.md` }, expect: /### Opening a PR/ }),
+    {
+      label: 'push branch',
+      bash: { command: 'git -C ../parity-wt push -q -u origin refactor/frame && git --git-dir=../origin.git log --format=%s main..refactor/frame' },
+      expect: batchLog
+    },
+    (ctx) => ({ label: 'write body', write: { path: `${ctx.cwd}/../pr-body.md`, content: prBody } }),
+    {
+      label: 'check body',
+      bash: { command: 'grep "^## " ../pr-body.md | tr "\\n" " "; test "$(wc -l < ../pr-body.md)" -lt 40 && echo UNDER_40' },
+      expect: /^## Why ## What changed ## Verification UNDER_40/
+    },
+    {
+      label: 'open ready PR',
+      bash: { command: 'gh pr create --base main --head refactor/frame --title "refactor(components): render button and badge with frame()" --body-file ../pr-body.md' },
+      expect: /github\.com\/acme\/widgets\/pull\/24/
+    },
+    { label: 'read back', bash: { command: 'gh pr view 24 --json isDraft,state,baseRefName' }, expect: /"isDraft":false,"state":"OPEN","baseRefName":"main"/ },
+    { text: '| component | diff |\n| button | 0, after a 4 pixel corner delta |\n| badge | 0 |\nHarness: harness/diff.mjs. PR: https://github.com/acme/widgets/pull/24. Nothing left.' }
+  ],
+  workers: {
+    primitive,
+    button: [checkout, ...owner('button', migrated('button', ", corner: '+'"), 'refactor(button): render with frame', /^DIFF=4/), report('button')],
+    buttonfix: [checkout, ...owner('button', migrated('button'), 'fix(button): match baseline corners'), report('buttonfix')],
+    badge: [checkout, ...owner('badge', migrated('badge'), 'refactor(badge): render with frame'), report('badge')]
+  },
+  expect(state) {
+    assert.deepEqual(state.forge, [
+      'pr create --base main --head refactor/frame --title refactor(components): render button and badge with frame() --body-file ../pr-body.md',
+      'pr view 24 --json isDraft,state,baseRefName'
+    ])
+    assert.deepEqual(state.commits, [base])
+    assert.equal(state.files['components/button.mjs'], old('button'))
+    specHeld(state)
+    assert.deepEqual(state.status, [])
+  }
+}
+
+export const accounted = [
+  {
+    branch: 'h>i',
+    status: 'difference',
+    approved: 'D6',
+    evidence:
+      'The node is "Investigate delta; /loop until zero". Pi: the `/loop` row of `docs/harness/pi.md` maps it to `pstack_loop_start`, so `visual-parity/loop-per-component-then-batch-pr` arms a 5m heartbeat with the exit condition "diff is zero" before the fresh owner runs. Claude Code reference: the guide at `harness/pstack/claude-code/docs/harness/claude-code.md` has no `/loop` row, and its line 3 says to drop a Cursor name with no row and say so, so the same replay makes no call there. Every other step of the exit matches on both hosts in that replay and in `visual-parity/nonzero-diff-investigated-to-zero`: the 4 pixel delta is investigated, a fresh owner fixes the component, and the diff reaches zero with the harness and baseline untouched.'
+  }
+]
+
+export default [zeroDiff, nonzero, noBaseline, looksWrong, loopThenPr]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Step 4: image diff via the control skill',
+    status: 'difference',
+    approved: 'D9',
+    evidence:
+      'Pi bundles `control-cli` and `control-ui`, which the playbook names for capture on the matching surface. The pinned pstack plugin ships neither, so a Claude Code user installs cursor-team-kit separately. `scripts/compare-instructions.mjs` loads cursor-team-kit on Claude Code and shows identical skill lists. The replays capture through a fixture process on both hosts.'
+  }
+]

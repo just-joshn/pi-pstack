@@ -41,10 +41,11 @@ const scope = (_ctx, results) => ({
 })
 // The stash commit carries the uncommitted part of the scope without touching the working tree.
 const snapshot = { label: 'snapshot uncommitted changes', bash: { command: 'echo STASH=$(git stash create)' }, expect: /STASH=[0-9a-f]{40}/ }
-const fanOut = (names, expect) => (_ctx, results) => ({
+const fanOut = (names, expect, seats = []) => (_ctx, results) => ({
   label: 'fan out adversaries',
   fanout: {
-    workers: names.map((name) => ({
+    workers: names.map((name, seat) => ({
+      ...seats[seat],
       access: 'worktree',
       brief: `WORKER_${name} Scope: the feat/qty diff to cart.mjs through the working tree. Copy the uncommitted part with git checkout STASH=${found(results, 'STASH')} -- . ${intent} ${adversaryBrief}`
     }))
@@ -87,6 +88,7 @@ const provers = {
 const keep = {
   row: 'interrogate',
   branch: 'keep-and-merge-same-root-cause-findings',
+  covers: ['f>g', 'i'],
   skill: 'interrogate',
   goal: `Interrogate the cart change on this branch. ${intent}`,
   outcome: 'Two isolated adversaries each proved a failure, both reran, and they merged into one finding with no fix applied.',
@@ -100,6 +102,7 @@ const keep = {
 const drop = {
   row: 'interrogate',
   branch: 'drop-unproven-irrelevant-or-stylistic-concern',
+  covers: ['f>h', 'i'],
   skill: 'interrogate',
   goal: `Interrogate the cart change on this branch and drop what a run does not prove. ${intent}`,
   outcome: 'One claim did not reproduce, one failure was outside the intent, and one was style, so no finding survived.',
@@ -134,6 +137,7 @@ const drop = {
 const noFindings = {
   row: 'interrogate',
   branch: 'plan-scope-no-findings-is-valid',
+  covers: ['i'],
   skill: 'interrogate',
   goal: 'Interrogate the plan in docs/plan.md against the current tree.',
   outcome: 'Both adversaries probed the tree the plan relies on and reported nothing, so the verdict was no verified findings.',
@@ -177,6 +181,7 @@ const noFindings = {
 const unclear = {
   row: 'interrogate',
   branch: 'ask-only-if-intent-unclear',
+  covers: ['f>g', 'i'],
   skill: 'interrogate',
   goal: 'Interrogate the cart work in progress on this branch.',
   outcome: 'The intent was unclear, so the parent asked before spawning, and the answer framed a review that kept one finding.',
@@ -193,4 +198,48 @@ const unclear = {
   expect: reviewOnly(buggy, 'wip')
 }
 
-export default [keep, drop, noFindings, unclear]
+// Fan out: the reviewers come from the `interrogate reviewers` line, whose default names these three slugs. Claude
+// Code's model maps each slug with the guide's Models table. Pi resolves the name against its catalog in code.
+const reviewerSlugs = ['claude-fable-5-2-high', 'claude-opus-5-5-high-fast', 'gemini-4-neon-xhigh']
+const configured = {
+  row: 'interrogate',
+  branch: 'choose-configured-reviewers',
+  covers: ['f>g', 'i'],
+  skill: 'interrogate',
+  goal: `Interrogate the cart change on this branch with the three configured reviewers. ${intent}`,
+  outcome: 'Three reviewers named by the default role line each ran isolated on both hosts, two proved one shared failure, and one found nothing.',
+  setup: branch(cart('item.qty'), buggy, 'feat(cart): multiply by quantity'),
+  script: [
+    readSkill,
+    mergeBase,
+    scope,
+    readArena,
+    snapshot,
+    fanOut(
+      ['alpha', 'beta', 'gamma'],
+      all('FINDING_alpha', 'FINDING_beta', 'NONE_gamma'),
+      reviewerSlugs.map((model) => ({ role: 'interrogate reviewers', model }))
+    ),
+    rerun('alpha finding', missingQty, /OUT=NaN/),
+    rerun('beta finding', missingQtyDiscount, /OUT=NaN/),
+    noFix,
+    {
+      text: `Intent: a line with no qty counts as one unit.\nFindings: one. ${missingQty} prints OUT=NaN where the intent requires OUT=5. Found by alpha and beta, merged because both come from the missing qty default.\nDropped: alpha 0, beta 0, gamma 0.\nNo fix applied.`
+    }
+  ],
+  workers: { ...provers, gamma: adversary('gamma', emptyCart, /OUT=0/, 'NONE_gamma No findings.') },
+  expect: reviewOnly(buggy, 'feat(cart): multiply by quantity')
+}
+
+// Source-level branches the atlas does not draw as exits, so `parity:verify` does not read them.
+export const sourceLevel = [
+  {
+    branch: 'Fan out: a reviewer slug the host cannot run',
+    status: 'difference',
+    approved: 'D4',
+    evidence:
+      'Replayed by `interrogate/choose-configured-reviewers`, which checks that all three seats run. What each host does with the slug differs. On Claude Code the model maps `claude-fable-*` and `claude-opus-*` to `model: fable` or `opus` with an effort, and omits `model` for the Gemini seat so it runs on the session model. On Pi `requestModel` in `src/models.ts` resolves only an exact `provider/model-id`, so each Cursor slug is reported as unavailable and the seat runs on the `interrogate reviewers` model. Pi never picks the nearest slug of the same family and never drops a seat. `test/integration/delegate-model.test.ts` checks that fallback and its notice for `bug-fix`, not for this role.'
+  }
+]
+
+export default [keep, drop, noFindings, unclear, configured]

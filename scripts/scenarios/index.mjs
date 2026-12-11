@@ -11,3 +11,12 @@ export async function loadScenarios(rows) {
   const modules = await Promise.all(names.map((name) => import(`./${name}.mjs`)))
   return modules.flatMap((module) => module.default)
 }
+
+// Each row module, with its scenarios and the branches it accounts for without a replay.
+export async function loadModules() {
+  const names = (await readdir(new URL('.', import.meta.url)))
+    .filter((name) => name.endsWith('.mjs') && name !== 'index.mjs')
+    .map((name) => name.slice(0, -'.mjs'.length))
+  const modules = await Promise.all(names.map(async (name) => [name, await import(`./${name}.mjs`)]))
+  return new Map(modules.map(([name, module]) => [name, { scenarios: [module.default ?? []].flat(), accounted: module.accounted ?? [], sourceLevel: module.sourceLevel ?? [] }]))
+}

@@ -24,6 +24,7 @@ const unchanged = (state) => {
 const coverage = {
   row: 'swarm',
   branch: 'coverage',
+  covers: ['f>i', 'j'],
   skill: 'swarm',
   goal: 'Check that each slice file holds its OK marker at the current commit.',
   outcome: 'Two parallel read-only workers each reported PASS with the named SHA, and the workspace stayed unchanged.',
@@ -51,6 +52,7 @@ const coverage = {
 const gap = {
   ...coverage,
   branch: 'respawn-then-gap',
+  covers: ['f>g', 'f>i', 'g>e', 'g>h', 'j'],
   goal: 'Check that each slice file holds its OK marker at the current commit, recording the SHA.',
   outcome: 'The worker that omitted the SHA was respawned once, missed again, and was reported as a gap.',
   script: [

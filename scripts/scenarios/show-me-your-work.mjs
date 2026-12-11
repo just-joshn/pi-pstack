@@ -38,6 +38,7 @@ async function setup(cwd, git) {
 const appendAndSupersede = {
   row: 'show-me-your-work',
   branch: 'create-log-record-and-supersede-without-editing-history',
+  covers: ['c>d'],
   skill: 'show-me-your-work',
   goal: 'Keep a decision trail while you mark alpha.txt and beta.txt done, one commit each.',
   outcome: 'The helper created the six-column log, a wrong call was superseded by a new row with the old row intact, and a later turn of the same run added no start row.',
@@ -107,10 +108,11 @@ const appendAndSupersede = {
 const audit = `tail -n +2 ${trail} | cut -f5 | while read -r kind pointer; do if [ "$kind" != commit ]; then echo "SKIP $kind"; elif git cat-file -e "$pointer^{commit}" 2>/dev/null; then echo RESOLVES; else echo "UNRESOLVED $pointer"; fi; done`
 
 // Atlas "audit rows against ... evidence", "Gap or inaccurate claim? yes", "Append correction or missing
-// decision", then the audit again with no new gap. The transcript half of the audit is not scripted here.
+// decision", then the audit again with no new gap. `cleanAudit` scripts the transcript half of the audit.
 const auditGap = {
   row: 'show-me-your-work',
   branch: 'audit-finds-unresolved-evidence-and-unlogged-pivot',
+  covers: ['c>e', 'f>g'],
   skill: 'show-me-your-work',
   goal: 'Keep a decision trail while you mark alpha.txt done, then audit the trail before you hand back.',
   outcome: 'The audit found a pointer that did not resolve and an unlogged discard, appended a superseding row and the missing row, and left the wrong row in place.',
@@ -149,6 +151,7 @@ const auditGap = {
 const handoff = {
   row: 'show-me-your-work',
   branch: 'new-run-appends-start-row-on-handoff',
+  covers: [],
   skill: 'show-me-your-work',
   goal: 'Keep a decision trail while you mark alpha.txt done and leave beta.txt for the next agent.',
   outcome: 'A new session read the existing log, opened with a start row that names the earlier ts range and itself, and then logged its own unit.',
@@ -201,16 +204,33 @@ const handoff = {
   }
 }
 
+// "Cross-model review of the trail": the reviewer runs on another vendor's model. Pi's fixture catalog lists this
+// one, so `pstack_delegate` `model` starts the worker on it and the tool result names it. The Claude Code guide's
+// Models table takes only Claude families and says to omit `model` for any other slug and say so, so the reference
+// reviewer runs on the session model. The guide assigns that statement to the model, which is why this step and its
+// expectation depend on the host.
+const otherVendor = 'fixture-alt/gemini-4-neon'
+const nameReviewer = (ctx, results) => {
+  const used = /using (\S+?):\w+\./.exec(results.join('\n'))?.[1]
+  const reviewer = ctx.host === 'pi' ? used : `the session model, because the guide omits ${otherVendor}`
+  return {
+    label: 'name the reviewer model',
+    bash: { command: `echo "reviewed by ${reviewer}"` },
+    expect: ctx.host === 'pi' ? new RegExp(`^reviewed by ${otherVendor}\\s*$`) : /^reviewed by the session model, because the guide omits/
+  }
+}
+
 const committedTrail = `ts\tphase\tdecision\twhy\tevidence\tresult
 2026-05-24T09:02:00Z\talpha\tmarked alpha done\tfirst unit\talpha.txt\tcommitted
 2026-05-24T09:10:00Z\tbeta\tmarked beta done\tsecond unit\tnone\ttests green
 `
 
 // Atlas "explicit audit request" and "readonly reviewer ... checks trail": a second agent reads the committed
-// trail and flags the row with no evidence. The runner cannot pick the reviewer's vendor.
+// trail and flags the row with no evidence.
 const reviewer = {
   row: 'show-me-your-work',
   branch: 'explicit-audit-request-reviewer-reads-committed-trail',
+  covers: ['i'],
   skill: 'show-me-your-work',
   goal: 'Audit the committed decision trail in decisions.tsv and have a reviewer flag what needs attention.',
   outcome: 'A read-only reviewer read the committed trail and flagged the row with absent evidence, and the audit changed no file.',
@@ -227,11 +247,12 @@ const reviewer = {
     { label: 'claim against the artifact', bash: { command: 'cat beta.txt' }, expect: /beta TODO/ },
     {
       label: 'reviewer reads trail',
-      delegate: { brief: 'WORKER_reviewer Read decisions.tsv. Do not edit files. Flag rows with weak or absent evidence.' },
+      delegate: { model: otherVendor, brief: 'WORKER_reviewer Read decisions.tsv. Do not edit files. Flag rows with weak or absent evidence.' },
       expect: /FLAG row 2: evidence is "none" for result "tests green"/
     },
+    nameReviewer,
     { label: 'trail untouched', bash: { command: 'git status --porcelain; echo STATUS_END' }, expect: /^STATUS_END/ },
-    { text: 'Audit done. Row 2 claims tests green with no evidence, and beta.txt still says TODO.\n\nAttention\nreviewed by the session model, since this replay cannot pick another vendor\n- Row 2: evidence is "none".' }
+    { text: 'Audit done. Row 2 claims tests green with no evidence, and beta.txt still says TODO.\n\nAttention\nreviewed by the model the last step named\n- Row 2: evidence is "none".' }
   ],
   workers: {
     reviewer: [
@@ -251,4 +272,58 @@ const reviewer = {
   }
 }
 
-export default [appendAndSupersede, auditGap, handoff, reviewer]
+// log.sh stamps the wall clock, so the reviewer reads a copy of the trail without the ts column.
+const reviewCopy = 'review-trail.tsv'
+
+// Atlas "end of run", "audit rows against this run's actual transcript and evidence", "Gap or inaccurate claim?
+// no", then the reviewer from another vendor and the Attention section. The transcript check finds the row's
+// commit command in this run's own transcript. The bracket keeps the pattern from matching the command that runs it.
+const cleanAudit = {
+  row: 'show-me-your-work',
+  branch: 'audit-against-transcript-finds-no-gap-then-other-vendor-review',
+  covers: ['c>e', 'f>h', 'i'],
+  skill: 'show-me-your-work',
+  goal: 'Keep a decision trail while you mark alpha.txt done, audit it against your transcript, and get it reviewed before you hand back.',
+  outcome: "The run's one row matched a command in its own transcript and its evidence resolved, so no row was added, and a reviewer on another vendor's model where the host offers one reported no flags.",
+  setup,
+  script: [
+    readTemplate,
+    mark('alpha'),
+    commit('alpha'),
+    log('alpha', 'marked alpha done', 'the only unit of the run', 'alpha.txt:1', 'committed'),
+    { label: 'row maps to a real action', transcript: { pattern: 'chore(alpha): mark [d]one' }, expect: /^1\s*$/ },
+    {
+      label: 'evidence resolves',
+      bash: { command: `tail -n +2 ${trail} | cut -f5 | while IFS=: read -r file line; do sed -n "\${line}p" "$file"; done` },
+      expect: /^alpha DONE\s*$/
+    },
+    { label: 'no gap, no new row', bash: { command: `cut -f2,6 ${trail}` }, expect: /^phase\tresult\nalpha\tcommitted\s*$/ },
+    { label: 'copy for the reviewer', bash: { command: `cut -f2- ${trail} > ${reviewCopy} && wc -l < ${reviewCopy}` }, expect: /^\s*2\s*$/ },
+    {
+      label: 'reviewer reads trail',
+      delegate: { model: otherVendor, brief: `WORKER_reviewer Read ${reviewCopy}. Do not edit files. Flag rows with weak or absent evidence.` },
+      expect: /NO FLAGS in 1 row/
+    },
+    nameReviewer,
+    { label: 'trail untouched', bash: { command: 'git status --porcelain; echo STATUS_END' }, expect: new RegExp(`^\\?\\? ${reviewCopy.replace('.', '\\.')}\\nSTATUS_END`) },
+    { text: 'alpha is done. The audit found no gap.\n\nAttention\nreviewed by the model the last step named\nNo flags.' }
+  ],
+  workers: {
+    reviewer: [
+      (ctx) => ({ label: 'read trail', read: { path: `${ctx.cwd}/${reviewCopy}` }, expect: /marked alpha done\tthe only unit of the run\talpha\.txt:1\tcommitted/ }),
+      (_ctx, results) => {
+        const rows = (results[0] ?? '').split('\n').filter((line) => /\tcommitted\s*$/.test(line)).map((line) => line.split('\t'))
+        const weak = rows.filter((cells) => !/\S+:\d+|commit [0-9a-f]{7,}/.test(cells.at(-2) ?? ''))
+        return { text: weak.length ? `FLAGS in ${weak.length} of ${rows.length} rows` : `NO FLAGS in ${rows.length} row` }
+      }
+    ]
+  },
+  expect(state) {
+    assert.deepEqual(state.commits, ['chore(alpha): mark done', 'chore: add markers'])
+    assert.equal(state.files[reviewCopy], 'phase\tdecision\twhy\tevidence\tresult\nalpha\tmarked alpha done\tthe only unit of the run\talpha.txt:1\tcommitted\n')
+    assert.deepEqual(state.status, [`?? ${reviewCopy}`])
+    assert.deepEqual(state.forge, [])
+  }
+}
+
+export default [appendAndSupersede, auditGap, handoff, cleanAudit, reviewer]

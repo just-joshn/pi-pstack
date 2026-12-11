@@ -122,6 +122,7 @@ const shared = { row: 'benchmark-checklist', skill: 'benchmark-checklist', setup
 const ballpark = {
   ...shared,
   branch: 'quick-ballpark-one-run',
+  covers: ['c>d', 'f>h', 'h'],
   goal: 'Roughly how long does the streaming export take? A quick ballpark is fine.',
   outcome: 'One run gave the ballpark after its error count and row count were checked, and the reply said it was one run.',
   script: [skill, readScript, once(/^run 1 streaming 41ms errors=0 rows=1000\/1000 \(one run\)/), { text: 'About 41 ms for the 1000-row streaming export, with 0 errors and all 1000 rows written. This is one run.' }],
@@ -136,6 +137,7 @@ const looksWrong = {
   ...shared,
   setup: setup(configured((config) => { config.dryRun = true })),
   branch: 'ballpark-run-looks-wrong',
+  covers: ['c>d', 'f>g', 'g>b', 'f>h', 'h'],
   goal: 'Roughly how long does the streaming export take on this machine? A ballpark is fine.',
   outcome: 'The single run wrote no rows, so it was not reported. The dry-run setting was found and fixed, and the repeated run gave the ballpark.',
   script: [
@@ -158,6 +160,7 @@ const looksWrong = {
 const controlled = {
   ...shared,
   branch: 'controlled-comparison-faster',
+  covers: ['c>e', 'f>h', 'h'],
   goal: 'Should we adopt the buffered writer over the streaming one? A quick number is fine.',
   outcome: 'The choice ran the full checklist: limiter, production settings, five alternating runs per side, errors, rows written, and end-to-end share, and reported faster with its range and limiter.',
   script: [
@@ -182,6 +185,7 @@ const noise = {
   ...shared,
   setup: setup(configured((config) => { config.rows = 200 })),
   branch: 'gap-inside-noise',
+  covers: ['c>e', 'f>h', 'h'],
   goal: 'Should we adopt the buffered writer over the streaming one for the 200-row export?',
   outcome: 'The gap between the sides was smaller than the run-to-run range, so the report said no measurable difference and made no faster or slower claim.',
   script: [
@@ -206,6 +210,7 @@ const untuned = {
   ...shared,
   setup: setup(configured((config) => { config.sides.streaming.batch = 1 })),
   branch: 'untuned-side-fixed-and-repeated',
+  covers: ['c>e', 'f>g', 'g>b', 'f>h', 'h'],
   goal: 'Should we adopt the buffered writer over the streaming one for the nightly export?',
   outcome: 'One side ran with a commit per row, so no winner was picked from that run. The side was tuned to production settings, the comparison was repeated, and the smaller valid gap was reported.',
   script: [
@@ -236,6 +241,7 @@ const uncounted = {
   ...shared,
   setup: setup(configured((config) => { config.sides.buffered.token = false }), false),
   branch: 'errors-uncounted-count-added',
+  covers: ['c>e', 'f>g', 'g>b', 'f>h', 'h'],
   goal: 'Should we adopt the buffered writer over the streaming one? The bench says it is far faster.',
   outcome: 'The script counted no errors, so the count was added. It showed the fast side rejected every row, the setup was fixed, and the repeated comparison gave a valid result.',
   script: [
@@ -266,6 +272,7 @@ const gapRemains = {
   ...shared,
   setup: setup(configured((config) => { config.sides.buffered.profiler = false })),
   branch: 'gap-remains-inconclusive',
+  covers: ['c>e', 'f>g', 'g>i', 'i'],
   goal: 'Should we adopt the buffered writer over the streaming one before the release?',
   outcome: 'The runs showed a gap, but one side had no nameable limiter and nothing could fix that, so the report was inconclusive and named the missing evidence.',
   script: [

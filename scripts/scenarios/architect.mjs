@@ -37,6 +37,7 @@ const unchanged = (state) => {
 const sketch = {
   row: 'architect',
   branch: 'sketch-two-shapes-and-pick',
+  covers: ['c>e'],
   skill: 'architect',
   goal: 'Design how a currency reaches the cart total so receipts and reports format money one way.',
   outcome: 'Every caller was traced, two shapes were compared, one was chosen, and nothing was written.',
@@ -50,6 +51,7 @@ const sketch = {
 const fillIn = {
   ...sketch,
   branch: 'chosen-shape-implementation-fills-it-in',
+  covers: ['c>e', 'g'],
   goal: 'Design how a currency reaches the cart total so receipts format money one way, then wait for my go-ahead.',
   outcome: 'The shape was chosen with no write, and the next turn implemented exactly that shape and verified it.',
   followUps: [
@@ -110,6 +112,7 @@ const names = ['alpha', 'beta']
 const contested = {
   ...sketch,
   branch: 'large-or-contested-design-runs-arena',
+  covers: ['c>d', 'g'],
   goal: 'Design how a currency reaches the cart total. The team is split between a Money value and a module-level currency.',
   outcome: 'Two isolated candidates sketched competing shapes, a judge scored them by path, one was chosen, and nothing was written.',
   script: [

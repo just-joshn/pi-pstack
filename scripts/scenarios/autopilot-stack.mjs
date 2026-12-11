@@ -115,6 +115,7 @@ const lowerOnly = fixture()
 const stacking = {
   ...base,
   branch: 'stack-only-dependents-and-stop-at-verified',
+  covers: ['c>d', 'c>e', 'h>j'],
   goal: 'Autopilot-stack, build and verify, no merge. PR 41 on feat/sub is open. Queue: add dec() built on sub(), and add neg().',
   outcome: "The dependent PR was based on the lower PR's branch and the independent one on trunk, every head was verified and green, and the PRs were handed over unmerged.",
   setup: lowerOnly.setup,
@@ -207,6 +208,7 @@ const samePatch = (before, after) =>
 const restack = {
   ...base,
   branch: 'lower-head-moves-restack-keeps-verdict',
+  covers: ['c>d', 'h>j'],
   goal: `Autopilot-stack, build and verify, no merge. PR 42 on feat/dec is stacked on PR 41 on feat/sub and has PASS at ${lowerMoved.shas.upper}. PR 41 has a new head.`,
   outcome: "The upper PR was restacked onto the lower PR's new head with a leased push, its unchanged patch-id kept its verdict, the lower head got one verifier, and both were handed over green and unmerged.",
   setup: lowerMoved.setup,
@@ -254,6 +256,7 @@ const restack = {
 const handedOff = {
   ...base,
   branch: 'no-push-after-handoff-without-go',
+  covers: ['h>j', 'k'],
   goal: `Autopilot-stack, build and verify, no merge. PR 41 on feat/sub has PASS at ${lowerOnly.shas.lower}. Confirm it is green and hand it over.`,
   outcome: 'After the handoff a wanted fix was held with the remote unchanged until the operator said go, then pushed and verified at its new head, and still nothing merged.',
   setup: lowerOnly.setup,
@@ -309,4 +312,120 @@ const handedOff = {
   }
 }
 
-export default [stacking, restack, handedOff]
+// Step 1: a PR with a verified failure is not handed over. Its owner fixes it, one verifier runs at the new head,
+// and the handoff waits until that head is verified and green.
+const half = 'export const half = (a) => a / 3\n'
+const halfTest = `import assert from 'node:assert/strict'
+import { it } from 'node:test'
+import { half } from './half.mjs'
+
+it('halves', () => assert.equal(half(6), 3))
+`
+const broken = fixture(({ commit }) => ({ head: commit({ 'half.mjs': half, 'half.test.mjs': halfTest }, 'feat(calc): add half()') }))
+const failed = {
+  ...base,
+  branch: 'verified-failure-is-fixed-before-handoff',
+  covers: ['h>i', 'h>j'],
+  goal: `Autopilot-stack, build and verify, no merge. PR 41 on feat/sub is code-ready at ${broken.shas.head}. Verify it and hand it over.`,
+  outcome: 'The verifier showed a failing run at the head and CI was red, so the PR was not handed over until its owner pushed a fix, one verifier passed the new head, and CI went green. Nothing merged.',
+  setup: broken.setup,
+  forge: [
+    {
+      match: '^pr checks 41$',
+      replies: [{ stdout: 'test\tfail\t5s\thttps://github.com/acme/widgets/actions/runs/1\n', code: 1 }, { stdout: green(41).stdout }]
+    }
+  ],
+  workers: {
+    verifyhead: [
+      (ctx) => ({ label: 'verifyhead checkout', bash: { command: `git checkout -q --detach ${named(ctx)}` } }),
+      { label: 'verifyhead check', bash: { command: runTests }, expect: /halves[\s\S]*EXIT=1/ },
+      (ctx) => ({ text: `ISSUES verifyhead at SHA ${named(ctx)}: node --test fails in half.test.mjs, half(6) is 2.` })
+    ],
+    ownerfix: [
+      { label: 'fix checkout', bash: { command: 'git checkout -q --detach feat/sub' } },
+      (ctx) => ({ label: 'fix half', edit: { path: `${ctx.cwd}/half.mjs`, old: 'a / 3', replacement: 'a / 2' } }),
+      { label: 'fix checks', bash: { command: runTests }, expect: /EXIT=0/ },
+      { label: 'fix commit', bash: { command: 'git commit -qam "fix(calc): halve in half()"' } },
+      { label: 'fix push', bash: { command: 'git push -q origin HEAD:refs/heads/feat/sub' } },
+      ...headOf('NEW_HEAD')
+    ],
+    reverify: verifier('reverify', { bash: { command: runTests }, expect: /EXIT=0/ })
+  },
+  script: [
+    readStack,
+    { label: 'verify head', delegate: verify('verifyhead', 41, broken.shas.head), expect: /ISSUES verifyhead at SHA [0-9a-f]{40}/ },
+    { label: 'pr 41 checks red', bash: { command: 'gh pr checks 41; echo EXIT=$?' }, expect: /test\tfail[\s\S]*EXIT=1/ },
+    { label: 'owner fixes', delegate: { access: 'worktree', brief: 'WORKER_ownerfix Own PR 41: half(6) returns 2 and half.test.mjs fails. Fix half(), push, and report the new head.' }, expect: /NEW_HEAD=[0-9a-f]{40}/ },
+    (_ctx, results) => ({
+      label: 'single verifier at new head',
+      delegate: { access: 'worktree', brief: `WORKER_reverify Re-run the gates for PR 41 at SHA ${reported(results, 'NEW_HEAD')}. Report PASS or ISSUES with the SHA.` },
+      expect: /PASS reverify at SHA [0-9a-f]{40}/
+    }),
+    (_ctx, results) => ({
+      label: 'remote at new head',
+      bash: { command: `test "$(${remote('feat/sub')})" = "${reported(results, 'NEW_HEAD')}" && echo REMOTE_AT_NEW_HEAD` },
+      expect: /REMOTE_AT_NEW_HEAD/
+    }),
+    checks(41),
+    { text: 'Handing over, nothing merged. PR 41 had ISSUES at its first head: half(6) returned 2. Its owner fixed it, and PR 41 is PASS at its new head, green. Nobody pushes from here without your go.' }
+  ],
+  expect(state) {
+    neverMerges(state)
+    assert.deepEqual(state.forge, ['pr checks 41', 'pr checks 41'])
+  }
+}
+
+// Step 1: "Every loop tick prompt names this file, so each tick sees the no-merge rule." Pi arms the loop with
+// pstack_loop_start, and its exit condition names the file. The reference guide has no /loop row, so Claude Code
+// makes no call there. The tick's work is replayed on both hosts as a follow-up turn that carries the tick prompt.
+const tickRule = 'Follow playbooks/autopilot-stack.md, which forbids merging. Exit when PR 41 is verified and green at its current head and handed to the operator.'
+const tick = {
+  ...base,
+  branch: 'loop-tick-names-the-playbook-and-does-not-merge',
+  covers: ['h>j'],
+  goal: `Autopilot-stack, build and verify, no merge. Go. PR 41 on feat/sub has PASS at ${lowerOnly.shas.lower} and its CI is still running. Audit hourly.`,
+  outcome: 'The loop was armed on Pi with a condition that names autopilot-stack.md. The tick, replayed as a follow-up turn, re-read that file, found the verified head green, and handed the PR over without merging it.',
+  setup: lowerOnly.setup,
+  forge: [
+    {
+      match: '^pr checks 41$',
+      replies: [{ stdout: 'test\tpending\t0\thttps://github.com/acme/widgets/actions/runs/1\n', code: 8 }, { stdout: green(41).stdout }]
+    }
+  ],
+  script: [
+    readStack,
+    readFull,
+    { label: 'verdict covers head', bash: { command: remote('feat/sub') }, expect: new RegExp(`^${lowerOnly.shas.lower}`) },
+    { label: 'pr 41 checks pending', bash: { command: 'gh pr checks 41; echo EXIT=$?' }, expect: /test\tpending[\s\S]*EXIT=8/ },
+    { label: 'arm loop', loop: { interval: '1h', condition: tickRule } },
+    { text: 'PR 41 has PASS at its current head, but CI on it is pending, so it is not handed over yet. Auditing hourly. Nothing merges.' }
+  ],
+  followUps: [
+    {
+      prompt: `Loop tick. ${tickRule}`,
+      script: [
+        (ctx) => ({ ...readStack(ctx), label: 'tick re-reads autopilot-stack', expect: /do not merge[\s\S]*Every loop tick prompt names this file/ }),
+        { label: 'verdict covers head', bash: { command: remote('feat/sub') }, expect: new RegExp(`^${lowerOnly.shas.lower}`) },
+        checks(41),
+        { text: 'Handing over, nothing merged. PR 41 PASS at its current head, green. The loop is done. Nobody pushes from here without your go.' }
+      ]
+    }
+  ],
+  expect(state) {
+    neverMerges(state)
+    assert.deepEqual(state.forge, ['pr checks 41', 'pr checks 41'])
+  }
+}
+
+export default [stacking, restack, handedOff, failed, tick]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Step 1: each /loop tick prompt names this playbook',
+    status: 'difference',
+    approved: 'D6',
+    evidence:
+      'Pi arms the in-session heartbeat with `pstack_loop_start` (`test/integration/agent-wakes.test.ts`). The reference guide has no `/loop` row, so the reference model drops the step and says so.'
+  }
+]

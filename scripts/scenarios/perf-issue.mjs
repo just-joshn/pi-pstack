@@ -168,7 +168,7 @@ function attempt(name, { target, verdict, keep, surface = '' }) {
   return [
     {
       label: `delegate ${name}`,
-      delegate: { access: 'worktree', kind: 'poteto-agent', brief: `WORKER_${name} Goal: bring the service bench to ${target} ms or less. ${attempts[name].mantra} Keep the tests green, then commit.` },
+      delegate: { access: 'worktree', kind: 'poteto-agent', role: 'perf-issue', brief: `WORKER_${name} Goal: bring the service bench to ${target} ms or less. ${attempts[name].mantra} Keep the tests green, then commit.` },
       expect: /COMMIT=[0-9a-f]{40}/
     },
     (_ctx, results) => ({ label: `review ${name} diff`, bash: { command: `git show --stat --format=%s ${commit(results)}` }, expect: /report\.mjs/ }),
@@ -220,6 +220,7 @@ const shared = { row: 'perf-issue', skill: 'poteto-mode', setup, workers, forge 
 const meetsTarget = {
   ...shared,
   branch: 'valid-result-meets-target',
+  covers: ['e>g', 'j>l', 'n'],
   goal: 'The report service bench takes 41 ms. Get it to 25 ms or less.',
   outcome: 'The vetted baseline and post-fix capture on the service surface gave a valid 41 ms to 21 ms result, and the PR cited it.',
   script: [...opening, ...attempt('hoist', { target: 25, verdict: faster21, keep: true }), ...hoistPr, reply(21, -49, 'artifacts/after-hoist.json')],
@@ -229,6 +230,7 @@ const meetsTarget = {
 const crossesBoundary = {
   ...shared,
   branch: 'fix-crosses-boundary-architect',
+  covers: ['e>f', 'j>l', 'n'],
   goal: 'The report service bench takes 41 ms. Get it to 25 ms or less by moving config parsing to the handler.',
   outcome: 'The fix changed the report() signature, so the parent loaded architect before delegating, and the two-module fix met the target.',
   script: [
@@ -250,6 +252,7 @@ const crossesBoundary = {
 const rejected = (branch, name, goal, verdict, outcome) => ({
   ...shared,
   branch,
+  covers: ['e>g', 'j>k', 'j>l', 'n'],
   goal,
   outcome,
   script: [
@@ -292,6 +295,7 @@ const invalid = rejected(
 const belowTarget = {
   ...shared,
   branch: 'below-target-try-next-change',
+  covers: ['e>g', 'j>k', 'j>l', 'n'],
   goal: 'The report service bench takes 41 ms. Get it to 15 ms or less.',
   outcome: 'The first valid fix reached 21 ms against a 15 ms target, so the next mantra was verified on top and reached 14 ms.',
   script: [
@@ -312,6 +316,7 @@ const belowTarget = {
 const wrongSurface = {
   ...shared,
   branch: 'wrong-surface-flagged',
+  covers: ['e>g', 'j>k', 'j>l', 'n'],
   goal: 'The report service bench takes 41 ms on the service surface. Get it to 25 ms or less.',
   outcome: 'A post-fix capture from the unit surface was flagged as wrong-surface, and only the service capture supported the result.',
   script: [
@@ -329,4 +334,38 @@ const wrongSurface = {
   }
 }
 
-export default [meetsTarget, crossesBoundary, inconclusive, slower, invalid, belowTarget, wrongSurface]
+// Step 3: the fix runs on the configured perf-issue model. Pi's code picks it from the role, and its transcript
+// records the model the worker started on. The reference guide has the model map the role's slug onto the `Agent`
+// call, and its transcript records that call. Each host's own transcript is searched for its own record.
+const roleModel = {
+  ...shared,
+  branch: 'fix-runs-on-perf-issue-model',
+  covers: ['e>g', 'j>l', 'n'],
+  goal: 'The report service bench takes 41 ms. Get it to 25 ms or less on the configured perf-issue model.',
+  outcome: 'The fix was delegated under the perf-issue role, and each host recorded an Opus worker: Pi chose it from the role, and Claude Code passed model opus on the Agent call.',
+  script: [
+    ...opening,
+    ...attempt('hoist', { target: 25, verdict: faster21, keep: true }),
+    (ctx) => ({
+      label: 'worker ran on the perf-issue model',
+      transcript: { pattern: ctx.host === 'pi' ? 'using fixture/claude-opus-5-5:o[f]f' : 'WORKER_hoist[^}]*"model":"op[u]s"' },
+      expect: /^1\s*$/
+    }),
+    ...hoistPr,
+    reply(21, -49, 'artifacts/after-hoist.json')
+  ],
+  expect: landed([attempts.hoist.subject], hoistNumber)
+}
+
+export default [meetsTarget, crossesBoundary, inconclusive, slower, invalid, belowTarget, wrongSurface, roleModel]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Step 1: capture through the matching control skill',
+    status: 'difference',
+    approved: 'D9',
+    evidence:
+      'Pi bundles `control-cli` and `control-ui`, which the playbook names for capture on the matching surface. The pinned pstack plugin ships neither, so a Claude Code user installs cursor-team-kit separately. `scripts/compare-instructions.mjs` loads cursor-team-kit on Claude Code and shows identical skill lists. The replays capture through a fixture process on both hosts.'
+  }
+]

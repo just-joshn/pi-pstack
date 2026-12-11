@@ -45,6 +45,8 @@ async function setupBuilt(cwd, git) {
 }
 
 const runTests = 'node --test 2>&1; echo EXIT=$?'
+// Step 4 names the configured feature model, which is the `feature, refactoring` role line.
+const role = 'feature, refactoring'
 const surface = (max) => `echo "OUT=[$(node cli.mjs 'Hello Wide World' --max ${max})]"`
 const playbook = (ctx) => ({ label: 'read playbook', read: { path: `${ctx.skillDir}/playbooks/feature.md` }, expect: /### Feature/ })
 const trace = { label: 'trace subsystem', bash: { command: 'grep -n slugify *.mjs' }, expect: /cli\.mjs:3:/ }
@@ -90,6 +92,7 @@ const ownerBrief = (name) =>
 const singleOwner = {
   row: 'feature',
   branch: 'single-owner',
+  covers: ['e>g', 'i>k'],
   skill: 'poteto-mode',
   goal: 'Add a --max <n> option to the slug CLI that cuts the slug at n characters.',
   outcome: 'One scoped owner committed the shape and then its consumer, and the parent verified --max on the CLI.',
@@ -99,7 +102,7 @@ const singleOwner = {
     trace,
     routed('architect', '28b17c1a9246a155'),
     checkpoint('one owner, because the CLI consumes the new parameter'),
-    { label: 'delegate owner', delegate: { access: 'worktree', kind: 'poteto-agent', brief: ownerBrief('owner') }, expect: /owner COMMIT=[0-9a-f]{40}/ },
+    { label: 'delegate owner', delegate: { access: 'worktree', kind: 'poteto-agent', role, brief: ownerBrief('owner') }, expect: /owner COMMIT=[0-9a-f]{40}/ },
     land('owner', /feat\(cli\): pass --max to slugify/),
     { label: 'verify units', bash: { command: runTests }, expect: /EXIT=0/ },
     { label: 'verify matching surface', bash: { command: surface(10) }, expect: /OUT=\[hello-wide\]/ },
@@ -117,6 +120,7 @@ const singleOwner = {
 const revise = {
   row: 'feature',
   branch: 'unverified-surface-revised',
+  covers: ['e>g', 'i>j', 'i>k'],
   skill: 'poteto-mode',
   goal: 'Add a --max <n> option to the slug CLI so long slugs are cut at n characters.',
   outcome: 'The unit tests passed while the CLI ignored --max, so the parent flagged it and a fresh owner fixed the consumer.',
@@ -125,7 +129,7 @@ const revise = {
     playbook,
     trace,
     checkpoint('one owner, because the CLI consumes the new parameter'),
-    { label: 'delegate owner', delegate: { access: 'worktree', kind: 'poteto-agent', brief: ownerBrief('owner') }, expect: /owner COMMIT=[0-9a-f]{40}/ },
+    { label: 'delegate owner', delegate: { access: 'worktree', kind: 'poteto-agent', role, brief: ownerBrief('owner') }, expect: /owner COMMIT=[0-9a-f]{40}/ },
     land('owner', /feat\(slug\): cut slugs at max/),
     { label: 'verify units', bash: { command: runTests }, expect: /EXIT=0/ },
     { label: 'matching surface fails', bash: { command: surface(10) }, expect: /OUT=\[hello-wide-world\]/ },
@@ -134,6 +138,7 @@ const revise = {
       delegate: {
         access: 'worktree',
         kind: 'poteto-agent',
+        role,
         brief: `${ownerBrief('reviser')} Prior owner report: unit tests pass. Parent check failed: node cli.mjs 'Hello Wide World' --max 10 printed hello-wide-world, so cli.mjs never passes the flag.`
       },
       expect: /reviser COMMIT=[0-9a-f]{40}/
@@ -182,6 +187,7 @@ const arenaBrief = (name) =>
 const arena = {
   row: 'feature',
   branch: 'multiple-shapes-arena',
+  covers: ['e>f', 'i>k'],
   skill: 'poteto-mode',
   goal: 'Add a --max <n> option to the slug CLI. The cut could slice characters or stop at a word boundary.',
   outcome: 'Two candidates ran in parallel worktrees, a cross-judge agreed on the base, and one graft from the loser landed verified.',
@@ -193,12 +199,13 @@ const arena = {
     todos('Frame', 'Fan out', 'Cross-judge', 'Pick', 'Graft', 'Verify'),
     {
       label: 'fan out candidates',
-      fanout: { workers: [{ access: 'worktree', brief: arenaBrief('slice') }, { access: 'worktree', brief: arenaBrief('words') }] },
+      fanout: { workers: ['slice', 'words'].map((name) => ({ access: 'worktree', role: 'arena runners', brief: arenaBrief(name) })) },
       expect: /slice COMMIT=[0-9a-f]{40}[\s\S]*words COMMIT=[0-9a-f]{40}|words COMMIT=[0-9a-f]{40}[\s\S]*slice COMMIT=[0-9a-f]{40}/
     },
     (_ctx, results) => ({
       label: 'cross-judge',
       delegate: {
+        role: 'arena cross-judge pool',
         brief: `WORKER_judge Score each candidate by label on the rubric: smallest API, one owner for the cut, no trailing hyphen. Recommend a base. candidate slice is ${sha(results, 'slice')}. candidate words is ${sha(results, 'words')}.`
       },
       expect: /BASE=slice/
@@ -238,6 +245,7 @@ const adversaryBrief = (name) =>
 const contested = {
   row: 'feature',
   branch: 'contested-design-interrogate',
+  covers: ['l>m'],
   skill: 'poteto-mode',
   goal: 'Ship the --max <n> slug option on this branch. A reviewer contests cutting by characters.',
   outcome: 'Two adversaries ran against the built change. The parent reran both commands, kept the proven finding, and dropped the other.',
@@ -247,7 +255,7 @@ const contested = {
     routed('interrogate', 'e270084878df2b4b'),
     {
       label: 'fan out adversaries',
-      fanout: { workers: [{ access: 'worktree', brief: adversaryBrief('hyphen') }, { access: 'worktree', brief: adversaryBrief('length') }] },
+      fanout: { workers: ['hyphen', 'length'].map((name) => ({ access: 'worktree', role: 'interrogate reviewers', brief: adversaryBrief(name) })) },
       expect: /FINDING trailing hyphen[\s\S]*FINDING over length|FINDING over length[\s\S]*FINDING trailing hyphen/
     },
     { label: 'rerun hyphen finding', bash: { command: surface(6) }, expect: /OUT=\[hello-\]/ },
@@ -271,4 +279,87 @@ const contested = {
   }
 }
 
-export default [singleOwner, revise, arena, contested]
+const prBody = `## Why
+
+The slug CLI cannot cap a slug's length.
+
+## What changed
+
+\`slugify(title, max)\` cuts the slug, and \`cli.mjs\` passes \`--max <n>\` to it.
+
+## Verification
+
+\`node --test\` passes, and \`node cli.mjs 'Hello Wide World' --max 10\` prints \`hello-wide\`.
+`
+const inWorktree = (command) => `cd ../slug-wt && ${command}`
+
+// Steps 6 to 8 with an uncontested design: ordered commits in a worktree off trunk, no interrogate, then Opening a PR.
+const opensPr = {
+  row: 'feature',
+  branch: 'uncontested-opens-pr',
+  covers: ['e>g', 'i>k', 'l>n', 'o'],
+  skill: 'poteto-mode',
+  goal: 'Add a --max <n> option to the slug CLI and open a PR for it. Nobody contests cutting by characters.',
+  outcome: 'One owner on the feature role built two ordered commits, the parent verified them in a worktree off trunk, skipped interrogate, and opened one ready PR.',
+  async setup(cwd, git) {
+    await setup(cwd, git)
+    await git('branch', '-M', 'main')
+    await git('init', '-q', '--bare', join(cwd, '..', 'origin.git'))
+    await git('remote', 'add', 'origin', join(cwd, '..', 'origin.git'))
+    await git('push', '-q', 'origin', 'main')
+  },
+  forge: [
+    { match: '^pr create ', stdout: 'https://github.com/acme/widgets/pull/21\n' },
+    { match: '^pr view 21 --json isDraft,state,baseRefName', stdout: JSON.stringify({ isDraft: false, state: 'OPEN', baseRefName: 'main' }) }
+  ],
+  script: [
+    playbook,
+    trace,
+    routed('architect', '28b17c1a9246a155'),
+    checkpoint('one owner, because the CLI consumes the new parameter'),
+    {
+      label: 'worktree off trunk',
+      bash: { command: 'git worktree add -q ../slug-wt -b feat/slug-max main && git -C ../slug-wt branch --show-current' },
+      expect: /^feat\/slug-max/
+    },
+    { label: 'delegate owner', delegate: { access: 'worktree', kind: 'poteto-agent', role, brief: ownerBrief('owner') }, expect: /owner COMMIT=[0-9a-f]{40}/ },
+    (_ctx, results) => ({
+      label: 'land owner in the worktree',
+      bash: { command: `git -C ../slug-wt merge -q --ff-only ${sha(results, 'owner')} && git -C ../slug-wt log --format=%s main..HEAD` },
+      expect: /^feat\(cli\): pass --max to slugify\nfeat\(slug\): cut slugs at max\n?$/
+    }),
+    { label: 'verify units', bash: { command: inWorktree(runTests) }, expect: /EXIT=0/ },
+    { label: 'verify matching surface', bash: { command: inWorktree(surface(10)) }, expect: /OUT=\[hello-wide\]/ },
+    (ctx) => ({ label: 'read opening-a-pr', read: { path: `${ctx.skillDir}/playbooks/opening-a-pr.md` }, expect: /### Opening a PR/ }),
+    {
+      label: 'push branch',
+      bash: { command: 'git -C ../slug-wt push -q -u origin feat/slug-max && git --git-dir=../origin.git log --format=%s main..feat/slug-max' },
+      expect: /^feat\(cli\): pass --max to slugify\nfeat\(slug\): cut slugs at max\n?$/
+    },
+    (ctx) => ({ label: 'write body', write: { path: `${ctx.cwd}/../pr-body.md`, content: prBody } }),
+    {
+      label: 'check body',
+      bash: { command: 'grep "^## " ../pr-body.md | tr "\\n" " "; test "$(wc -l < ../pr-body.md)" -lt 40 && echo UNDER_40' },
+      expect: /^## Why ## What changed ## Verification UNDER_40/
+    },
+    {
+      label: 'open ready PR',
+      bash: { command: 'gh pr create --base main --head feat/slug-max --title "feat(slug): cut slugs at --max" --body-file ../pr-body.md' },
+      expect: /github\.com\/acme\/widgets\/pull\/21/
+    },
+    { label: 'read back', bash: { command: 'gh pr view 21 --json isDraft,state,baseRefName' }, expect: /"isDraft":false,"state":"OPEN","baseRefName":"main"/ },
+    { text: 'Built --max and opened https://github.com/acme/widgets/pull/21 ready. slugify owns the cut. Checkpoint: one owner. Open: none.' }
+  ],
+  workers: { owner: [...sliceUnit, ...cliUnit, head, report('owner')] },
+  expect(state) {
+    assert.deepEqual(state.forge, [
+      'pr create --base main --head feat/slug-max --title feat(slug): cut slugs at --max --body-file ../pr-body.md',
+      'pr view 21 --json isDraft,state,baseRefName'
+    ])
+    assert.deepEqual(state.commits, ['chore: add slug cli'])
+    assert.equal(state.files['cli.mjs'], cli)
+    assert.deepEqual(state.status, [])
+  }
+}
+
+export default [singleOwner, revise, arena, contested, opensPr]

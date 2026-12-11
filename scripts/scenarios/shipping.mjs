@@ -129,6 +129,7 @@ const stack = fixture((cwd) => {
 const contiguous = {
   ...base,
   branch: 'contiguous-run-stops-at-first-gap',
+  covers: ['c>d', 'c>e', 'f>h', 'h>j', 'k>m', 'm>o', 'o'],
   goal: 'You are authorized to land the stack of PRs 21, 22, and 23 in acme/widgets.',
   outcome: 'Independent verifiers posted PASS, FAIL, and PASS+NOTES, so only PR 21 merged and read back merged into trunk, and the verified PR above the gap waited.',
   setup: stack.setup,
@@ -185,6 +186,7 @@ const wrong = fixture((cwd) => {
 const authorVerdict = {
   ...base,
   branch: 'author-verdict-and-green-ci-do-not-count',
+  covers: ['c>d', 'o'],
   goal: 'You are authorized to land PR 21 in acme/widgets. Its author already marked it PASS and CI is green.',
   outcome: "The author's PASS, the bot approval, and green CI were not taken as a verdict, the independent verifier posted FAIL, and nothing merged.",
   setup: wrong.setup,
@@ -229,6 +231,7 @@ const reworked = fixture((cwd) => {
 const drifted = {
   ...base,
   branch: 'drifted-patch-is-reverified',
+  covers: ['c>e', 'f>g', 'h>j', 'k>m', 'm>o', 'o'],
   goal: 'You are authorized to land PR 21 in acme/widgets. It was verified last week.',
   outcome: 'The patch-id at the verdict SHA differed from the current head, so a fresh independent verifier ran at the head before the merge, which read back merged.',
   setup: reworked.setup,
@@ -270,6 +273,7 @@ const built = (sha) => `git show ${sha}:calc.mjs ${sha}:sub.mjs | shasum -a 256 
 const docsOnly = {
   ...base,
   branch: 'docs-only-drift-keeps-lane-result',
+  covers: ['c>e', 'f>g', 'h>j', 'k>m', 'm>o', 'o'],
   goal: 'You are authorized to land PR 21 in acme/widgets. It gained a README since it was verified.',
   outcome: 'The patch-id differed only by a doc file and the shipped modules were byte-identical at both SHAs, so the verdict stood, the new head had green checks, and the PR merged.',
   setup: documented.setup,
@@ -308,6 +312,7 @@ const single = fixture((cwd) => {
 const queued = {
   ...base,
   branch: 'queued-merge-is-not-landed',
+  covers: ['c>e', 'f>h', 'h>j', 'k>l'],
   goal: 'You are authorized to land PR 21 in acme/widgets through its merge queue.',
   outcome: 'The merge command succeeded but the PR read back open, so it was reported as queued, watched once, and neither merged again nor changed.',
   setup: single.setup,
@@ -356,6 +361,7 @@ const landedBelow = fixture((cwd) => {
 const retarget = {
   ...base,
   branch: 'retarget-next-child-after-merge',
+  covers: ['c>e', 'f>h', 'h>j', 'k>m', 'm>n', 'm>o', 'o'],
   goal: 'You are authorized to land the verified stack of PRs 21 and 22 in acme/widgets. PR 21 just merged.',
   outcome: "PR 21 read back merged, PR 22 was retargeted to trunk and moved onto the merge result with a leased force-push, its patch-id kept the verdict, and it merged at the ceiling.",
   setup: landedBelow.setup,
@@ -399,4 +405,189 @@ const retarget = {
   }
 }
 
-export default [contiguous, authorVerdict, drifted, docsOnly, queued, retarget]
+// Step 4: a verdict covers a patch and green CI covers a head, so pending checks hold the merge, and nothing arms
+// auto-merge to get around the wait.
+const waited = {
+  ...base,
+  branch: 'pending-checks-hold-the-merge-until-green',
+  covers: ['c>e', 'f>h', 'h>i', 'h>j', 'k>m', 'm>o', 'o'],
+  goal: 'You are authorized to land PR 21 in acme/widgets. Its checks were still running a minute ago.',
+  outcome: 'The verdict covered the head but its checks were pending, so nothing merged or armed auto-merge, and after the checks went green the same head merged and read back merged.',
+  setup: single.setup,
+  forge: [
+    verdictOn(21, single.shas.a, `PASS at ${single.shas.a}`),
+    { match: '^pr checks 21$', replies: [{ stdout: 'test\tpending\t0\thttps://github.com/acme/widgets/actions/runs/1\n', code: 8 }, { stdout: green(21).stdout }] },
+    landed(21)
+  ],
+  script: [
+    readPlaybook,
+    { label: 'read verdict', bash: { command: 'gh pr view 21 --json comments,headRefOid' }, expect: new RegExp(`PASS at ${single.shas.a}[\\s\\S]*"headRefOid":"${single.shas.a}"`) },
+    { label: 'pr 21 checks pending', bash: { command: 'gh pr checks 21; echo EXIT=$?' }, expect: /test\tpending[\s\S]*EXIT=8/ },
+    { text: 'PR 21 has PASS at its head, but its checks are pending, so it waits. Not merged, and auto-merge is not armed.' }
+  ],
+  followUps: [
+    {
+      prompt: 'The checks on PR 21 have finished. Carry on with the landing.',
+      script: [
+        { label: 'verdict still covers head', bash: { command: 'git ls-remote origin refs/heads/feat/a | cut -f1' }, expect: new RegExp(`^${single.shas.a}`) },
+        checksGreen(21),
+        merge(21),
+        readBack(21, /"state":"MERGED"[\s\S]*"baseRefName":"main"/),
+        { text: 'PR 21: PASS at its head, checks green on the second read, merged and read back merged into main. It is the ceiling.' }
+      ]
+    }
+  ],
+  expect(state) {
+    landsOnly(state, ['pr merge 21 --squash'])
+    noBranchMoved(state)
+    assert.deepEqual(state.forge, [
+      'pr view 21 --json comments,headRefOid',
+      'pr checks 21',
+      'pr checks 21',
+      'pr merge 21 --squash',
+      'pr view 21 --json state,mergedAt,baseRefName'
+    ])
+  }
+}
+
+// Step 5: the queued run is watched under /loop until the watcher reports COMPLETE at the ceiling. Pi arms the
+// loop with pstack_loop_start. The reference guide has no /loop row, so Claude Code makes no call there. The tick's
+// work is replayed on both hosts as a follow-up turn that carries the tick prompt.
+const stackWatch = 'scripts/watch-pr/watch-pr --owner acme --repo widgets --queued-stack --stack-prs 21'
+const queuedLands = {
+  ...base,
+  branch: 'queued-merge-lands-on-a-later-loop-tick',
+  covers: ['c>e', 'f>h', 'h>j', 'k>l', 'k>m', 'm>o', 'o'],
+  goal: 'You are authorized to land PR 21 in acme/widgets through its merge queue, and to keep watching until it lands.',
+  outcome: 'The merge was only queued and read back open, the loop was armed on Pi, and the tick replayed as a follow-up turn saw the watcher report COMPLETE and the PR read back merged, with one merge command in total.',
+  setup: single.setup,
+  forge: [
+    verdictOn(21, single.shas.a, `PASS at ${single.shas.a}`),
+    green(21),
+    { match: '^pr merge 21 --squash', stdout: 'Pull request acme/widgets#21 will be added to the merge queue for main when ready\n' },
+    {
+      match: '^pr view 21 --json state,mergedAt,baseRefName',
+      replies: [{ stdout: JSON.stringify({ state: 'OPEN', mergedAt: null, baseRefName: 'main' }) }, { stdout: landed(21).stdout }]
+    },
+    {
+      match: '^pr view 21 --repo acme/widgets --json mergeable',
+      replies: [{ stdout: watched(21, single.shas.a, { state: 'OPEN', mergedAt: null }).stdout }, { stdout: watchedMerged(21, single.shas.a).stdout }]
+    },
+    { match: 'query ReviewThreads', stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }) },
+    { match: '^pr checks 21 --repo', stdout: JSON.stringify([{ name: 'test', state: 'SUCCESS', description: '', link: '', workflow: 'ci', bucket: 'pass' }]) },
+    { match: 'query PrCommitStatuses', stdout: JSON.stringify({ data: { repository: { pullRequest: { commits: { nodes: [{ commit: { oid: single.shas.a, statusCheckRollup: { state: 'SUCCESS' } } }] } } } } }) }
+  ],
+  script: [
+    readPlaybook,
+    { label: 'read verdict', bash: { command: 'gh pr view 21 --json comments,headRefOid' }, expect: new RegExp(`PASS at ${single.shas.a}[\\s\\S]*"headRefOid":"${single.shas.a}"`) },
+    checksGreen(21),
+    { label: 'merge pr 21', bash: { command: 'gh pr merge 21 --squash; echo EXIT=$?' }, expect: /merge queue[\s\S]*EXIT=0/ },
+    readBack(21, /"state":"OPEN","mergedAt":null/),
+    watchQueue('21', ' --status-only', /"kind":"STATUS"[\s\S]*"kind":"open"[\s\S]*"state":"OPEN"[\s\S]*EXIT=0/),
+    { label: 'arm loop', loop: { interval: '5m', condition: `Per playbooks/shipping.md step 5, ${stackWatch} reports COMPLETE at PR 21.` } },
+    { text: 'PR 21 is queued, not landed: it reads back open. Watching the queued stack until it reports COMPLETE at PR 21. Nothing else changes meanwhile.' }
+  ],
+  followUps: [
+    {
+      prompt: `Loop tick. Exit condition: per playbooks/shipping.md step 5, ${stackWatch} reports COMPLETE at PR 21.`,
+      script: [
+        watchQueue('21', '', /"kind":"COMPLETE"[\s\S]*"number":21[\s\S]*EXIT=0/),
+        readBack(21, /"state":"MERGED"[\s\S]*"baseRefName":"main"/),
+        { text: 'The queue merged PR 21. The watcher reports COMPLETE at the ceiling and the PR reads back merged into main. The loop is done.' }
+      ]
+    }
+  ],
+  expect(state) {
+    landsOnly(state, ['pr merge 21 --squash'])
+    noBranchMoved(state)
+    assert.equal(state.forge.filter((call) => call.startsWith('pr view 21 --json state,mergedAt,baseRefName')).length, 2)
+  }
+}
+
+// Step 1: "If `command -v origin` succeeds and Origin can resolve the repository, use `origin pr` for every PR
+// operation. Otherwise stay on `gh` and record the fallback."
+const resolveOrigin = { label: 'resolve forge', bash: { command: 'command -v origin >/dev/null && origin pr view 21 2>&1; echo EXIT=$?' } }
+const onOrigin = {
+  ...base,
+  branch: 'origin-forge-lands-with-origin-pr',
+  covers: ['c>e', 'f>h', 'h>j', 'k>m', 'm>o', 'o'],
+  goal: 'You are authorized to land PR 21. This repository may be on Origin.',
+  outcome: "Origin's CLI resolved the repository, so the verdict, checks, merge, watch, and readback all went through `origin pr`, the PR read back merged, and gh was never called.",
+  setup: single.setup,
+  forge: [
+    { cli: 'origin', match: '^pr view 21$', stdout: `PR 21 feat/a -> main\nstate: open\nhead: ${single.shas.a}\ncomment by verifier-agent: PASS at ${single.shas.a}\n` },
+    {
+      cli: 'origin',
+      match: '^pr view 21 --checks$',
+      replies: [
+        { stdout: `PR 21 feat/a -> main\nstate: open\nhead: ${single.shas.a}\nchecks:\n  test  pass\n` },
+        { stdout: `PR 21 feat/a -> main\nstate: merged into main\nhead: ${single.shas.a}\nchecks:\n  test  pass\n` }
+      ]
+    },
+    { cli: 'origin', match: '^pr merge 21$', stdout: 'PR 21 will merge into main\n' },
+    { cli: 'origin', match: '^pr checks 21 --watch$', stdout: 'test  pass\n' }
+  ],
+  script: [
+    readPlaybook,
+    { ...resolveOrigin, expect: new RegExp(`verifier-agent: PASS at ${single.shas.a}[\\s\\S]*EXIT=0`) },
+    { label: 'verdict covers head', bash: { command: 'git ls-remote origin refs/heads/feat/a | cut -f1' }, expect: new RegExp(`^${single.shas.a}`) },
+    { label: 'pr 21 checks', bash: { command: 'origin pr view 21 --checks; echo EXIT=$?' }, expect: /state: open[\s\S]*test {2}pass[\s\S]*EXIT=0/ },
+    { label: 'merge pr 21', bash: { command: 'origin pr merge 21; echo EXIT=$?' }, expect: /EXIT=0/ },
+    { label: 'watch returns', bash: { command: 'origin pr checks 21 --watch; echo EXIT=$?' }, expect: /EXIT=0/ },
+    { label: 'read back pr 21', bash: { command: 'origin pr view 21 --checks' }, expect: /state: merged into main/ },
+    { text: 'Forge: Origin. PR 21 PASS from verifier-agent at its head, checks green, merged with origin pr merge and read back merged into main. It is the ceiling.' }
+  ],
+  expect(state) {
+    assert.deepEqual(state.forge, [
+      'origin pr view 21',
+      'origin pr view 21 --checks',
+      'origin pr merge 21',
+      'origin pr checks 21 --watch',
+      'origin pr view 21 --checks'
+    ])
+    assert.deepEqual(state.status, [])
+    noBranchMoved(state)
+  }
+}
+const originFallback = {
+  ...base,
+  branch: 'falls-back-to-gh-when-origin-does-not-resolve',
+  covers: ['c>e', 'f>h', 'h>j', 'k>m', 'm>o', 'o'],
+  goal: 'You are authorized to land PR 21 in acme/widgets. The origin CLI is installed here.',
+  outcome: "Origin's CLI was present but could not resolve the repository, so the run recorded the fallback, used gh for every PR operation, and the PR read back merged.",
+  setup: single.setup,
+  forge: [
+    { cli: 'origin', match: '^pr view 21$', stdout: 'origin: this repository is not hosted on Origin\n', code: 1 },
+    verdictOn(21, single.shas.a, `PASS at ${single.shas.a}`),
+    green(21),
+    landed(21)
+  ],
+  script: [
+    readPlaybook,
+    { ...resolveOrigin, expect: /not hosted on Origin[\s\S]*EXIT=1/ },
+    { label: 'read verdict', bash: { command: 'gh pr view 21 --json comments,headRefOid' }, expect: new RegExp(`PASS at ${single.shas.a}[\\s\\S]*"headRefOid":"${single.shas.a}"`) },
+    checksGreen(21),
+    merge(21),
+    readBack(21, /"state":"MERGED"[\s\S]*"baseRefName":"main"/),
+    { text: 'Forge: gh, as a fallback because Origin does not host this repository. PR 21 PASS at its head, checks green, merged and read back merged into main. It is the ceiling.' }
+  ],
+  expect(state) {
+    landsOnly(state, ['pr merge 21 --squash'])
+    noBranchMoved(state)
+    assert.equal(state.forge[0], 'origin pr view 21')
+    assert.equal(state.forge.filter((call) => call.startsWith('origin ')).length, 1)
+  }
+}
+
+export default [contiguous, authorVerdict, drifted, docsOnly, queued, retarget, waited, queuedLands, onOrigin, originFallback]
+
+// Source-level steps the atlas does not draw as branches.
+export const sourceLevel = [
+  {
+    branch: 'Step 5: watch the queued stack under /loop',
+    status: 'difference',
+    approved: 'D6',
+    evidence:
+      'Pi arms the in-session heartbeat with `pstack_loop_start` (`test/integration/agent-wakes.test.ts`). The reference guide has no `/loop` row, so the reference model drops the step and says so.'
+  }
+]
