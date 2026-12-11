@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+- Setup and delegation accept model IDs with colons, including IDs from older role settings.
+- Delegation uses a Fable model explicitly chosen for a non-panel role.
+- Read-only worker transcripts stay reachable after cloning or forking a Pi session.
+- Removed the 32-turn cutoff for delegates. The 15-minute execution deadline still applies.
+- Settings from earlier releases load again, including an empty cross-judge pool, one model string per role, and an `unlimited` budget, which reads as `large`. An unreadable settings file produces an error that names it, and `/setup-pstack` still opens from defaults so the file can be replaced.
+- After a validation error, `/setup-pstack` reopens the editor with the submitted text.
+- Setup no longer drafts or accepts `inherit-parent` or `auto` as a cross-judge. When no available model can judge, it leaves the pool empty and says so.
+- Bedrock-style Claude IDs count as Anthropic, so a Claude parent no longer gets a Claude judge.
+- Workers use the parent's runtime API key, such as `--api-key`. A worker failure includes the provider error with the key redacted.
+- Esc on a turn, an interrupted `wait`, and `/tree` no longer cancel background workers. Pi shows a notice when workers finish or when they are cancelled at session end.
+- Writable workers start in the same subdirectory of the checkout that Pi was opened in.
+- Writable delegation outside a Git repository with a commit fails before the approval dialog and leaves no directories.
+- Pstack command messages appear on stderr in print mode (`pi -p`).
+- `/pstack-loop resume` re-arms the last schedule after a stop. Heartbeat intervals accept any value from 1 second to 24 hours, such as `14400s`.
+- `/pstack-mode on|off` says when the session is not saved yet, so the setting may not be kept.
+
 ## [3.0.0-dev.1]
 
 - Rebuilt the native Pi extension against pstack 0.15.51. This prerelease is for branch review while parity gaps remain open.

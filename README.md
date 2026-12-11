@@ -22,7 +22,7 @@ To install the worktree as a local package, run `pi install /absolute/path/to/ps
 | `/setup-pstack` | Opens model and reasoning-budget setup. Review and confirm the role table before it writes. |
 | `/pstack-loop <interval> <condition>` | Starts a local heartbeat in an open Pi session. Use `stop` to disarm it, or `resume` to re-arm a saved schedule. |
 
-Setup saves native settings to `$PI_CODING_AGENT_DIR/pstack/role-settings.json`. If that file is absent, Pstack reads the first existing legacy settings file in this order: `rules/pstack-models.md`, `pstack/models.json`, `pstack-models.json`. Setup leaves those files intact. Read the [Pi adaptor guide](docs/harness/pi.md) for tool arguments, confirmation rules, and worker storage and scope.
+Setup saves native settings to `$PI_CODING_AGENT_DIR/pstack/role-settings.json`. If that file is absent, Pstack reads the first existing legacy settings file in this order: `rules/pstack-models.md`, `pstack/models.json`, `pstack-models.json`. Setup leaves those files intact. If a settings file cannot be read, the error names it and `/setup-pstack` starts from defaults so you can replace it. Read the [Pi adaptor guide](docs/harness/pi.md) for tool arguments, confirmation rules, and worker storage and scope.
 
 ## Reproduce the checks
 
