@@ -6,6 +6,7 @@ import {
   efforts,
   judgeRole,
   maxModelSettingsBytes,
+  migrateChoices,
   modelDefaultsVersion,
   type ModelSettings,
   modelId,
@@ -65,7 +66,13 @@ async function draftSettings(pi: ExtensionAPI, ctx: ExtensionContext): Promise<M
   const choice = await ctx.ui.select(`Pstack reasoning budget (current: ${current.budget})`, budgetOptions, timeout)
   const budget = budgets[budgetOptions.indexOf(choice ?? '')]
   if (!budget) return undefined
-  const draft = { defaults: modelDefaultsVersion, budget, roles: suggestedChoices(current, catalog, budget) }
+  const migrated = migrateChoices(current, catalog)
+  const draft = {
+    defaults: modelDefaultsVersion,
+    budget,
+    roles: suggestedChoices({ ...current, roles: migrated.roles }, catalog, budget)
+  }
+  if (migrated.notes.length) report(pi, ctx, `Setup replaced old default values. ${migrated.notes.join(' ')}`)
   const modelList = catalog.slice(0, maxModelNames).map(modelId).join(', ') || 'none detected'
   report(pi, ctx, `Available models: ${modelList}. Aliases: inherit-parent, auto. Efforts: ${efforts.join(', ')}.`)
   if (!draft.roles[judgeRole]?.length) {

@@ -1,7 +1,14 @@
 import type { Model } from '@earendil-works/pi-ai'
 import { expect, it } from 'vitest'
 import { parseHeartbeat } from '../../src/heartbeat.ts'
-import { type ModelSettings, parseSettings, selectModel, suggestedChoices, validateChoices } from '../../src/models.ts'
+import {
+  type ModelSettings,
+  parseSettings,
+  requestModel,
+  selectModel,
+  suggestedChoices,
+  validateChoices
+} from '../../src/models.ts'
 
 function model(provider: string, id: string): Model<'openai-completions'> {
   return {
@@ -155,4 +162,15 @@ it('accepts a checkable local heartbeat descriptor and rejects unsafe bounds', (
   expect(parseHeartbeat('5m Tests pass')).toEqual({ interval: 300_000, predicate: 'Tests pass' })
   expect(() => parseHeartbeat('25h Too long')).toThrow(/24-hour/)
   expect(() => parseHeartbeat('5m')).toThrow(/exit condition/)
+})
+
+it('keeps a named judge from the parent vendor out of the judge lane', () => {
+  const judge = selectModel(defaults, catalog, opus, 'off', 'arena cross-judge pool', 0, 0)
+  expect(requestModel('relay/anthropic/claude-fable-5-2', 'arena cross-judge pool', judge, catalog, opus)).toEqual({
+    ...judge,
+    notice: "relay/anthropic/claude-fable-5-2 shares the parent's vendor, so it cannot judge. Used the judge pool."
+  })
+  expect(requestModel('google/gemini-4-neon:high', 'arena cross-judge pool', judge, catalog, opus)).toMatchObject({
+    model: gemini
+  })
 })

@@ -5,7 +5,15 @@ import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type ExtensionAPI, type ExtensionContext, SessionManager, truncateHead } from '@earendil-works/pi-coding-agent'
 import { type Static, Type } from 'typebox'
-import { availableModels, modelDefaultsVersion, modelId, readModels, roles, selectModel } from './models.ts'
+import {
+  availableModels,
+  modelDefaultsVersion,
+  modelId,
+  readModels,
+  requestModel,
+  roles,
+  selectModel
+} from './models.ts'
 import { type Outcome, runWorker, workerWorktree, worktreeSource } from './worker-session.ts'
 import {
   accessModes,
@@ -29,6 +37,14 @@ const delegates = Type.Object(
   {
     brief: Type.String({ minLength: 1, maxLength: 16_000 }),
     role: enumSchema(roles),
+    model: Type.Optional(
+      Type.String({
+        minLength: 3,
+        maxLength: 200,
+        description:
+          'A catalog model for this job, as provider/model-id or provider/model-id:effort. Defaults to the role.'
+      })
+    ),
     seat: Type.Optional(Type.Integer({ minimum: 1, maximum: 12, description: 'One-based position in a panel.' })),
     adjustment: Type.Optional(
       Type.Integer({ minimum: -4, maximum: 1, description: 'Effort steps. Ignored for panels.' })
@@ -46,6 +62,16 @@ interface Job {
   result: Promise<Outcome>
   model: string
   outcome?: Outcome
+  /** A wait or cancel collected this result, so it must not also wake the parent. */
+  awaited?: boolean
+  /** Finished while nobody was waiting. The parent hears about it once its turn settles. */
+  unreported?: boolean
+}
+
+function outcomeText(entries: [id: string, outcome: Outcome][], hint: string): string {
+  const content = entries.map(([id, { state, text }]) => `${id} ${state}:\n${text}`).join('\n\n')
+  const bounded = truncateHead(safeDisplay(content), { maxBytes: 40_000, maxLines: 1500 })
+  return bounded.content + (bounded.truncated ? `\n[Truncated. ${hint}]` : '')
 }
 
 async function resumeReadWorker(
@@ -92,15 +118,17 @@ async function prepareWorker(
       .filter(({ outcome }) => outcome?.state === 'failed' && outcome.modelRejected)
       .map(({ model }) => model)
   )
-  const selection = selectModel(
+  const catalog = availableModels(ctx).filter((model) => !rejected.has(modelId(model)))
+  const roleSelection = selectModel(
     settings,
-    availableModels(ctx).filter((model) => !rejected.has(modelId(model))),
+    catalog,
     ctx.model,
     ctx.thinkingLevel ?? 'off',
     args.role,
     (args.seat ?? 1) - 1,
     args.adjustment ?? 0
   )
+  const selection = args.model ? requestModel(args.model, args.role, roleSelection, catalog, ctx.model) : roleSelection
   if (rejected.has(modelId(selection.model))) {
     throw new Error(
       'No fallback delegate model remains after provider rejection. Choose another model in /setup-pstack.'
@@ -136,7 +164,8 @@ async function startWorker(
   signal: AbortSignal,
   jobs: Map<string, Job>,
   warnOnOldSettings: () => string,
-  closed: () => boolean
+  closed: () => boolean,
+  report: () => void
 ) {
   const { id, access, kind, cwd, session, parentSession, file, selection, settings } = await prepareWorker(
     args,
@@ -175,7 +204,11 @@ async function startWorker(
   jobs.set(id, job)
   void result.then((outcome) => {
     job.outcome = outcome
-    if (!closed() && ctx.hasUI) ctx.ui.notify(`Pstack worker ${id}: ${outcome.state}.`)
+    if (closed()) return
+    if (ctx.hasUI) ctx.ui.notify(`Pstack worker ${id}: ${outcome.state}.`)
+    if (job.awaited) return
+    job.unreported = true
+    if (ctx.isIdle()) report()
   })
   const details = { id, cwd, file, model: modelId(selection.model), effort: selection.effort }
   const notice = selection.notice ? ` ${selection.notice}` : ''
@@ -209,11 +242,35 @@ export function registerDelegation(pi: ExtensionAPI): void {
       delay(shutdownGraceMs, undefined, { ref: false })
     ])
   })
-  registerWorkerStart(pi, jobs, () => closed)
+  // As in Claude Code, a background worker that nobody collected reports back to the parent when it is idle. A
+  // fan-out starts each worker before it waits, so a result collected by a wait in the same turn never wakes it.
+  const report = () => {
+    const finished = [...jobs].filter(([, job]) => job.unreported && !job.awaited)
+    for (const [, job] of jobs) job.unreported = false
+    if (closed || !finished.length) return
+    pi.sendMessage(
+      {
+        customType: 'pstack.worker',
+        content: `Background pstack worker finished. ${outcomeText(
+          finished.map(([id, job]) => [id, job.outcome ?? { state: 'failed', text: 'No result.' }]),
+          'Use the worker session files.'
+        )}`,
+        display: true
+      },
+      { triggerTurn: true }
+    )
+  }
+  pi.on('agent_settled', report)
+  registerWorkerStart(pi, jobs, () => closed, report)
   registerWorkerQueue(pi, jobs)
 }
 
-function registerWorkerStart(pi: ExtensionAPI, jobs: Map<string, Job>, closed: () => boolean): void {
+function registerWorkerStart(
+  pi: ExtensionAPI,
+  jobs: Map<string, Job>,
+  closed: () => boolean,
+  report: () => void
+): void {
   let warned = false
   const warnOnOldSettings = () => {
     if (warned) return ''
@@ -233,7 +290,7 @@ function registerWorkerStart(pi: ExtensionAPI, jobs: Map<string, Job>, closed: (
       }
       const timeout = AbortSignal.timeout(startDeadlineMs)
       const start = signal ? AbortSignal.any([signal, timeout]) : timeout
-      return startWorker(pi, args, ctx, start, jobs, warnOnOldSettings, closed)
+      return startWorker(pi, args, ctx, start, jobs, warnOnOldSettings, closed, report)
     }
   })
 }
@@ -283,14 +340,19 @@ function registerWorkerQueue(pi: ExtensionAPI, jobs: Map<string, Job>): void {
           throw new Error(`No active-runtime result for ${id} on this branch.`)
         return job
       })
+      for (const job of selected) job.awaited = true
       if (action === 'cancel') for (const job of selected) job.controller.abort()
-      const outcomes = await waitForJobs(selected, signal)
-      const content = outcomes.map(({ state, text }, index) => `${ids[index]} ${state}:\n${text}`).join('\n\n')
-      const bounded = truncateHead(safeDisplay(content), { maxBytes: 40_000, maxLines: 1500 })
+      // An interrupted wait hands unfinished workers back to the background, where they report when they end.
+      const outcomes = await waitForJobs(selected, signal).catch((error: unknown) => {
+        for (const job of selected) job.awaited = job.outcome !== undefined
+        throw error
+      })
       return {
         ...textResult(
-          bounded.content +
-            (bounded.truncated ? '\n[Truncated. Wait on fewer worker IDs or use the session files.]' : '')
+          outcomeText(
+            outcomes.map((outcome, index) => [ids[index] ?? '', outcome]),
+            'Wait on fewer worker IDs or use the session files.'
+          )
         ),
         details: { jobs: ids.map((id, index) => ({ id, state: outcomes[index]?.state })) }
       }

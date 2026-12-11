@@ -90,6 +90,17 @@ export function registerHeartbeat(pi: ExtensionAPI): void {
       schedule(ctx)
     }
   )
+  registerHeartbeatTools(pi, stop, (value, ctx) => {
+    loop = value
+    schedule(ctx)
+  })
+}
+
+function registerHeartbeatTools(
+  pi: ExtensionAPI,
+  stop: () => void,
+  start: (heartbeat: Heartbeat, ctx: ExtensionContext) => void
+): void {
   pi.registerTool({
     name: 'pstack_loop_stop',
     label: 'Stop pstack heartbeat',
@@ -99,6 +110,34 @@ export function registerHeartbeat(pi: ExtensionAPI): void {
     async execute() {
       stop()
       return textResult('Pstack heartbeat stopped.')
+    }
+  })
+  // The playbooks have the agent arm its own wake mechanism, as Cursor's /loop does. It lasts while Pi is open.
+  pi.registerTool({
+    name: 'pstack_loop_start',
+    label: 'Start pstack heartbeat',
+    description:
+      'Arm a heartbeat that re-prompts this session at an interval while Pi stays open, until the exit condition is met. Call pstack_loop_stop when it is.',
+    parameters: Type.Object(
+      {
+        interval: Type.String({
+          maxLength: 12,
+          description: 'Seconds, minutes, or hours, such as 30s, 5m, or 1h. At most 24 hours.'
+        }),
+        condition: Type.String({
+          minLength: 1,
+          maxLength: maxPredicateLength,
+          description: 'A checkable exit condition.'
+        })
+      },
+      { additionalProperties: false }
+    ),
+    async execute(_id, { interval, condition }, _signal, _update, ctx) {
+      if (!ctx.hasUI) throw new Error('A heartbeat needs an open interactive or RPC session.')
+      const configuration = parseHeartbeat(`${interval} ${condition}`)
+      pi.appendEntry(heartbeatEntry, configuration)
+      start(configuration, ctx)
+      return textResult(`Pstack heartbeat active every ${configuration.interval / units.s}s while Pi is open.`)
     }
   })
 }

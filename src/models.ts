@@ -49,6 +49,8 @@ export interface ModelSettings {
   defaults: number
   budget: Budget
   roles: ModelChoices
+  /** Role lines an older setup wrote for roles that no longer exist. Setup reports and drops them. */
+  retired?: string[]
 }
 
 export interface Selection {
@@ -63,6 +65,7 @@ export const modelDefaultsVersion = 3
 const maxSelectorLength = 200
 const privateFile = 0o600
 const maxSeats = 12
+const retiredRoles = ['hardest tasks', 'architect runners', 'reflect tooling', 'why investigators']
 
 export function isAlias(value: string): boolean {
   return value === 'auto' || value === 'inherit-parent'
@@ -94,18 +97,25 @@ export function parseSettings(raw: unknown): ModelSettings {
       throw new Error(`Invalid model selection for ${role}.`)
     choices[role] = values
   }
-  return { defaults: raw.defaults === modelDefaultsVersion ? modelDefaultsVersion : 0, budget, roles: choices }
+  const version = typeof raw.defaults === 'number' && Number.isInteger(raw.defaults) ? raw.defaults : 0
+  const retired = Object.keys(raw.roles).filter((role) => retiredRoles.includes(role))
+  return {
+    defaults: Math.min(Math.max(version, 0), modelDefaultsVersion),
+    budget,
+    roles: choices,
+    ...(retired.length ? { retired } : {})
+  }
 }
 
 const settingsPath = () => join(getAgentDir(), 'pstack', 'role-settings.json')
 
 function parseModelRule(text: string): ModelSettings {
-  const choices: ModelChoices = {}
+  const choices: Record<string, string[]> = {}
   for (const line of text.split(/\r?\n/)) {
     const separator = line.indexOf(':')
     if (separator < 0) continue
     const label = line.slice(0, separator).trim()
-    const role = roles.find((value) => value === label)
+    const role = [...roles, ...retiredRoles].find((value) => value === label)
     if (!role) continue
     if (choices[role]) throw new Error(`The legacy pstack model rule repeats ${role}.`)
     choices[role] = line
@@ -231,6 +241,81 @@ function roleDefault(role: Role, seat: number): DefaultSeat {
   return defaults[role][seat] ?? defaults[role][0] ?? opusXhigh
 }
 
+const grok = /(?:^|\/)grok-/
+const anyGemini = /(?:^|\/)gemini-4-/
+// Rules from before `# defaults: 2` still carry grok slugs from the earliest defaults.
+const grokDefaultsVersion = 2
+const oldSlugRoles: Role[] = ['feature, refactoring', 'bug-fix', 'perf-issue', 'hillclimb', 'swarm workers']
+
+function seatEffort(value: string): string | undefined {
+  return efforts.find((level) => value.endsWith(`:${level}`) || value.endsWith(` ${level}`))
+}
+
+function family(selector: string): Family | 'grok' | 'other' {
+  const level = seatEffort(selector)
+  const value = level ? selector.slice(0, -level.length - 1) : selector
+  if (opus.test(value)) return 'opus'
+  if (fable.test(value)) return 'fable'
+  if (anyGemini.test(value)) return 'gemini'
+  return grok.test(value) ? 'grok' : 'other'
+}
+
+const sameFamilies = (values: string[], expected: string[]) =>
+  values.map(family).sort().join() === [...expected].sort().join()
+
+/**
+ * Upstream setup-pstack step 2. Values an older setup wrote as defaults return to the current defaults, and every
+ * replacement is named. A role it removes takes its default list in `suggestedChoices`.
+ */
+export function migrateChoices(
+  settings: ModelSettings,
+  catalog: Model<Api>[]
+): { roles: ModelChoices; notes: string[] } {
+  const notes: string[] = []
+  const current: ModelChoices = { ...settings.roles }
+  const find = (pattern: RegExp) => catalog.find((item) => pattern.test(item.id))
+  const replace = (role: Role, reason: string, values?: string[]) => {
+    if (values) current[role] = values
+    else delete current[role]
+    notes.push(`${role}: ${reason}`)
+  }
+  for (const role of roles) {
+    const values = current[role]
+    if (!values || !isPanel(role)) continue
+    const neon = find(gemini)
+    const old = (value: string) => anyGemini.test(value) && (!gemini.test(value) || seatEffort(value) === 'high')
+    if (neon && values.some(old))
+      replace(
+        role,
+        'replaced an older Gemini default with Gemini 4 Neon at xhigh.',
+        values.map((value) => (old(value) ? `${modelId(neon)}:xhigh` : value))
+      )
+  }
+  const pool = current[judgeRole]
+  if (settings.defaults < modelDefaultsVersion && pool && sameFamilies(pool, ['fable', 'opus', 'gemini']))
+    replace(judgeRole, 'restored the default judge pool, because Fable and Opus are one vendor.')
+  if (settings.defaults < grokDefaultsVersion) {
+    for (const role of roles) {
+      const values = current[role]
+      if (!values?.some((value) => grok.test(value))) continue
+      if (oldSlugRoles.includes(role)) replace(role, 'restored the role default in place of an old grok slug.')
+      else if (isPanel(role) && sameFamilies(values, ['opus', 'grok']))
+        replace(role, 'restored the default list in place of an old grok pairing.')
+      else {
+        const fallback = find(opus)
+        if (fallback)
+          replace(
+            role,
+            'replaced an old grok slug with Opus 5.5 at high.',
+            values.map((value) => (grok.test(value) ? `${modelId(fallback)}:high` : value))
+          )
+      }
+    }
+  }
+  if (settings.retired?.length) notes.push(`Dropped retired role lines: ${settings.retired.join(', ')}.`)
+  return { roles: current, notes }
+}
+
 export function suggestedChoices(settings: ModelSettings, catalog: Model<Api>[], budget: Budget): ModelChoices {
   return Object.fromEntries(
     roles.map((role) => {
@@ -305,6 +390,23 @@ export function selectModel(
     effort: bestEffort(model, efforts[targetIndex] ?? target),
     ...(configured && !preferred ? { notice: `${configured} unavailable. Used role default.` } : {})
   }
+}
+
+// The parent can name a model for one job. An unavailable name, or a judge from the parent's own vendor, falls back
+// to the role's selection and says so.
+export function requestModel(
+  requested: string,
+  role: Role,
+  fallback: Selection,
+  catalog: Model<Api>[],
+  parent: Model<Api>
+): Selection {
+  const resolved = resolveSelector(requested, catalog)
+  if (!resolved) return { ...fallback, notice: `${requested} unavailable. Used the ${role} model.` }
+  if (role === judgeRole && vendor(resolved.model) === vendor(parent))
+    return { ...fallback, notice: `${requested} shares the parent's vendor, so it cannot judge. Used the judge pool.` }
+  const effort = resolved.effort ?? (fallback.effort === 'max' ? 'xhigh' : fallback.effort)
+  return { model: resolved.model, effort: bestEffort(resolved.model, effort) }
 }
 
 function selectJudge(settings: ModelSettings, catalog: Model<Api>[], parent: Model<Api>): Selection {

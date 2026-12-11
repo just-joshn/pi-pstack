@@ -153,3 +153,85 @@ it('drafts no judge it cannot run, discloses the empty pool, and rejects alias j
     await fx.close()
   }
 })
+
+// setup-pstack step 2: an older rule's default values are replaced before the budget step, and the operator is told.
+it('replaces old default values from an earlier rule and names each replacement', async () => {
+  const fx = await fixture(showModels)
+  const modelsPath = join(fx.agent, 'models.json')
+  const catalog = JSON.parse(await readFile(modelsPath, 'utf8'))
+  const base = catalog.providers.fixture.models[0]
+  catalog.providers.fixture.models.push(
+    { ...base, id: 'grok-4', name: 'grok-4' },
+    { ...base, id: 'claude-fable-5-2', name: 'claude-fable-5-2' }
+  )
+  catalog.providers['fixture-alt'].models.push({ ...base, id: 'gemini-4-pro', name: 'gemini-4-pro' })
+  await writeFile(modelsPath, JSON.stringify(catalog))
+  const rule = [
+    '# budget: large',
+    'hardest tasks: fixture/claude-opus-5-5 xhigh',
+    'bug-fix: fixture/grok-4 high',
+    'judgment and prose: fixture/grok-4 high',
+    'arena runners: fixture/claude-opus-5-5 high, fixture/grok-4 high',
+    'interrogate reviewers: fixture/claude-fable-5-2 high, fixture-alt/gemini-4-pro high, fixture/grok-4 high',
+    `${judge}: fixture/claude-fable-5-2 high, fixture/claude-opus-5-5 high, fixture-alt/gemini-4-neon high`
+  ].join('\n')
+  const path = await writeAgentFile(fx, 'rules/pstack-models.md', `${rule}\n`)
+  let draft = ''
+  const { session, notices } = await setupSession(fx, async (_title, prefill) => {
+    draft ||= prefill ?? ''
+    return undefined
+  })
+  try {
+    await session.prompt('/setup-pstack')
+    const roles = JSON.parse(draft).roles
+    expect(roles['bug-fix']).toEqual(['fixture/claude-opus-5-5:off'])
+    expect(roles['judgment and prose']).toEqual(['fixture/claude-opus-5-5:off'])
+    expect(roles['arena runners']).toEqual([
+      'fixture/claude-fable-5-2:off',
+      'fixture/claude-opus-5-5:off',
+      'fixture-alt/gemini-4-neon:off'
+    ])
+    expect(roles['interrogate reviewers']).toEqual([
+      'fixture/claude-fable-5-2:off',
+      'fixture-alt/gemini-4-neon:off',
+      'fixture/claude-opus-5-5:off'
+    ])
+    expect(roles[judge]).toEqual(['fixture/claude-opus-5-5:off', 'fixture-alt/gemini-4-neon:off'])
+    const told = notices.join('\n')
+    expect(told).toContain('Dropped retired role lines: hardest tasks.')
+    for (const role of ['bug-fix', 'judgment and prose', 'arena runners', 'interrogate reviewers', judge])
+      expect(told).toContain(role)
+    expect(await readFile(path, 'utf8')).toBe(`${rule}\n`)
+  } finally {
+    session.dispose()
+    await fx.close()
+  }
+})
+
+// setup-pstack steps 3c and 4 with no detected model: only aliases pass, and a typed model is asked for again.
+it('accepts only aliases when no model is available and asks again for a typed model', async () => {
+  const fx = await fixture(showModels)
+  const modelsPath = join(fx.agent, 'models.json')
+  const catalog = JSON.parse(await readFile(modelsPath, 'utf8'))
+  for (const provider of Object.values<{ apiKey?: string | undefined }>(catalog.providers)) provider.apiKey = undefined
+  await writeFile(modelsPath, JSON.stringify(catalog))
+  const drafts: string[] = []
+  const { session, notices } = await setupSession(fx, async (_title, prefill) => {
+    drafts.push(prefill ?? '')
+    const value = JSON.parse(prefill ?? '{}')
+    value.roles['bug-fix'] = drafts.length === 1 ? ['fixture/claude-opus-5-5'] : ['auto']
+    return JSON.stringify(value)
+  })
+  try {
+    await session.prompt('/setup-pstack')
+    expect(JSON.parse(drafts[0] ?? '').roles['bug-fix']).toEqual(['inherit-parent'])
+    expect(notices.join('\n')).toContain('Available models: none detected.')
+    expect(notices.join('\n')).toContain('bug-fix: fixture/claude-opus-5-5 is unavailable at that effort.')
+    const saved = JSON.parse(await readFile(join(fx.agent, 'pstack', 'role-settings.json'), 'utf8'))
+    expect(saved.roles['bug-fix']).toEqual(['auto'])
+    expect(saved.roles[judge]).toEqual([])
+  } finally {
+    session.dispose()
+    await fx.close()
+  }
+})
