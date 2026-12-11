@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { Type } from 'typebox'
-import { branchEntry, report, safeDisplay, textResult } from './workflow.ts'
+import { report, safeDisplay, textResult } from './workflow.ts'
 
 interface Heartbeat {
   interval: number
@@ -8,7 +8,7 @@ interface Heartbeat {
 }
 
 const heartbeatEntry = 'pstack.heartbeat.v1'
-const intervalPattern = /^([1-9]\d{0,3})([smh])\s+(\S[\s\S]*)$/
+const intervalPattern = /^(\d+)([smh])\s+(\S[\s\S]*)$/
 const units = { s: 1000, m: 60_000, h: 3_600_000 }
 const maxInterval = 86_400_000
 const maxPredicateLength = 2000
@@ -25,6 +25,14 @@ function isHeartbeat(value: unknown): value is Heartbeat {
     predicate.trim() !== '' &&
     predicate.length <= maxPredicateLength
   )
+}
+
+// Stopping leaves the saved schedule in place, so resume re-arms the last valid one on the branch.
+function savedHeartbeat(ctx: ExtensionContext): Heartbeat | undefined {
+  const entry = ctx.sessionManager
+    .getBranch()
+    .findLast((item) => item.type === 'custom' && item.customType === heartbeatEntry && isHeartbeat(item.data))
+  return entry?.type === 'custom' && isHeartbeat(entry.data) ? entry.data : undefined
 }
 
 export function parseHeartbeat(args: string): Heartbeat {
@@ -90,7 +98,6 @@ export function registerHeartbeat(pi: ExtensionAPI): void {
     parameters: Type.Object({}, { additionalProperties: false }),
     async execute() {
       stop()
-      pi.appendEntry(heartbeatEntry, null)
       return textResult('Pstack heartbeat stopped.')
     }
   })
@@ -118,13 +125,12 @@ function registerHeartbeatCommand(
       }
       if (input === 'stop') {
         stop()
-        pi.appendEntry(heartbeatEntry, null)
         report(pi, ctx, 'Pstack heartbeat stopped.')
         return
       }
       if (!ctx.hasUI || !ctx.isIdle()) throw new Error('Start a heartbeat in an idle interactive or RPC session.')
-      const configuration = input === 'resume' ? branchEntry(ctx, heartbeatEntry) : parseHeartbeat(input)
-      if (!isHeartbeat(configuration)) throw new Error('There is no saved heartbeat on this branch.')
+      const configuration = input === 'resume' ? savedHeartbeat(ctx) : parseHeartbeat(input)
+      if (!configuration) throw new Error('There is no saved heartbeat on this branch.')
       pi.appendEntry(heartbeatEntry, configuration)
       start(configuration, ctx)
       report(pi, ctx, `Pstack heartbeat active every ${configuration.interval / units.s}s while Pi is open.`)

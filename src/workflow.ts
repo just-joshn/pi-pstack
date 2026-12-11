@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,8 +35,14 @@ export function safeDisplay(text: string): string {
 }
 
 export function report(pi: ExtensionAPI, ctx: ExtensionContext, text: string): void {
-  if (ctx.hasUI) ctx.ui.notify(text)
-  else pi.sendMessage({ customType: 'pstack.notice', content: text, display: true })
+  if (ctx.hasUI) {
+    ctx.ui.notify(text)
+    return
+  }
+  pi.sendMessage({ customType: 'pstack.notice', content: text, display: true })
+  // Print mode writes only the final assistant text to stdout and drops custom messages. Pi documents stderr as
+  // the channel for diagnostics in noninteractive modes.
+  if (ctx.mode === 'print') process.stderr.write(`${text}\n`)
 }
 
 export function branchEntry(ctx: ExtensionContext, name: string): unknown {
@@ -62,6 +69,14 @@ function showTodos(ctx: ExtensionContext, items: Todo[]): void {
   )
 }
 
+// Pi writes a session file only once the session holds a message and offers extensions no way to force it.
+function unsavedNote(ctx: ExtensionContext): string {
+  const file = ctx.sessionManager.getSessionFile()
+  if (!file) return ' This session is not saved, so the setting applies only to this run.'
+  if (existsSync(file)) return ''
+  return ' Pi saves this session at its first message. If this run ends before one, the setting is not kept.'
+}
+
 export function registerWorkflow(pi: ExtensionAPI): void {
   let mode = false
   let instructions: string | undefined
@@ -82,9 +97,10 @@ export function registerWorkflow(pi: ExtensionAPI): void {
         if (!ctx.isIdle()) throw new Error('Change Poteto mode after the current turn settles.')
         pi.appendEntry(modeEntry, state === 'on')
         restore(undefined, ctx)
-      } else if (state && state !== 'status') {
-        throw new Error('Usage: /pstack-mode on|off|status')
+        report(pi, ctx, `Poteto mode is ${mode ? 'on' : 'off'}.${unsavedNote(ctx)}`)
+        return
       }
+      if (state && state !== 'status') throw new Error('Usage: /pstack-mode on|off|status')
       report(pi, ctx, `Poteto mode is ${mode ? 'on' : 'off'}.`)
     }
   })

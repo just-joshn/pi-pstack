@@ -44,3 +44,49 @@ it(
   },
   cliDeadline
 )
+
+it(
+  'shows every report-only command result in print mode and keeps JSON stdout parseable',
+  async () => {
+    const fx = await fixture(() => ({ text: 'No model request expected' }))
+    const base = new URL('../../', import.meta.url)
+    const cli = fileURLToPath(new URL('node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', base))
+    const extension = fileURLToPath(new URL('extensions/pstack-pi-adaptor.ts', base))
+    const commands = ['/pstack-mode status', '/pstack-loop status', '/setup-pstack', '/skill:setup-pstack']
+    const pi = async (...args: string[]) => {
+      const pending = exec(
+        process.execPath,
+        [cli, '--agent-dir', fx.agent, '--offline', '--no-approve', '--no-mcp', '-e', extension, ...args, ...commands],
+        { cwd: fx.cwd, env: fx.env, timeout: cliDeadline }
+      )
+      pending.child.stdin?.end()
+      return pending
+    }
+    const expected = [
+      'Poteto mode is off.',
+      'Pstack heartbeat is stopped.',
+      'Setup needs an interactive Pi session with model and approval dialogs. No model settings were written.',
+      'Setup needs an interactive Pi session with model and approval dialogs. No model settings were written.'
+    ]
+    try {
+      const print = await pi('-p')
+      expect(print.stdout).toBe('')
+      expect(print.stderr.trim().split('\n')).toEqual(expected)
+      const json = await pi('--mode', 'json')
+      const records = json.stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const record: unknown = JSON.parse(line)
+          return record
+        })
+      expect(records.filter((record) => JSON.stringify(record).includes('"type":"message_end"'))).toMatchObject(
+        expected.map((content) => ({ type: 'message_end', message: { customType: 'pstack.notice', content } }))
+      )
+      expect(fx.requests).toHaveLength(0)
+    } finally {
+      await fx.close()
+    }
+  },
+  cliDeadline
+)
