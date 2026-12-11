@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [3.0.0-dev.2]
+
+- Added `pstack_loop_start`, which lets the agent arm the in-session heartbeat when a playbook calls for `/loop`.
+- A background worker that nobody collected reports its result to the parent once the parent is idle, which starts a turn. A result that `wait` collects never wakes the parent.
+- `pstack_delegate` accepts an optional `model` for one worker. An unavailable model falls back to the role's model, and a judge from the parent's vendor falls back to the judge pool.
+- `/setup-pstack` applies the upstream rules for settings from older setups and names each replaced value.
+- Added `npm run replay`, which replays scripted playbook branches through the packed Pi extension and the pinned Claude Code adaptor and compares their effects, and `scripts/compare-instructions.mjs`, which compares the instructions each host delivers.
 - Setup and delegation accept model IDs with colons, including IDs from older role settings.
 - Delegation uses a Fable model explicitly chosen for a non-panel role.
 - Read-only worker transcripts stay reachable after cloning or forking a Pi session.

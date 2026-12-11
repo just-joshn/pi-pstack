@@ -36,6 +36,8 @@ npm run parity:verify -- "$HOME/Downloads/pstack_flowchart.html"
 npm run audit
 npm run pack:check
 python3 scripts/smoke-tui.py
+npm run replay -- /path/to/cursor/plugins
+node scripts/compare-instructions.mjs /path/to/cursor/plugins
 node scripts/bench-startup.mjs
 ```
 

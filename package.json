@@ -1,6 +1,6 @@
 {
   "name": "@justjoshn/pstack-pi-adaptor",
-  "version": "3.0.0-dev.1",
+  "version": "3.0.0-dev.2",
   "description": "Native Pi extension and harness adapter for Cursor's pstack plugin and cursor-team-kit dependencies",
   "homepage": "https://github.com/just-joshn/pstack-pi-adaptor#readme",
   "bugs": {
@@ -26,6 +26,7 @@
     "docs/guide/",
     "upstream/",
     "docs/atlas-coverage.md",
+    "docs/replay-scenarios.md",
     "docs/reference-notes.md",
     "licenses/",
     "!**/node_modules",
@@ -58,6 +59,7 @@
     "audit": "npm audit --audit-level=high",
     "pack:check": "npm pack --dry-run --ignore-scripts",
     "test:package": "node scripts/smoke-package.mjs",
+    "replay": "node scripts/replay-scenarios.mjs",
     "verify": "npm run check && npm run generate:check && npm run test:coverage && npm run parity:verify && npm run audit && npm run pack:check && npm run test:package"
   },
   "devDependencies": {
