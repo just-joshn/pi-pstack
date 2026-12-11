@@ -47,6 +47,7 @@ function respond({ messages, tools: declared }, response) {
     return tools('pstack_ask', { question: 'Include the optional check?', choices: ['Include', 'Decline'] })
   }
   if (task === 'PSTACK_CASE_SESSION' && last.role !== 'tool') return tools('pstack_session', { limit: 8 })
+  if (task === 'PSTACK_CASE_LIST' && last.role !== 'tool') return tools('pstack_workers', { action: 'list' })
   if (last.role === 'user' && isFixtureTask(resultText(last)) === 'PSTACK_CASE_HEARTBEAT') return tools('pstack_loop_stop', {})
   if (['PSTACK_CASE_DELEGATE', 'PSTACK_CASE_ESCAPE', 'PSTACK_CASE_STALL', 'PSTACK_CASE_RETRY', 'PSTACK_CASE_WRITE', 'PSTACK_CASE_RESUME'].includes(task)) {
     return delegateReply(task, messages.slice(messages.lastIndexOf(user) + 1), last)
@@ -168,7 +169,55 @@ async function checkSetup(pi, fx, answer) {
   assert.equal(value.budget, 'small')
   assert.deepEqual(value.roles[role], ['fixture/claude-opus-5-5:off'])
   assert.equal(answer.invalidEdits, 1)
+  assert.equal(answer.keptEdit, true, 'Setup must reopen the editor with the submitted text after an invalid value.')
   answer.setup = false
+}
+
+async function resumeReaches(pi, id) {
+  const records = await pi.prompt(`PSTACK_CASE_RESUME resume ${id}`)
+  const started = toolEvents(records, 'pstack_delegate')[0]
+  assert.equal(started?.isError, false, toolText(records, 'pstack_delegate'))
+  assert.match(toolText(records, 'pstack_workers'), new RegExp(marker))
+  assert.match(await readFile(started.result.details.file, 'utf8'), /PSTACK_CASE_CHILD_READ/)
+}
+
+// A worker started before /clone or /fork stays resumable. Legacy v1 refs carry no session field and resolve
+// through Pi's parentSession chain, but only for parents inside this workspace's session directory.
+async function checkLineage(pi, fx, id, sessionFile) {
+  await pi.command('clone')
+  await resumeReaches(pi, id)
+  const listed = toolEvents(await pi.prompt('PSTACK_CASE_LIST'), 'pstack_workers')[0]?.result?.content?.[0]?.text ?? ''
+  const path = listed.match(new RegExp(`${id} read: [a-z ]+ \\(([^)]+)\\)`))?.[1]
+  assert.ok(path && (await access(path).then(() => true, () => false)), listed)
+  await pi.command('switch_session', { sessionPath: sessionFile })
+  const { messages } = await pi.command('get_fork_messages')
+  await pi.command('fork', { entryId: messages.find((message) => message.text.startsWith('PSTACK_CASE_RESUME')).entryId })
+  await resumeReaches(pi, id)
+  const lines = (await readFile(sessionFile, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+  const legacy = lines.map((entry) => {
+    if (entry.customType !== 'pstack.worker.v2') return entry
+    const { session, ...data } = entry.data
+    assert.ok(session)
+    return { ...entry, customType: 'pstack.worker.v1', data }
+  })
+  assert.ok(legacy.some((entry) => entry.customType === 'pstack.worker.v1'))
+  const save = async (path, entries) => {
+    await writeFile(path, `${entries.map((entry) => JSON.stringify(entry)).join('\n')}\n`)
+    return path
+  }
+  const legacyFile = await save(sessionFile.replace(/\.jsonl$/, '-legacy.jsonl'), legacy)
+  await pi.command('switch_session', { sessionPath: legacyFile })
+  await resumeReaches(pi, id)
+  await pi.command('switch_session', { sessionPath: legacyFile })
+  await pi.command('clone')
+  await resumeReaches(pi, id)
+  const [header, ...entries] = legacy
+  const outside = await save(join(fx.root, 'outside-session.jsonl'), legacy)
+  const stranger = { ...header, id: '01a00000-0000-7000-8000-000000000000', parentSession: outside }
+  await pi.command('switch_session', { sessionPath: await save(sessionFile.replace(/\.jsonl$/, '-stranger.jsonl'), [stranger, ...entries]) })
+  const refused = await pi.prompt(`PSTACK_CASE_RESUME resume ${id}`)
+  assert.match(toolText(refused, 'pstack_delegate'), /not reachable/)
+  await pi.command('switch_session', { sessionPath: sessionFile })
 }
 
 async function checkDelegation(pi, fx, packageRoot, answer) {
@@ -185,6 +234,7 @@ async function checkDelegation(pi, fx, packageRoot, answer) {
   const resumed = await pi.prompt(`PSTACK_CASE_RESUME resume ${initial.id}`)
   assert.match(toolText(resumed, 'pstack_workers'), new RegExp(marker))
   assert.match(await readFile(toolEvents(resumed, 'pstack_delegate')[0].result.details.file, 'utf8'), /PSTACK_CASE_CHILD_READ/)
+  await checkLineage(pi, fx, initial.id, sessionFile)
   if (process.platform !== 'win32') {
     const escape = await pi.prompt('PSTACK_CASE_ESCAPE')
     assert.match(toolText(escape, 'pstack_workers'), /outside the delegate scope/)
@@ -235,7 +285,11 @@ async function main() {
           value.roles[role] = ['fixture/not-a-model:xhigh']
           return { cancelled: false, value: JSON.stringify(value) }
         }
-        return { cancelled: false, value: dialog.prefill }
+        const value = JSON.parse(dialog.prefill)
+        if (value.roles[role]?.[0] !== 'fixture/not-a-model:xhigh') return { cancelled: false, value: dialog.prefill }
+        answer.keptEdit = true
+        value.roles[role] = ['fixture/claude-opus-5-5:off']
+        return { cancelled: false, value: JSON.stringify(value) }
       }
       if (dialog.method === 'select') return { cancelled: false, value: 'Decline' }
       return { cancelled: false, confirmed: dialog.title === 'Save pstack models?' ||
@@ -261,6 +315,7 @@ async function main() {
     assert.ok(json.stdout.split('\n').filter(Boolean).map(JSON.parse).some((entry) => entry.type === 'agent_settled'))
     const print = await run(process.execPath, piArgs(fx, '-p', '--no-approve', '/setup-pstack'), { cwd: fx.cwd, env: fx.env })
     assert.equal(print.code, 0, print.stderr)
+    assert.match(print.stderr, /Setup needs an interactive Pi session with model and approval dialogs\. No model settings were written\./)
     console.log(`Pi ${requiredVersion}: packed discovery, mode, 22 playbook reads, setup, checklist, operator choice, session, delegation, retry, abort, worktree, heartbeat, JSON and print checks passed.`)
   } finally {
     try { await pi?.close() } finally { await fx.close() }
