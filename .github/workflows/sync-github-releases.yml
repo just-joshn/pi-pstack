@@ -5,7 +5,9 @@ on:
     paths:
       - .github/workflows/sync-github-releases.yml
       - scripts/create-github-releases.sh
-      - tests/create-github-releases.test.sh
+      - scripts/plan-github-releases.ts
+      - scripts/test/create-github-releases.test.sh
+      - scripts/test/release-plan.test.mjs
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -36,7 +38,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: bash tests/create-github-releases.test.sh
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - run: bash scripts/test/create-github-releases.test.sh
+      - run: node --test scripts/test/release-plan.test.mjs
 
   verify:
     if: github.event_name != 'pull_request' && github.repository == 'just-joshn/pstack-pi-adaptor' && github.ref == 'refs/heads/main'
