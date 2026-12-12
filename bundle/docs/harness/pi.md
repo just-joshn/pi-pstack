@@ -1,60 +1,71 @@
 # pstack in Pi
 
-Read this guide once per session when a pstack skill points here. It takes precedence over host-specific instructions in the shared skills, guides, agents, and playbooks. `<pstack>` is the installed `bundle/` directory with `skills/`, `agents/`, and `docs/`. Use Pi's tool names and the installed tool schemas.
+pstack skills use Cursor names. In Pi, read this file once per session, then map each Cursor name in a skill with the tables below. `<pstack>` means the installed `bundle/` directory that holds `skills/`, `agents/`, and `docs/`. If a Cursor field has no row, drop it and say so. Never pass a field or value the tool schema rejects.
 
-## Tools and skill routing
+## Tools
 
-| In a shared skill | In Pi |
+| Cursor | Pi |
 | --- | --- |
-| `Read`, `Write`, `Edit`, `Bash` | Use Pi's `read`, `write`, `edit`, and `bash` if enabled. |
+| `Task` | `pstack_delegate`. Use one call per worker. Pi can run calls in the same turn concurrently. Each call returns one worker's report. |
+| `AskQuestion` | `pstack_question` with `question` and two to eight distinct `options`. In print or JSON mode, or if the tool is unavailable, ask in plain text. A dismissal is no answer. |
+| Open a todolist, or copy steps into the todolist tool | Use a todo tool if the session offers it. Otherwise keep the list in your reply and update it at each phase. |
+| Run another pstack skill (`/name` or "the **name** skill") | Use `read` on `<pstack>/skills/<name>/SKILL.md` and follow it. Resolve references from the file that contains them. Leaf principles use `principle-<name>`. When you tell the user to type it, write `/skill:<name>`. `disable-model-invocation: true` hides the skill from automatic selection. The native command still works. |
 | `Grep`, `Glob` | Use `grep` and `find` if enabled, or `bash` with `rg` if available. |
-| Run another pstack skill | Use `read` on `<pstack>/skills/<name>/SKILL.md` and follow it in the current turn. Resolve relative references from the file that contains them. Leaf principles use `principle-<name>`. |
-| Ask the user to invoke a skill | Use `/skill:<name>`, followed by arguments if needed. `disable-model-invocation: true` hides automatic advertising. The skill still works by explicit command and direct read. |
-| `AskQuestion` | Call `pstack_question` with `question` and two to eight distinct `options`. If there is no UI or the tool is unavailable, ask in a plain-text reply. A dismissal is no answer. |
-| Todo list | Keep the checklist in the conversation and update it at each phase unless the current session provides a todo tool. |
+| `Read`, `Write`, `Edit`, `Bash` | Use Pi's `read`, `write`, `edit`, and `bash` if enabled. |
 
-`/reload` reloads installed skills and extensions. If the current session has disabled skill discovery, use the appropriate Pi settings to re-enable it. Do not make a substitute command or bypass the user's resource selection.
+## Subagent fields
 
-## Delegation
-
-Use `pstack_delegate` once per independent worker. Pi can execute calls in the same turn concurrently. The tool waits for that worker's result and returns it to the parent. Keep independent writable scopes disjoint.
-
-| Shared field | Pi argument or behavior |
+| Cursor | Pi |
 | --- | --- |
-| `subagent_type` | `role` is `general-purpose`, `explore`, `poteto-agent`, or `comment-sicko`. The last two use the bundled agent definitions. |
-| Prompt and `file_attachments` | Put the brief and path pointers in `task`. Put material the worker needs to know in the brief. The worker starts with fresh conversation context. |
-| `readonly: true` | Pass `readonly: true`. `explore` is always read-only. Read-only workers get only the parent's available built-in file inspection tools. This is a tool restriction, not an OS sandbox. |
-| `readonly: false` | The worker can use eligible tools the parent has enabled. Calls use the parent's Pi tool hooks. For `comment-sicko`, allow edits when the assignment includes deleting comments. Write tasks need the same user authorization as parent tasks. |
-| `model` and `effort` | Pass an available `provider/model-id` as `model` and a supported `thinking` level. Use `pstack_models` to check. Never pass a Cursor slug. |
+| `subagent_type: generalPurpose` | `role: "general-purpose"`. Put the brief in `task`. |
+| `poteto-agent`, `comment-sicko` | `role: "poteto-agent"` or `role: "comment-sicko"`. Pi loads the bundled agent definition. |
+| The `model:` line in `poteto-agent`'s file | It holds a Cursor slug. Map it using the Models table before passing `model` and `thinking` to `pstack_delegate`. |
+| `readonly: true` | Pass `readonly: true`. `role: "explore"` is always read-only. A read-only worker gets only the parent's active built-in inspection tools. This is a tool restriction, not an OS sandbox. |
+| `readonly: false` | The worker can use eligible tools the parent has enabled, subject to the parent's tool hooks. Keep independent write scopes disjoint. |
+| `environment: "cloud"` | Omit. Workers use the parent's workspace and tool context. If the task only needs a separate local checkout, prepare the worktree first and put explicit paths in the brief. Skip a step that needs a cloud worker. |
+| `environment: "local"` | Omit. |
+| `cloud_base_branch: <b>` | Omit the field. Use `<b>` when preparing the local worktree. |
+| `run_in_background: true` | Omit. Workers complete within the parent turn. Pi does not provide a detached worker handle. |
+| `resume` | Start a fresh worker and include the earlier result in its brief. |
+| `file_attachments` | List the paths in `task`. The worker starts with fresh conversation context. |
+
+The adaptor runs up to four workers in parallel. For a larger fan-out, send batches. Each worker has a three-minute deadline, a 12-turn budget, and a 24-tool-call budget. Workers cannot call `pstack_delegate` themselves.
+
+## Models
+
+| Cursor | Pi |
+| --- | --- |
+| `claude-<family>-<version>-<effort>[-fast]`, such as `claude-opus-5-5-xhigh` | Use a matching `provider/model-id` and the supported `thinking` level from `pstack_models`. A Cursor slug or its `-fast` suffix is not a Pi selector. |
+| A `gemini-*` or other non-Claude slug | Use the same catalog lookup. If no match can be verified, inherit the parent model and say so. |
 | `auto` or `inherit-parent` | Omit `model` and `thinking` to inherit both. |
-| `environment`, `cloud_base_branch` | A worker stays in the parent's workspace and tool context. For a local Git worktree, prepare it before delegation and put explicit file paths in the brief. Skip tasks that need a separate cloud environment. |
-| `run_in_background`, `resume` | Omit these fields. Pi runs bounded in-turn delegates, with no detached workers, resume handles, or nested pstack delegation. Give a fresh worker the earlier result as needed. |
+| The `pstack-models.mdc` rule, `~/.cursor/rules/pstack-models.mdc` | Use `pstack-models.md` in Pi's agent directory. `pstack_models` reports the path. The adaptor reads it before each prompt. If a role is missing, use a verified workflow default or inherit. |
+| A role value `<model> <effort>`, such as `opus high` | Write `<provider/model-id> <thinking>` in the rule. Pass the two values as `model` and `thinking` to `pstack_delegate`. |
 
-You can run up to four workers in parallel. For a larger fan-out, send batches and wait for each batch to return. Each worker has a three-minute deadline, a 12-turn budget, and a 24-tool-call budget. If `pstack_delegate` is unavailable, report the delegation gap where the workflow depends on independent workers. Do not substitute a role-played single answer and call it independent review.
+## setup-pstack
 
-## Models and setup
+Pi reads the pstack model rule from its agent directory. Run `/skill:setup-pstack` and follow its steps with these changes:
 
-Use `/skill:setup-pstack`. Keep the skill's role labels, list lengths, budget ladder, confirmation step, and optional verification-skill offers. The steps below replace the host-specific detection, defaults, migration, and write instructions.
+- Detect. Use `pstack_models` for available Pi models, supported thinking levels, and the rule path. Use `filter` to narrow the list. Keep confirmed choices, drop retired roles, and resolve old Cursor or Claude Code values against the Pi catalog.
+- Defaults. Use the verified model in the requested family and the closest supported thinking level at or below the role's target, up to `xhigh`. Use `inherit-parent` when no default can be verified. Ask the user if a requested family or vendor is unavailable. Compare actual model vendors when a panel needs independent vendors.
+- Write. Show the role table and wait for confirmation. Write `pstack-models.md` at the reported path with no frontmatter. Keep `# defaults: 3`, the `# budget` line, and one line per role. Use `<role>: <provider/model-id> <thinking>` or `<role>: inherit-parent`, with comma-space separators for panel entries. Never put the role lines in `AGENTS.md` or change Pi's parent model.
 
-1. Call `pstack_models` to get the session's available `provider/model-id` entries, their supported thinking levels, and the rule path. Use the `filter` argument to narrow a large list. Use provider and model names from the list. Compare vendors, not provider gateway names, when the workflow calls for independent vendors.
-2. Read an existing `pstack-models.md` at the reported path. Keep confirmed choices and drop retired roles. Keep `# defaults: 3`. Add `# budget: large (xhigh)`, `# budget: medium (high)`, or `# budget: small (medium)`. If the old file contains Cursor or Claude values, resolve them against the Pi catalog before saving.
-3. Apply each role's requested effort down to the nearest available level at or below its target. Preserve the skill's family preferences when the family is available. A role uses `inherit-parent` when no default can be verified. Ask the user to choose if a requested family or vendor is unavailable. `auto` and `inherit-parent` are valid even though they do not appear in the model list. Do not guess a model ID or promise diversity when all selections come from one vendor.
-4. Show the full proposed table and obtain confirmation. Write one line per chosen role as `<role>: <provider/model-id> <thinking>`, or `<role>: inherit-parent`. Use comma-space between panel entries. Save a regular text file without frontmatter. Cap effort at `xhigh`. Use Pi's normal file tools to write the confirmed rule. Leave the existing file alone on dismissal or without confirmation.
-5. Report where the rule was saved. Pi reads it before the next prompt. If a line is missing, use the workflow default where you can verify it, otherwise inherit. An unavailable explicit model or effort gives a tool error. Revalidate rather than silently changing a confirmed choice.
+## Paths
 
-The pstack rule is separate from `AGENTS.md` and the user's Pi default model. Setting a worker model does not switch the parent model.
-
-## Paths and sessions
-
-| In a shared skill | In Pi |
+| Cursor | Pi |
 | --- | --- |
-| `.cursor/skills/`, `~/.cursor/skills/` | Use `.pi/skills/` for project-specific skills and the Pi agent directory's `skills/` for personal skills. |
-| Plugin manifests and bundled content | Use Pi packages. Read local files in `<pstack>` first. Pinned GitHub links cover omitted upstream assets. |
-| `.cursor/rules/*.mdc` | Use Pi's `AGENTS.md` for general instructions. Use the separate pstack model rule for role preferences. |
-| `agent-transcripts` or `~/.cursor/projects/` | Use `pstack_session` for the current session file. Use `/resume` to select previous Pi sessions; keep reads within the authorized workspace and verify the JSONL session header `cwd` before reading messages. Pi records a tree; use the relevant branch. A `--no-session` run has no saved transcript. Workers return results to the current session; they have no separate transcript. |
+| `.cursor/skills/`, `~/.cursor/skills/` | `.pi/skills/` and the Pi agent directory's `skills/` (by default, `~/.pi/agent/skills/`). |
+| `~/.cursor/plugins/`, `.cursor-plugin/plugin.json` | Use `pi install` and the `pi` field in the package's `package.json`. |
+| `.cursor/rules/*.mdc`, always-applied rules | `AGENTS.md` for general instructions. Use the separate pstack model rule for role preferences. |
+| `https://github.com/cursor/plugins/blob/main/pstack/<path>` | `<pstack>/<path>` when that file exists. Read the bundled copy first. Shared links to omitted files point to the pinned upstream tree. |
+| Transcripts in `~/.cursor/projects/<slug>/agent-transcripts/` | Use `pstack_session` for the current Pi session file, or `/resume` to select an earlier session. Before reading a JSONL transcript, check its `cwd` and use the relevant branch. A `--no-session` run has no transcript. Workers have no separate transcript. |
 
-## Features that depend on another host
+## Cursor-only features
 
-Use the forge CLI for PR status, checks, reviews, and review threads when installed and authorized. Treat bot feedback as review comments. Cursor Automations, cloud-worker provisioning and dashboards, and Bugbot configuration do not come from this package. The separate `cursor-team-kit` skills are also outside this package. Use an installed equivalent if one exists.
+Pi has no built-in equivalent for Cursor Automations, Bugbot configuration, or Cursor cloud agents. When a step needs an unavailable feature, put one line in your reply, `Skipped in Pi: <step>. <reason>.`, then go on to the next step. When a later step needs what the skipped step made, such as a URL or a key, leave a placeholder and name it in the line.
 
-For each unavailable step, write `Skipped in Pi: <step>. <reason>.` on its own line. Name any value a later step expects, and continue with the supported steps.
+| Cursor | Pi |
+| --- | --- |
+| Cursor Automations: routines, `update_state` routine calls, `api2.cursor.sh/automations` webhooks, routine wakes, and `SendToUser` secret requests | Skip with the line. |
+| Bugbot | Treat existing Bugbot comments as ordinary review comments and triage them with the forge CLI. Skip a step that requires a missing Bugbot check or configuration. |
+| Cursor cloud agents | Use a local worktree only for steps that need a separate checkout. Skip steps that need the cloud agent, its dashboard, or its machine. |
+| A built-in PR tool | Use the forge CLI named in the workflow, such as `gh pr create`, when installed and authorized. |

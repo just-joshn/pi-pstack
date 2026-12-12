@@ -122,7 +122,7 @@ export function registerDelegate(pi: ExtensionAPI, bundle: string): void {
 		parameters,
 		exposure: "model-only",
 		executionMode: "parallel",
-		reachesTools: () => [],
+		reachesTools: () => "all",
 		async execute(_id, input, signal, _update, ctx) {
 			const { role, task } = input;
 			if (!task.trim()) throw new Error("Delegate task must not be blank.");

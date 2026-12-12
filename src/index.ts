@@ -21,6 +21,7 @@ export default function (pi: ExtensionAPI) {
 			},
 			{ additionalProperties: false },
 		),
+		exposure: "model-only",
 		executionMode: "sequential",
 		async execute(_id, { question, options }, signal, _update, ctx) {
 			const plainText = [question, ...options].every((value) => value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value));

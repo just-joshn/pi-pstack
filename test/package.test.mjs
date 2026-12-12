@@ -84,6 +84,15 @@ function dispatch(record, res) {
 		const reads = messages.filter(({ role }) => role === "tool").length;
 		if (reads === 1) {
 			assert.match(lastText, /Run another pstack skill/);
+			assert.match(lastText, /^\| Cursor \| Pi \|$/m);
+			assert.deepEqual(lastText.match(/^## .+$/gm), [
+				"## Tools",
+				"## Subagent fields",
+				"## Models",
+				"## setup-pstack",
+				"## Paths",
+				"## Cursor-only features",
+			]);
 			return toolCalls(res, model, ["read", { path: resolve(dirname(skillFile), "../unslop/SKILL.md") }]);
 		}
 		if (reads === 2) {

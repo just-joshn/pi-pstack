@@ -16,6 +16,8 @@ Rerun `node test/prototypes.mjs` after `npm ci --ignore-scripts`. The script cre
 
 `scripts/generate.mjs` uses the commit-pinned archive, SHA-256 `c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d`. Like the upstream Claude Code package, the Pi package ships one host guide. Links to the Claude Code guide and other omitted files point to the pinned upstream tree. The Pi notice uses the same 23 skill headings as the Claude notice. Other shared bytes and executable flags match the canonical input. The Pi guide and npm manifest are handwritten host files.
 
+An independent comparison of the npm tarball accounted for all 626 canonical files. Of those, 600 were byte-identical. The only changes to the shared content were the 23 notices and seven link redirects, with some files receiving both. Every executable bit matched. The Pi guide retains all six upstream sections and all 30 Cursor rows in order. It adds one row to map the names of Pi's built-in file and shell tools.
+
 ## Implementation choices
 
 - The manifest advertises native skill directories. The extension adds four Pi tools and one prompt hook. It has no third-party runtime dependencies, private Pi imports, command aliases, or automatic package downloads.
