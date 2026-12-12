@@ -97,7 +97,7 @@ async function runCoverage() {
 	const temp = await realpath(await mkdtemp(join(tmpdir(), "pstack-coverage-")));
 	const raw = join(temp, "v8");
 	try {
-		const tests = spawnSync(process.execPath, ["--test", "test/package.test.mjs"], {
+		const tests = spawnSync(process.execPath, ["--test", "scripts/test/package.test.mjs"], {
 			cwd: root,
 			env: {
 				...process.env,

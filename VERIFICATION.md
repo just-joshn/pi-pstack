@@ -4,7 +4,7 @@ The rebuild preserves the pstack workflows that Pi can expose through public API
 
 ## Prototype results
 
-Rerun `node test/prototypes.mjs` after `npm ci --ignore-scripts`. The script creates temporary packages and installs each with `pi install`. Both use the same fixture skill and loopback provider.
+Rerun `node scripts/test/prototypes.mjs` after `npm ci --ignore-scripts`. The script creates temporary packages and installs each with `pi install`. Both use the same fixture skill and loopback provider.
 
 | Decision | Test and observation | Choice |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Run from the source directory with ripgrep (`rg`) on your `PATH`. The tests inst
 ```sh
 npm ci --ignore-scripts
 npm run check
-node test/prototypes.mjs
+node scripts/test/prototypes.mjs
 PSTACK_TUI=1 npm test
 PSTACK_TUI=1 npm run test:coverage
 npm audit --audit-level=high

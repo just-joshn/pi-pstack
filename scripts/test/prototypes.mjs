@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const root = await mkdtemp(join(tmpdir(), "pstack-probe-"));
-const pi = resolve(import.meta.dirname, "../node_modules/.bin/pi");
+const pi = resolve(import.meta.dirname, "../../node_modules/.bin/pi");
 const requests = [];
 const server = createServer(async (req, res) => {
 	let raw = "";

@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { provider, reply, textOf, toolCalls } from "./provider.mjs";
 
 const exec = promisify(execFile);
-const root = resolve(import.meta.dirname, "..");
+const root = resolve(import.meta.dirname, "../..");
 const piPackage = join(root, "node_modules/@earendil-works/pi-coding-agent");
 const { bin } = JSON.parse(await readFile(join(piPackage, "package.json"), "utf8"));
 const pi = join(piPackage, bin.pi);

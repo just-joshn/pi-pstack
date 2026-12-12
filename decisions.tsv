@@ -1,7 +1,7 @@
 ts	phase	decision	why	evidence	result
 2026-12-12T04:57:46Z	sources	Pin canonical pstack and stable Pi	Use upstream history and public API declarations at fixed versions	CONTRACT.md#pinned-inputs	Upstream checks and tagged docs comparison passed
-2026-12-12T04:57:46Z	prototype	Use native manifest discovery and /skill: commands	Package filters work and native expansion includes skill location and arguments	test/prototypes.mjs	Verified in Pi 1.10.0
-2026-12-12T04:57:46Z	prototype	Run in-process workers through parent tool gates	A CLI child with independent tools read a file the parent denied	test/prototypes.mjs	Parent gate observed
-2026-12-12T04:57:46Z	verification	Install the extracted npm tarball via Pi	A checkout smoke test cannot prove the package has every required file	test/package.test.mjs	Packaged install, CLI, RPC and TUI passed on Node 22.19.0
+2026-12-12T04:57:46Z	prototype	Use native manifest discovery and /skill: commands	Package filters work and native expansion includes skill location and arguments	scripts/test/prototypes.mjs	Verified in Pi 1.10.0
+2026-12-12T04:57:46Z	prototype	Run in-process workers through parent tool gates	A CLI child with independent tools read a file the parent denied	scripts/test/prototypes.mjs	Parent gate observed
+2026-12-12T04:57:46Z	verification	Install the extracted npm tarball via Pi	A checkout smoke test cannot prove the package has every required file	scripts/test/package.test.mjs	Packaged install, CLI, RPC and TUI passed on Node 22.19.0
 2026-12-12T04:57:46Z	review	Keep Comment Sicko able to edit assigned comments	The canonical no-comments skill expects a worker diff when edits are authorized	harness/pstack/pi/skills/no-comments/SKILL.md	Uses parent tool gates
 2026-12-12T04:57:47Z	verification	Regenerate into an empty output directory	Check paths, bytes and executable bits against the pinned input	scripts/generate.mjs	No generated drift

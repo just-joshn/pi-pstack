@@ -51,7 +51,7 @@
 	"scripts": {
 		"check": "biome ci && tsc --noEmit",
 		"generate": "node scripts/generate-pstack-harness-trees.mjs",
-		"test": "node --test test/package.test.mjs",
+		"test": "node --test scripts/test/package.test.mjs",
 		"test:coverage": "node scripts/test-coverage.mjs"
 	}
 }

@@ -6,8 +6,8 @@ on:
       - .github/workflows/sync-github-releases.yml
       - scripts/create-github-releases.sh
       - scripts/plan-github-releases.ts
-      - tests/create-github-releases.test.sh
-      - test/release-plan.test.mjs
+      - scripts/test/create-github-releases.test.sh
+      - scripts/test/release-plan.test.mjs
   schedule:
     - cron: '23 * * * *'
   workflow_dispatch:
@@ -42,8 +42,8 @@ jobs:
         with:
           node-version: '26.13.1'
           package-manager-cache: false
-      - run: bash tests/create-github-releases.test.sh
-      - run: node --test test/release-plan.test.mjs
+      - run: bash scripts/test/create-github-releases.test.sh
+      - run: node --test scripts/test/release-plan.test.mjs
 
   verify:
     if: github.event_name != 'pull_request' && github.repository == 'just-joshn/pstack-pi-adaptor' && github.ref == 'refs/heads/main'
