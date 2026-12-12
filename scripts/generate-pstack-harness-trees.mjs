@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { adaptPiDocs } from "./pi-docs.mjs";
 
 const COMMIT = "c6a1d764ee9eb0308ee099e17c04e566c76128b9";
 const SHA256 = "c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d";
@@ -49,7 +50,7 @@ tar -xzf justjoshn-pstack-pi-adaptor-2.0.0.tgz -C "$HOME/.local/share/pstack-pi-
 pi install "$HOME/.local/share/pstack-pi-adaptor/package"
 \`\`\`
 
-Run \`/skill:setup-pstack\` for model setup and \`/skill:poteto-mode\` to start a workflow. If Pi is already open, run \`/reload\`. The shared examples below use Cursor names. The [Pi adaptor guide](./${PI_GUIDE}) maps them to Pi.
+Run \`/skill:setup-pstack\` for model setup and \`/skill:poteto-mode\` to start a workflow. If Pi is already open, run \`/reload\`. The [Pi adaptor guide](./${PI_GUIDE}) maps Cursor terms you may see inside the skills.
 
 See [VERIFICATION.md](../../../VERIFICATION.md) for package checks and regeneration.
 
@@ -98,11 +99,15 @@ function directoriesOf(files) {
 function render(pstack, claudeSkills) {
 	const files = readCanonicalFiles(pstack);
 	const directories = directoriesOf(files);
+	const skills = new Set(
+		[...files.keys()].flatMap((path) => path.match(/^skills\/([^/]+)\/SKILL\.md$/)?.slice(1) ?? []),
+	);
 	for (const [path, entry] of files) {
 		if (!path.endsWith(".md")) continue;
 		const canonical = entry.bytes.toString("utf8");
 		let body = canonical;
 		if (path === "README.md") body = body.replace(/^## install\n[\s\S]*?(?=^## get started\n)/m, PI_INSTALL);
+		if (path === "README.md" || path.startsWith("docs/guide/")) body = adaptPiDocs(path, body, skills);
 		if (/^skills\/[^/]+\/SKILL\.md$/.test(path)) {
 			const claude = readFileSync(join(claudeSkills, path.slice("skills/".length)), "utf8");
 			const heading = /^(# .*)\n/m;

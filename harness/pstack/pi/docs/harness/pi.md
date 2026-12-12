@@ -48,6 +48,7 @@ Pi reads the pstack model rule from its agent directory. Run `/skill:setup-pstac
 - Detect. Use `pstack_models` for available Pi models, supported thinking levels, and the rule path. Use `filter` to narrow the list. Keep confirmed choices, drop retired roles, and resolve old Cursor or Claude Code values against the Pi catalog.
 - Defaults. Use the verified model in the requested family and the closest supported thinking level at or below the role's target, up to `xhigh`. Use `inherit-parent` when no default can be verified. Ask the user if a requested family or vendor is unavailable. Compare actual model vendors when a panel needs independent vendors.
 - Write. Show the role table and wait for confirmation. Write `pstack-models.md` at the reported path with no frontmatter. Keep `# defaults: 3`, the `# budget` line, and one line per role. Use `<role>: <provider/model-id> <thinking>` or `<role>: inherit-parent`, with comma-space separators for panel entries. Never put the role lines in `AGENTS.md` or change Pi's parent model.
+- Confirm. The rule takes effect before the next prompt. For either optional project verification skill, use `.pi/skills/`.
 
 ## Paths
 
@@ -61,7 +62,7 @@ Pi reads the pstack model rule from its agent directory. Run `/skill:setup-pstac
 
 ## Cursor-only features
 
-Pi has no built-in equivalent for Cursor Automations, Bugbot configuration, or Cursor cloud agents. When a step needs an unavailable feature, put one line in your reply, `Skipped in Pi: <step>. <reason>.`, then go on to the next step. When a later step needs what the skipped step made, such as a URL or a key, leave a placeholder and name it in the line.
+Pi has no built-in equivalent for Cursor Automations, Bugbot configuration, or Cursor cloud agents. Pi does not have Cursor's `/loop` wake mechanism or Custom Modes. Use `/skill:poteto-mode` to load the skill and invoke it again to reload it. Write project skills using Pi's `SKILL.md` format under `.pi/skills/`. When a step needs an unavailable feature, put one line in your reply, `Skipped in Pi: <step>. <reason>.`, then go on to the next step. When a later step needs what the skipped step made, such as a URL or a key, leave a placeholder and name it in the line.
 
 | Cursor | Pi |
 | --- | --- |

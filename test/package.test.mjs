@@ -390,6 +390,17 @@ test("P1/P2/P3: tarball discovery, hidden invocation, cross-skill reads, and rel
 	} finally {
 		await client.close();
 	}
+	const setupPage = join(workspace.pkg, pstack, "docs/guide/01-setup.md");
+	const setup = await readFile(setupPage, "utf8");
+	const adaptorLink = setup.match(/\[Pi adaptor\]\(([^)]+)\)/)?.[1];
+	assert.equal(adaptorLink, "../harness/pi.md");
+	assert.match(await readFile(resolve(dirname(setupPage), adaptorLink), "utf8"), /^# pstack in Pi/);
+	assert.match(setup, /^pi install "\$PWD"$/m);
+	assert.doesNotMatch(setup, /\/add-plugin|\/plugin install|\.cursor\/|\.claude\//);
+	const setupCommand = setup.match(/^\/skill:setup-pstack$/m)?.[0];
+	assert.ok(setupCommand);
+	assert.equal(await run(...baseArgs, "--print", "--no-session", setupCommand), "FIXTURE_OK");
+	assert.match(endpoint.requests.at(-1).user, /# Setup pstack/);
 	assert.equal(await run(...baseArgs, "--print", "--no-session", "/skill:unslop PRINT_ARG"), "FIXTURE_OK");
 	assert.match(endpoint.requests.at(-1).user, /# Unslop[\s\S]*PRINT_ARG/);
 	await run(...baseArgs, "--print", "--no-session", "/skill:missing-fixture MISSING_ARG");

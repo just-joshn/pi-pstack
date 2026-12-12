@@ -16,9 +16,7 @@ Rerun `node test/prototypes.mjs` after `npm ci --ignore-scripts`. The script cre
 
 `scripts/generate-pstack-harness-trees.mjs` uses the commit-pinned archive, SHA-256 `c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d`. `harness/pstack/pi/` follows the Claude Code tree's layout for `skills/`, `agents/`, `docs/`, `README.md`, and `LICENSE`. Pi uses the `pi` field in the repository's root `package.json` for discovery and ships `harness/pstack/pi/docs/harness/pi.md` as its only host guide.
 
-The generator adds Pi notices under the same 23 skill headings as the Claude package and redirects relative links to omitted files to the pinned upstream tree. The harness `README.md` has Pi installation instructions. The Pi guide retains all six upstream sections and all 30 Cursor rows in order. It adds a row for Pi's built-in file and shell tools.
-
-The relocation check compared all 627 files in the packed Pi tree with the previous layout. All executable bits matched. The harness README and the Pi guide were the only files whose bytes changed.
+The generator adds Pi notices under the same 23 skill headings as the Claude package and redirects relative links to omitted files to the pinned upstream tree. `scripts/pi-docs.mjs` translates the host instructions in the harness README and user guide. The setup page links to the local Pi guide and uses Pi's installation, invocation, and model-rule paths. The Pi guide retains all six upstream sections and all 30 Cursor rows in order. It adds a row for Pi's built-in file and shell tools.
 
 ## Pi documentation
 
@@ -69,7 +67,7 @@ On macOS arm64 with Node 22.19.0 and 26.14.0, `PSTACK_TUI=1 npm test` passed all
 
 | Contract | What the checks observed |
 | --- | --- |
-| P1–P3 | Pi discovered all 60 skills. A hidden skill was absent from automatic advertising but expanded with arguments when invoked. The model fixture read the installed Pi guide, another skill, and a principle through Pi's `read` tool. Both RPC-triggered reload and the terminal `/reload` retained skill access. An unknown invocation did not expand. |
+| P1–P3 | Pi discovered all 60 skills. The installed setup page linked to the installed Pi guide and its documented setup command loaded the setup skill. A hidden skill was absent from automatic advertising but expanded with arguments when invoked. The model fixture read the installed Pi guide, another skill, and a principle through Pi's `read` tool. Both RPC-triggered reload and the terminal `/reload` retained skill access. An unknown invocation did not expand. |
 | P4 | RPC returned the selected option and reported a dismissal separately. Duplicate options failed without a dialog. JSON mode returned a plain-text fallback. Workers used Pi's built-in `grep` and `read`. |
 | P5–P6 | The alternate worker model received the requested reasoning level. The parent retained its original model and history. Parallel workers returned separate results. The parent gate blocked a read. A read-only worker had only native inspection tools. Bad roles, unsupported effort, out-of-scope models, provider failure, and cancellation were observed. Fresh and existing sessions read role configuration, rejected malformed content, and stopped injecting a removed file. |
 | P7 | Pi wrote a JSONL transcript for a persisted run. Reopening it with `--session` restored the fixture message and reported the same path. `--no-session` reported no transcript. |
