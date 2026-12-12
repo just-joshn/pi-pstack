@@ -4,10 +4,10 @@ import { Type } from "typebox";
 import { registerDelegate } from "./delegate.ts";
 import { registerModels } from "./models.ts";
 
-const bundle = fileURLToPath(new URL("../bundle/", import.meta.url));
+const pstackRoot = fileURLToPath(new URL("../harness/pstack/pi/", import.meta.url));
 
 export default function (pi: ExtensionAPI) {
-	registerDelegate(pi, bundle);
+	registerDelegate(pi, pstackRoot);
 	registerModels(pi);
 
 	pi.registerTool({

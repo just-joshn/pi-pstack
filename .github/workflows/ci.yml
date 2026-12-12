@@ -59,7 +59,7 @@ jobs:
         run: npm run check
       - name: Regenerate from the pinned cursor/plugins revision and compare
         if: matrix.primary == true
-        run: bash .github/scripts/check-bundle.sh
+        run: bash scripts/check-pstack-harness-tree.sh
       - name: Test with coverage
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && matrix.primary == true }}
         run: npm run test:coverage

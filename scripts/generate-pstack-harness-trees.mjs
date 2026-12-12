@@ -19,17 +19,41 @@ import { parseArgs } from "node:util";
 const COMMIT = "c6a1d764ee9eb0308ee099e17c04e566c76128b9";
 const SHA256 = "c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d";
 const ARCHIVE_URL = `https://codeload.github.com/cursor/plugins/tar.gz/${COMMIT}`;
-const BUNDLE = fileURLToPath(new URL("../bundle", import.meta.url));
+const PI_TREE = fileURLToPath(new URL("../harness/pstack/pi", import.meta.url));
+const SHARED_PATHS = ["LICENSE", "README.md", "agents", "docs/guide", "skills"];
 const PI_GUIDE = "docs/harness/pi.md";
 const CLAUDE_GUIDE = "docs/harness/claude-code.md";
 const CLAUDE_NOTICE = `In Claude Code, read [the Claude Code adapter](../../${CLAUDE_GUIDE}) once per session before you follow this skill. It maps the Cursor names in pstack skills to Claude Code.`;
 const PI_NOTICE = `In Pi, read [the Pi adapter](../../${PI_GUIDE}) once per session before you follow this skill. The Pi adapter overrides Cursor-specific tools, paths, and instructions.`;
-const USAGE = `Usage: node scripts/generate.mjs --archive <plugins.tar.gz> [--out <directory>] [--check]
+const USAGE = `Usage: node scripts/generate-pstack-harness-trees.mjs --archive <plugins.tar.gz> [--out <directory>] [--check]
 
 curl --fail --location '${ARCHIVE_URL}' --output plugins.tar.gz
 SHA-256: ${SHA256}
 
-The default output is bundle/. The generator leaves ${PI_GUIDE} alone and refuses unknown entries.`;
+The default output is harness/pstack/pi/. The generator leaves ${PI_GUIDE} alone and refuses unknown entries.`;
+
+const PI_INSTALL = `## install
+
+Use Pi 1.10.0 with Node 22.19.0 or newer. From the root of the Pi adaptor repository, run:
+
+\`\`\`sh
+pi install "$PWD"
+pi list
+\`\`\`
+
+To install from a local npm tarball, extract it and install the package directory:
+
+\`\`\`sh
+mkdir -p "$HOME/.local/share/pstack-pi-adaptor"
+tar -xzf justjoshn-pstack-pi-adaptor-2.0.0.tgz -C "$HOME/.local/share/pstack-pi-adaptor"
+pi install "$HOME/.local/share/pstack-pi-adaptor/package"
+\`\`\`
+
+Run \`/skill:setup-pstack\` for model setup and \`/skill:poteto-mode\` to start a workflow. If Pi is already open, run \`/reload\`. The shared examples below use Cursor names. The [Pi adaptor guide](./${PI_GUIDE}) maps them to Pi.
+
+See [VERIFICATION.md](../../../VERIFICATION.md) for package checks and regeneration.
+
+`;
 
 function readArchive(path) {
 	const metadata = lstatSync(path);
@@ -59,7 +83,7 @@ function readCanonicalFiles(pstack) {
 			throw new Error(`Unexpected source file type: ${path}`);
 		}
 	}
-	for (const path of ["LICENSE", "README.md", "agents", "docs/guide", "skills"]) visit(path);
+	for (const path of SHARED_PATHS) visit(path);
 	return files;
 }
 
@@ -78,6 +102,7 @@ function render(pstack, claudeSkills) {
 		if (!path.endsWith(".md")) continue;
 		const canonical = entry.bytes.toString("utf8");
 		let body = canonical;
+		if (path === "README.md") body = body.replace(/^## install\n[\s\S]*?(?=^## get started\n)/m, PI_INSTALL);
 		if (/^skills\/[^/]+\/SKILL\.md$/.test(path)) {
 			const claude = readFileSync(join(claudeSkills, path.slice("skills/".length)), "utf8");
 			const heading = /^(# .*)\n/m;
@@ -126,9 +151,9 @@ function compare(out, expected) {
 	const unknown = [];
 	const directories = directoriesOf(expected);
 	function visit(path) {
-		if (path === PI_GUIDE) return;
 		const disk = join(out, path);
 		const metadata = lstatSync(disk);
+		if (path === PI_GUIDE && metadata.isFile()) return;
 		if (metadata.isDirectory() && directories.has(path)) {
 			for (const name of readdirSync(disk).sort()) visit(path ? `${path}/${name}` : name);
 		} else if (metadata.isFile() && expected.has(path)) {
@@ -182,16 +207,16 @@ function main() {
 		return;
 	}
 	if (!values.archive || values.out === "") throw new Error(USAGE);
-	const out = values.out ? resolve(values.out) : BUNDLE;
+	const out = values.out ? resolve(values.out) : PI_TREE;
 	const expected = generateExpected(readArchive(values.archive));
 	const { drift, unknown } = compare(out, expected);
 	if (unknown.length || (values.check && drift.size)) {
 		const diagnostics = [...unknown, ...Array.from(drift, ([path, reason]) => `${path}: ${reason}`)];
-		const summary = `Bundle is out of date (${diagnostics.length} entries).`;
+		const summary = `Pi tree is out of date (${diagnostics.length} entries).`;
 		throw new Error([summary, ...diagnostics.slice(0, 20)].join("\n"));
 	}
 	if (drift.size) writePending(out, expected, drift);
-	console.log(`Bundle ${values.check ? "verified" : "generated"} (${expected.size} files).`);
+	console.log(`Pi tree ${values.check ? "verified" : "generated"} (${expected.size} files).`);
 }
 
 try {

@@ -19,7 +19,7 @@
 	},
 	"files": [
 		"src/",
-		"bundle/",
+		"harness/pstack/pi/",
 		"CHANGELOG.md",
 		"CONTRACT.md",
 		"VERIFICATION.md"
@@ -29,7 +29,7 @@
 			"./src/index.ts"
 		],
 		"skills": [
-			"./bundle/skills"
+			"./harness/pstack/pi/skills"
 		]
 	},
 	"peerDependencies": {
@@ -50,7 +50,7 @@
 	},
 	"scripts": {
 		"check": "biome ci && tsc --noEmit",
-		"generate": "node scripts/generate.mjs",
+		"generate": "node scripts/generate-pstack-harness-trees.mjs",
 		"test": "node --test test/package.test.mjs",
 		"test:coverage": "node scripts/test-coverage.mjs"
 	}

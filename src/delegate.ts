@@ -90,7 +90,7 @@ function canDelegate(tool: ToolInfo, readonly: boolean): boolean {
 	) {
 		return false;
 	}
-	return !readonly || (READ_TOOLS.has(tool.name) && tool.sourceInfo.path === `builtin:${tool.name}`);
+	return !readonly || (READ_TOOLS.has(tool.name) && tool.sourceInfo.source === "builtin");
 }
 
 function boundedText(parts: Iterable<string>, maxBytes: number): string {
@@ -105,11 +105,11 @@ function boundedText(parts: Iterable<string>, maxBytes: number): string {
 	return result.truncated ? result.content + notice : result.content;
 }
 
-export function registerDelegate(pi: ExtensionAPI, bundle: string): void {
+export function registerDelegate(pi: ExtensionAPI, pstackRoot: string): void {
 	const workers = new Set<AbortController>();
-	const guide = resolve(bundle, "docs/harness/pi.md");
-	const workerRules = resolve(bundle, "skills/poteto-mode/worker.md");
-	const potetoSkill = resolve(bundle, "skills/poteto-mode/SKILL.md");
+	const guide = resolve(pstackRoot, "docs/harness/pi.md");
+	const workerRules = resolve(pstackRoot, "skills/poteto-mode/worker.md");
+	const potetoSkill = resolve(pstackRoot, "skills/poteto-mode/SKILL.md");
 
 	pi.on("session_shutdown", () => {
 		for (const worker of workers) worker.abort("shutdown");
@@ -143,7 +143,7 @@ export function registerDelegate(pi: ExtensionAPI, bundle: string): void {
 				const roleBody =
 					role === "poteto-agent" || role === "comment-sicko"
 						? stripFrontmatter(
-								await readFile(resolve(bundle, "agents", `${role}.md`), {
+								await readFile(resolve(pstackRoot, "agents", `${role}.md`), {
 									encoding: "utf8",
 									signal: runSignal,
 								}),

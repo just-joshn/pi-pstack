@@ -347,15 +347,22 @@ test("P1/P2/P3: tarball discovery, hidden invocation, cross-skill reads, and rel
 	assert.equal(await run("--version"), "1.10.0");
 	assert.match(await run("list"), /package/);
 	const packed = workspace.tarball.files.map(({ path }) => path);
-	assert.ok(packed.includes("bundle/LICENSE"));
-	assert.ok(packed.includes("bundle/agents/poteto-agent.md"));
-	assert.ok(packed.includes("bundle/docs/guide/01-setup.md"));
+	const pstack = "harness/pstack/pi";
+	const manifest = JSON.parse(await readFile(join(workspace.pkg, "package.json"), "utf8"));
+	assert.deepEqual(manifest.pi, { extensions: ["./src/index.ts"], skills: [`./${pstack}/skills`] });
+	assert.ok(packed.includes(`${pstack}/LICENSE`));
+	assert.ok(packed.includes(`${pstack}/README.md`));
+	assert.ok(packed.includes(`${pstack}/agents/poteto-agent.md`));
+	assert.ok(packed.includes(`${pstack}/docs/guide/01-setup.md`));
 	assert.deepEqual(
-		packed.filter((path) => path.startsWith("bundle/docs/harness/")),
-		["bundle/docs/harness/pi.md"],
+		packed.filter((path) => path.startsWith(`${pstack}/docs/harness/`)),
+		[`${pstack}/docs/harness/pi.md`],
 	);
-	assert.ok(packed.every((path) => !/^(?:test|scripts|node_modules)\//.test(path)));
-	const discovered = (await readdir(join(workspace.pkg, "bundle/skills"))).sort();
+	assert.ok(
+		packed.every((path) => !/^(?:bundle|test|scripts|node_modules|\.claude-plugin|docs\/agent-rules)\//.test(path)),
+	);
+	assert.ok(!packed.some((path) => path === "plugin.json" || path.startsWith(`${pstack}/.claude-plugin/`)));
+	const discovered = (await readdir(join(workspace.pkg, pstack, "skills"))).sort();
 	assert.equal(discovered.length, 60);
 	const client = rpc();
 	try {

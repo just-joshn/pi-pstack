@@ -14,22 +14,24 @@ fork it. improve it. make it yours. PRs are welcome!
 
 ## install
 
-```bash
-/add-plugin pstack
+Use Pi 1.10.0 with Node 22.19.0 or newer. From the root of the Pi adaptor repository, run:
+
+```sh
+pi install "$PWD"
+pi list
 ```
 
-in claude code:
+To install from a local npm tarball, extract it and install the package directory:
 
-```bash
-/plugin marketplace add cursor/plugins
-/plugin install pstack@cursor-plugins
+```sh
+mkdir -p "$HOME/.local/share/pstack-pi-adaptor"
+tar -xzf justjoshn-pstack-pi-adaptor-2.0.0.tgz -C "$HOME/.local/share/pstack-pi-adaptor"
+pi install "$HOME/.local/share/pstack-pi-adaptor/package"
 ```
 
-claude code leaves auto-update off for third-party marketplaces, so pstack stays on the version you installed. to turn it on, run `/plugin`, open the **marketplaces** tab, select `cursor-plugins`, and choose **enable auto-update**. to update once by hand, run `claude plugin update pstack@cursor-plugins`.
+Run `/skill:setup-pstack` for model setup and `/skill:poteto-mode` to start a workflow. If Pi is already open, run `/reload`. The shared examples below use Cursor names. The [Pi adaptor guide](./docs/harness/pi.md) maps them to Pi.
 
-claude code prefixes plugin commands and agents, so `/poteto-mode` is `/pstack:poteto-mode`. the [claude code adapter](https://github.com/cursor/plugins/blob/c6a1d764ee9eb0308ee099e17c04e566c76128b9/pstack/docs/harness/claude-code.md) maps every other cursor name. in claude code, `/pstack:setup-pstack` writes your model choices to `~/.claude/rules/pstack-models.md`, and a step that needs a cursor-only feature, such as bugbot or automations, is skipped with a one-line note.
-
-claude code installs a generated copy of pstack, including this readme and the guide, from [`harness/pstack/`](https://github.com/cursor/plugins/tree/main/harness/pstack) at the repository root. after you change pstack, run `node scripts/generate-pstack-harness-trees.mjs` from the repository root and commit the result. ci fails while the generated copy is out of date.
+See [VERIFICATION.md](../../../VERIFICATION.md) for package checks and regeneration.
 
 ## get started
 

@@ -106,7 +106,7 @@ jobs:
       - name: Check, test, audit, and inspect the package
         run: |
           npm run check
-          bash .github/scripts/check-bundle.sh
+          bash scripts/check-pstack-harness-tree.sh
           npm run test:coverage
           npm audit --audit-level=high
           npm pack --dry-run --ignore-scripts

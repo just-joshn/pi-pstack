@@ -14,9 +14,45 @@ Rerun `node test/prototypes.mjs` after `npm ci --ignore-scripts`. The script cre
 
 ## Content changes
 
-`scripts/generate.mjs` uses the commit-pinned archive, SHA-256 `c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d`. Like the upstream Claude Code package, the Pi package ships one host guide. Links to the Claude Code guide and other omitted files point to the pinned upstream tree. The Pi notice uses the same 23 skill headings as the Claude notice. Other shared bytes and executable flags match the canonical input. The Pi guide and npm manifest are handwritten host files.
+`scripts/generate-pstack-harness-trees.mjs` uses the commit-pinned archive, SHA-256 `c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d`. `harness/pstack/pi/` follows the Claude Code tree's layout for `skills/`, `agents/`, `docs/`, `README.md`, and `LICENSE`. Pi uses the `pi` field in the repository's root `package.json` for discovery and ships `harness/pstack/pi/docs/harness/pi.md` as its only host guide.
 
-An independent comparison of the npm tarball accounted for all 626 canonical files. Of those, 600 were byte-identical. The only changes to the shared content were the 23 notices and seven link redirects, with some files receiving both. Every executable bit matched. The Pi guide retains all six upstream sections and all 30 Cursor rows in order. It adds one row to map the names of Pi's built-in file and shell tools.
+The generator adds Pi notices under the same 23 skill headings as the Claude package and redirects relative links to omitted files to the pinned upstream tree. The harness `README.md` has Pi installation instructions. The Pi guide retains all six upstream sections and all 30 Cursor rows in order. It adds a row for Pi's built-in file and shell tools.
+
+The relocation check compared all 627 files in the packed Pi tree with the previous layout. All executable bits matched. The harness README and the Pi guide were the only files whose bytes changed.
+
+## Pi documentation
+
+The npm `latest` tag and the latest GitHub release both resolved to Pi `1.10.0`. The installed [extension](https://docs.pi.dev/latest/extensions), [package](https://docs.pi.dev/latest/packages), and [skill](https://docs.pi.dev/latest/skills) docs matched the GitHub release source byte for byte. The package uses the documented root-relative manifest, host-provided peers, native skill discovery, and public extension entry point. The runtime uses documented tool exposure, nested tool calls, dialogs, session APIs, model registry, and prompt sections. Read-only delegates identify Pi's built-in tools through `sourceInfo.source`.
+
+## Run the checks
+
+Run from the source directory with ripgrep (`rg`) on your `PATH`. The tests install the extracted npm tarball in a temporary Pi home and use a local fixture provider.
+
+```sh
+npm ci --ignore-scripts
+npm run check
+node test/prototypes.mjs
+PSTACK_TUI=1 npm test
+PSTACK_TUI=1 npm run test:coverage
+npm audit --audit-level=high
+npm pack --dry-run --ignore-scripts
+```
+
+The terminal `/reload` check needs `python3` and a POSIX pseudo-terminal. Omit `PSTACK_TUI=1` to run the RPC, print, and JSON checks alone.
+
+## Regenerate from upstream
+
+```sh
+bash scripts/check-pstack-harness-tree.sh
+```
+
+This checks the source archive checksum, compares bytes and executable bits in the Pi tree, and repeats the check in a freshly generated directory. `scripts/check-pstack-docs.mjs` compares the Pi guide's headings and Cursor rows against the pinned Claude Code guide. To update the checked-in shared resources, download the pinned archive and run:
+
+```sh
+npm run generate -- --archive /path/to/plugins.tar.gz
+```
+
+The generator leaves `harness/pstack/pi/docs/harness/pi.md` and repository maintenance files alone.
 
 ## Implementation choices
 
@@ -39,7 +75,7 @@ On macOS arm64 with Node 22.19.0 and 26.14.0, `PSTACK_TUI=1 npm test` passed all
 | P7 | Pi wrote a JSONL transcript for a persisted run. Reopening it with `--session` restored the fixture message and reported the same path. `--no-session` reported no transcript. |
 | P8 | The guide documents the skip line, the placeholder rule, and forge CLI use. No external forge scenario ran. |
 
-`npm ci --ignore-scripts`, `npm run check`, and the fresh generation and drift checks in [README.md](README.md) passed. A scope-limited Gitleaks scan passed for `src`, `scripts`, `test`, and `bundle` with `gitleaks dir --no-banner --redact --ignore-gitleaks-allow --log-level error <directory>`.
+`npm ci --ignore-scripts`, `npm run check`, and fresh generation and drift checks passed. A scope-limited Gitleaks scan of the runtime, scripts, tests, and shared resources also passed.
 
 `PSTACK_TUI=1 npm run test:coverage` also passed. It measures the extension code Pi loads from the tarball and counts any unexecuted runtime file as uncovered. CI runs the package test matrix on Linux, macOS, and Windows. The native terminal check runs on Linux and macOS.
 
