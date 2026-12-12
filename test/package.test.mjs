@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { constants, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { after, before, test } from "node:test";
+import { after, before, test as nodeTest } from "node:test";
 import { promisify } from "node:util";
 import { provider, reply, textOf, toolCalls } from "./provider.mjs";
 
 const exec = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
-const pi = join(root, "node_modules/.bin/pi");
+const piPackage = join(root, "node_modules/@earendil-works/pi-coding-agent");
+const { bin } = JSON.parse(await readFile(join(piPackage, "package.json"), "utf8"));
+const pi = join(piPackage, bin.pi);
+const npm = process.env.npm_execpath;
+const tarballOut = process.env.PSTACK_TARBALL_OUT;
+const osEnvKeys = process.platform === "win32" ? ["PATH", "SystemRoot", "ComSpec", "PATHEXT", "TEMP", "TMP"] : ["PATH"];
 const baseArgs = ["--offline", "--model", "fixture/parent"];
 const deadline = 25_000;
 const workspaces = [];
@@ -20,6 +25,16 @@ const role = "general-purpose";
 const question = ["pstack_question", { question: "Pick a fixture", options: ["First", "Second"] }];
 let endpoint;
 let workspace;
+let checks = 0;
+let passed = 0;
+
+function test(name, options, runCheck) {
+	if (!options.skip) checks++;
+	nodeTest(name, options, async ({ signal }) => {
+		await runCheck();
+		if (!signal.aborted) passed++;
+	});
+}
 
 function dispatch(record, res) {
 	const {
@@ -145,14 +160,16 @@ async function prepare() {
 	const cwd = join(temp, "project");
 	await Promise.all([mkdir(agent, { recursive: true }), mkdir(cwd)]);
 	const env = {
-		PATH: process.env.PATH,
 		HOME: home,
 		USERPROFILE: home,
 		XDG_CONFIG_HOME: join(home, ".config"),
 		PI_CODING_AGENT_DIR: agent,
 		TERM: "dumb",
-		...(process.env.NODE_V8_COVERAGE && { NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE }),
 	};
+	for (const key of osEnvKeys) {
+		const value = process.env[key];
+		if (value !== undefined) env[key] = value;
+	}
 	const fixture = join(agent, "fixture.ts");
 	await Promise.all([
 		writeFile(join(cwd, "allowed.txt"), "ALLOWED_FILE"),
@@ -194,21 +211,26 @@ export default function (pi) {
 			}),
 		),
 	]);
-	const packed = await exec("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", temp], {
-		cwd: root,
-		timeout: deadline,
-	});
+	const packArgs = [npm, "pack", "--json", "--ignore-scripts", "--pack-destination", temp];
+	const packed = await exec(process.execPath, packArgs, { cwd: root, env, timeout: deadline });
 	const reports = JSON.parse(packed.stdout);
 	const [tarball] = Array.isArray(reports) ? reports : Object.values(reports);
-	await exec("tar", ["-xzf", join(temp, tarball.filename), "-C", temp], { timeout: deadline });
+	const archive = join(temp, tarball.filename);
+	await exec("tar", ["-xzf", archive, "-C", temp], { env, timeout: deadline });
 	const pkg = join(temp, "package");
-	const stdout = (await exec(pi, ["install", pkg], { cwd, env, timeout: deadline })).stdout;
+	if (process.env.NODE_V8_COVERAGE) env.NODE_V8_COVERAGE = process.env.NODE_V8_COVERAGE;
+	if (process.env.PSTACK_COVERAGE_NODE_OPTIONS) env.NODE_OPTIONS = process.env.PSTACK_COVERAGE_NODE_OPTIONS;
+	const stdout = (await exec(process.execPath, [pi, "install", pkg], { cwd, env, timeout: deadline })).stdout;
 	assert.match(stdout, /Installed/);
-	return { cwd, env, agent, pkg, tarball };
+	return { cwd, env, agent, pkg, archive, tarball };
 }
 
 async function run(...args) {
-	const command = exec(pi, args, { cwd: workspace.cwd, env: workspace.env, timeout: deadline });
+	const command = exec(process.execPath, [pi, ...args], {
+		cwd: workspace.cwd,
+		env: workspace.env,
+		timeout: deadline,
+	});
 	command.child.stdin.end();
 	const result = await command;
 	assert.equal(result.stderr.trim(), "", result.stderr);
@@ -220,7 +242,10 @@ function deferred() {
 }
 
 function rpc(args = ["--no-session"]) {
-	const child = spawn(pi, ["--mode", "rpc", ...baseArgs, ...args], { cwd: workspace.cwd, env: workspace.env });
+	const child = spawn(process.execPath, [pi, "--mode", "rpc", ...baseArgs, ...args], {
+		cwd: workspace.cwd,
+		env: workspace.env,
+	});
 	const lines = createInterface({ input: child.stdout });
 	const events = [];
 	const pending = new Set();
@@ -291,14 +316,22 @@ function toolResult(events, name) {
 }
 
 before(async () => {
+	assert.ok(npm && isAbsolute(npm), "Run npm test so npm_execpath points to the npm CLI.");
+	if (tarballOut !== undefined) assert.ok(isAbsolute(tarballOut), "PSTACK_TARBALL_OUT must be an absolute path.");
 	endpoint = await provider(dispatch);
 	workspace = await prepare();
 });
 
 after(async () => {
-	await endpoint?.close();
-	for (const temp of workspaces) await rm(temp, { recursive: true, force: true });
-	assert.deepEqual(endpoint?.errors, []);
+	try {
+		await endpoint?.close();
+		assert.deepEqual(endpoint?.errors ?? [], []);
+		if (tarballOut && passed === checks) {
+			await copyFile(workspace.archive, tarballOut, constants.COPYFILE_EXCL);
+		}
+	} finally {
+		for (const temp of workspaces) await rm(temp, { recursive: true, force: true });
+	}
 });
 
 test("P1/P2/P3: tarball discovery, hidden invocation, cross-skill reads, and reload", { timeout: 60_000 }, async () => {
@@ -308,6 +341,10 @@ test("P1/P2/P3: tarball discovery, hidden invocation, cross-skill reads, and rel
 	assert.ok(packed.includes("bundle/LICENSE"));
 	assert.ok(packed.includes("bundle/agents/poteto-agent.md"));
 	assert.ok(packed.includes("bundle/docs/guide/01-setup.md"));
+	assert.deepEqual(
+		packed.filter((path) => path.startsWith("bundle/docs/harness/")),
+		["bundle/docs/harness/pi.md"],
+	);
 	assert.ok(packed.every((path) => !/^(?:test|scripts|node_modules)\//.test(path)));
 	const discovered = (await readdir(join(workspace.pkg, "bundle/skills"))).sort();
 	assert.equal(discovered.length, 60);
@@ -344,14 +381,14 @@ test("P1/P2/P3: tarball discovery, hidden invocation, cross-skill reads, and rel
 });
 
 test("P3: the terminal /reload command keeps the installed skill invocable", {
-	skip: process.env.PSTACK_TUI !== "1",
+	skip: process.platform === "win32" || process.env.PSTACK_TUI !== "1",
 	timeout: 30_000,
 }, async () => {
-	await exec("python3", [join(import.meta.dirname, "reload-tui.py"), pi, ...baseArgs, "--no-session"], {
-		cwd: workspace.cwd,
-		env: { ...workspace.env, TERM: "xterm-256color" },
-		timeout: deadline,
-	});
+	await exec(
+		"python3",
+		[join(import.meta.dirname, "reload-tui.py"), process.execPath, pi, ...baseArgs, "--no-session"],
+		{ cwd: workspace.cwd, env: { ...workspace.env, TERM: "xterm-256color" }, timeout: deadline },
+	);
 	assert.match(endpoint.requests.at(-1).user, /# Prove It Works[\s\S]*AFTER_NATIVE_RELOAD/);
 });
 

@@ -39,7 +39,9 @@ On macOS arm64 with Node 22.19.0 and 26.14.0, `PSTACK_TUI=1 npm test` passed all
 
 `npm ci --ignore-scripts`, `npm run check`, and the fresh generation and drift checks in [README.md](README.md) passed. A scope-limited Gitleaks scan passed for `src`, `scripts`, `test`, and `bundle` with `gitleaks dir --no-banner --redact --ignore-gitleaks-allow --log-level error <directory>`.
 
-`npm audit --audit-level=high` exited successfully. It reported two low-severity entries tied to Pi 1.10.0's `minimatch` dependency under [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w). The rebuild leaves the host pin intact. Linux and Windows, instrumented coverage, and performance benchmarking were outside this verification run.
+`PSTACK_TUI=1 npm run test:coverage` also passed. It measures the extension code Pi loads from the tarball and counts any unexecuted runtime file as uncovered. CI runs the package test matrix on Linux, macOS, and Windows. The native terminal check runs on Linux and macOS.
+
+`npm audit --audit-level=high` exited successfully. It reported two low-severity entries tied to Pi 1.10.0's `minimatch` dependency under [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w). The rebuild leaves the host pin intact. No performance benchmark ran.
 
 ## Known limits
 

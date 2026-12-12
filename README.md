@@ -25,13 +25,14 @@ In Pi, start with `/skill:poteto-mode` or `/skill:poteto-help`. Use `/skill:setu
 
 ## Verify
 
-Run these commands from the source directory. The tests pack the package and install the extracted tarball into a temporary Pi home. They use a loopback fixture provider with no live model calls or credentials.
+Run these commands from the source directory with ripgrep (`rg`) on your `PATH`. The tests pack the package and install the extracted tarball into a temporary Pi home. They use a loopback fixture provider with no live model calls or credentials.
 
 ```sh
 npm ci --ignore-scripts
 npm run check
 node test/prototypes.mjs
 PSTACK_TUI=1 npm test
+PSTACK_TUI=1 npm run test:coverage
 npm audit --audit-level=high
 npm pack --dry-run --ignore-scripts
 ```

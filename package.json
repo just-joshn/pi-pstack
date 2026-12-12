@@ -44,12 +44,14 @@
 		"@earendil-works/pi-ai": "1.10.0",
 		"@earendil-works/pi-coding-agent": "1.10.0",
 		"@types/node": "22.20.8",
+		"monocart-coverage-reports": "3.3.1",
 		"typebox": "1.3.27",
 		"typescript": "5.9.3"
 	},
 	"scripts": {
 		"check": "biome ci && tsc --noEmit",
 		"generate": "node scripts/generate.mjs",
-		"test": "node --test test/package.test.mjs"
+		"test": "node --test test/package.test.mjs",
+		"test:coverage": "node scripts/test-coverage.mjs"
 	}
 }
