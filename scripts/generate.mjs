@@ -59,13 +59,13 @@ function readCanonicalFiles(pstack) {
 			throw new Error(`Unexpected source file type: ${path}`);
 		}
 	}
-	for (const path of ["LICENSE", "README.md", "agents", "docs/guide", CLAUDE_GUIDE, "skills"]) visit(path);
+	for (const path of ["LICENSE", "README.md", "agents", "docs/guide", "skills"]) visit(path);
 	return files;
 }
 
 function directoriesOf(files) {
 	const directories = new Set([""]);
-	for (const path of files.keys()) {
+	for (const path of [...files.keys(), PI_GUIDE]) {
 		for (let parent = posix.dirname(path); parent !== "."; parent = posix.dirname(parent)) directories.add(parent);
 	}
 	return directories;

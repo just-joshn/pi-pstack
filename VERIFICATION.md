@@ -14,7 +14,7 @@ Rerun `node test/prototypes.mjs` after `npm ci --ignore-scripts`. The script cre
 
 ## Content changes
 
-`scripts/generate.mjs` uses the commit-pinned archive, SHA-256 `c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d`. It builds the same content subset as the upstream generator. The Claude Code adaptor stays as upstream reference material. The Pi notice uses the same 23 skill headings as the Claude notice. Four links to omitted content point to the pinned upstream tree. Other shared bytes and executable flags match the canonical input. The Pi guide and npm manifest are handwritten host files.
+`scripts/generate.mjs` uses the commit-pinned archive, SHA-256 `c652dc57682658e701930646d270b9979e30b0e0af619a39d79f4cfdd0e1f52d`. Like the upstream Claude Code package, the Pi package ships one host guide. Links to the Claude Code guide and other omitted files point to the pinned upstream tree. The Pi notice uses the same 23 skill headings as the Claude notice. Other shared bytes and executable flags match the canonical input. The Pi guide and npm manifest are handwritten host files.
 
 ## Implementation choices
 
