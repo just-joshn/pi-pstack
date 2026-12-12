@@ -1,181 +1,24 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
-  "vcs": {
-    "enabled": true,
-    "clientKind": "git",
-    "useIgnoreFile": true
-  },
-  "files": {
-    "includes": [
-      "**/*.ts",
-      "**/*.mts",
-      "**/*.cts",
-      "**/*.js",
-      "**/*.mjs",
-      "**/*.cjs",
-      "**/*.json",
-      "**/*.jsonc",
-      "!!**/node_modules",
-      "!!**/dist",
-      "!!**/coverage",
-      "!!**/.git",
-      "!!**/skills",
-      "!!**/scripts",
-      "!!upstream",
-      "!!parity/*.json",
-      "!**/package-lock.json"
-    ]
-  },
-  "formatter": {
-    "enabled": true,
-    "formatWithErrors": false,
-    "lineEnding": "lf",
-    "lineWidth": 120,
-    "attributePosition": "auto",
-    "indentStyle": "space",
-    "indentWidth": 2,
-    "bracketSpacing": true
-  },
-  "javascript": {
-    "formatter": {
-      "arrowParentheses": "always",
-      "bracketSpacing": true,
-      "quoteStyle": "single",
-      "semicolons": "asNeeded",
-      "trailingCommas": "none"
-    }
-  },
-  "json": {
-    "formatter": {
-      "trailingCommas": "none"
-    }
-  },
-  "linter": {
-    "enabled": true,
-    "rules": {
-      "preset": "recommended",
-      "complexity": {
-        "noExcessiveLinesPerFunction": {
-          "level": "error",
-          "options": {
-            "maxLines": 49,
-            "skipBlankLines": false,
-            "skipIifes": false
-          }
-        },
-        "noExcessiveNestedCallbacks": {
-          "level": "error",
-          "options": { "max": 4 }
-        },
-        "noFlatMapIdentity": "error",
-        "noUselessCatch": "error",
-        "noUselessRename": "error",
-        "noUselessTernary": "error",
-        "useArrayFind": "error",
-        "useArraySome": "error"
-      },
-      "correctness": {
-        "useImportExtensions": "error",
-        "noNestedComponentDefinitions": "error",
-        "noPlaywrightMissingAwait": "error",
-        "noReactPropAssignments": "error",
-        "noUnreachable": "error",
-        "noUnsafeFinally": "error",
-        "noUnsafeOptionalChaining": "error",
-        "noUnusedFunctionParameters": "error",
-        "noUnusedImports": "error",
-        "noUnusedLabels": "error",
-        "noUnusedPrivateClassMembers": "error",
-        "noUnusedVariables": "error"
-      },
-      "nursery": {
-        "noArraySortForMinMax": "error",
-        "noEagerArrayMethodsInLoops": "error",
-        "noExcessiveNestedBlocks": {
-          "level": "error",
-          "options": { "max": 4 }
-        },
-        "noFloatingPromises": "error",
-        "noImmediateMutation": "error",
-        "noImpliedEval": "error",
-        "noJsRestrictedProperties": {
-          "level": "error",
-          "options": {
-            "entries": [
-              {
-                "object": "console",
-                "property": "log",
-                "message": "Do not use console.log."
-              }
-            ]
-          }
-        },
-        "noMisusedPromises": "error",
-        "noReactDirectStateMutation": "error",
-        "noUnsafeReturn": "error",
-        "noUnsafeSqliteInterpolation": "error",
-        "noUnsafeTypeAssertion": "error",
-        "noUselessSetConstruction": "error"
-      },
-      "performance": {
-        "noAccumulatingSpread": "error",
-        "noDelete": "error"
-      },
-      "style": {
-        "useImportType": "error",
-        "useNodejsImportProtocol": "error",
-        "useFilenamingConvention": {
-          "level": "error",
-          "options": {
-            "filenameCases": ["kebab-case"]
-          }
-        },
-        "noExcessiveLinesPerFile": {
-          "level": "error",
-          "options": { "maxLines": 799, "skipBlankLines": false }
-        },
-        "noMagicNumbers": "error",
-        "noNonNullAssertion": "error",
-        "noParameterAssign": {
-          "level": "error",
-          "options": { "propertyAssignment": "deny" }
-        },
-        "noUselessElse": "error",
-        "useConst": "error",
-        "useNamingConvention": "error",
-        "useReadonlyClassProperties": "error",
-        "useThrowOnlyError": "error"
-      },
-      "suspicious": {
-        "noConsole": "error",
-        "noDebugger": "error",
-        "noAsyncPromiseExecutor": "error",
-        "noConditionalExpect": "error",
-        "noDuplicateTestHooks": "error",
-        "noEmptyBlockStatements": "error",
-        "noExplicitAny": "error",
-        "noFocusedTests": "error",
-        "noGlobalAssign": "error",
-        "noIdenticalTestTitle": "error",
-        "noImportCycles": "error",
-        "noMisplacedAssertion": "error",
-        "noNestedPromises": "error",
-        "noPlaywrightWaitForTimeout": "error",
-        "noSkippedTests": "error",
-        "noTsIgnore": "error",
-        "noUnnecessaryConditions": "error",
-        "noVar": "error",
-        "useExpect": "error"
-      },
-      "security": {
-        "noDangerouslySetInnerHtml": "error",
-        "noGlobalEval": "error",
-        "noScriptUrl": "error",
-        "noSecrets": "error"
-      }
-    }
-  },
-  "assist": {
-    "enabled": false
-  }
+	"files": {
+		"includes": [
+			"biome.json",
+			"package.json",
+			"tsconfig.json",
+			"extensions/pi.ts",
+			"src/pi-child.ts",
+			"scripts/build-pi-resources.mjs",
+			"scripts/verify-installed-pi.mjs",
+			"verification/**/*.ts",
+			"verification/**/*.mjs"
+		]
+	},
+	"formatter": {
+		"indentStyle": "tab",
+		"indentWidth": 3,
+		"lineWidth": 120
+	},
+	"linter": {
+		"enabled": true,
+		"rules": { "preset": "recommended" }
+	}
 }

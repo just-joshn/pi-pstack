@@ -1,6 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [3.0.0]
+
+- Rebuild against Pi 1.10.0 and the pinned pstack Claude Code distribution.
+- Install the shipped skills as Pi resources. Invoke them with `/skill:<name>`.
+- Use `pstack_delegate` for local workers and `pstack_workers` for their status and cancellation.
+- Confirm an exact Pi model selector for an override. Use `auto`, `inherit-parent`, or omission to inherit the parent's current selection.
+- Configure roles with `/skill:setup-pstack` in the active Pi agent directory. Check the Pi adapter before reusing settings or tool calls from an earlier release.
+- Breaking change. Earlier worker tool calls and model role settings do not carry over automatically.
 
 ## [3.0.0-dev.3]
 

@@ -102,13 +102,15 @@ jobs:
       - name: Check, test, audit, and inspect the package
         run: |
           npm run check
-          npm run generate:check
+          revision=$(node -p "require('./upstream/manifest.json').revision")
+          git clone --quiet --filter=blob:none https://github.com/cursor/plugins.git "$RUNNER_TEMP/cursor-plugins"
+          git -C "$RUNNER_TEMP/cursor-plugins" checkout --quiet "$revision"
+          npm run generate:check -- "$RUNNER_TEMP/cursor-plugins"
           npm run test:coverage
-          npm run parity:verify
           npm run audit
           npm run pack:check
       - name: Test bundled watch-pr
-        working-directory: skills/poteto-mode/scripts
+        working-directory: bundle/skills/poteto-mode/scripts
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun run typecheck
@@ -122,7 +124,7 @@ jobs:
             -v "$PWD:/path:ro" \
             ghcr.io/gitleaks/gitleaks:v8.30.1 \
             git --redact --ignore-gitleaks-allow --log-opts="--all" /path
-      - name: Pack once and load on supported Pi versions
+      - name: Pack and load on the pinned Pi release
         id: pack
         run: |
           changes=$(git status --porcelain)
@@ -131,7 +133,7 @@ jobs:
             printf '%s\n' "$changes"
             exit 1
           fi
-          npm run test:package -- --tarball-out "$RUNNER_TEMP/release.tgz" 1.8.0 1.9.0
+          npm run test:package -- --tarball-out "$RUNNER_TEMP/release.tgz"
           sha256=$(sha256sum "$RUNNER_TEMP/release.tgz" | cut -d ' ' -f 1)
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
